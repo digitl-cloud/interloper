@@ -5,7 +5,7 @@
  */
 import type { ComponentRecord } from '~/types/component'
 import type { UpstreamGroup } from '~/utils/upstream'
-import { UPSTREAM } from '~/utils/upstream'
+import { UPSTREAM, candidateIds, countCandidates, picksComplete } from '~/utils/upstream'
 
 const props = defineProps<{
     asset: ComponentRecord
@@ -30,16 +30,17 @@ watch(open, (opened) => {
 }, { immediate: true })
 
 const sourceName = computed(() => props.source.name ?? props.source.key)
-const candidateCount = computed(() => new Set(props.groups.flatMap(group => group.sources.map(source => source.id))).size)
+const candidates = computed(() => candidateIds(props.groups))
 const sourceUpstream = computed(() => componentsStore.upstreamSources(props.source.id))
 
+/** Counted among this asset's candidates, as the panel counts: the source's other picks may serve its other assets. */
 const followDescription = computed(() => sourceUpstream.value.length
-    ? `${sourceUpstream.value.length} sources, chosen on ${sourceName.value}`
-    : `All ${candidateCount.value} sources of the organisation, as its source`)
+    ? `${countCandidates(sourceUpstream.value, candidates.value)} of ${candidates.value.size} sources, chosen on ${sourceName.value}`
+    : `All ${candidates.value.size} sources of the organisation, as its source`)
 
 const summary = computed(() => draft.value === undefined
     ? `Reads what ${sourceName.value} reads`
-    : `Reads ${draft.value.length} of ${candidateCount.value} sources`)
+    : `Reads ${countCandidates(draft.value, candidates.value)} of ${candidates.value.size} sources`)
 
 async function save() {
     saving.value = true
@@ -77,7 +78,7 @@ async function save() {
                      @click="open = false" />
             <UButton label="Save"
                      :loading="saving"
-                     :disabled="draft !== undefined && draft.length === 0"
+                     :disabled="!picksComplete(groups, draft)"
                      @click="save()" />
         </template>
     </UModal>

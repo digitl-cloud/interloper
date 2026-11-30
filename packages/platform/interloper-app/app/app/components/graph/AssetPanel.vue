@@ -5,7 +5,7 @@ import type { ComponentRecord } from '~/types/component'
 import { relationIds, relationRefs } from '~/types/component'
 import type { Page } from '~/composables/api'
 import type { Execution } from '~/types/execution'
-import { UPSTREAM, carriesUpstream, upstreamCandidates } from '~/utils/upstream'
+import { UPSTREAM, candidateIds, carriesUpstream, countCandidates, upstreamCandidates } from '~/utils/upstream'
 
 /**
  * The open asset's side panel: its identity and warnings, then folding
@@ -225,7 +225,7 @@ const choosesUpstream = computed(() => carriesUpstream(props.assetDefn))
 const upstreamSources = computed(() => choosesUpstream.value && props.assetDefn
     ? upstreamCandidates(props.assetDefn, props.source.key, componentsStore.byKind('source'), catalogStore.catalog, props.source.id)
     : [])
-const upstreamSourceIds = computed(() => new Set(upstreamSources.value.flatMap(group => group.sources.map(source => source.id))))
+const upstreamSourceIds = computed(() => candidateIds(upstreamSources.value))
 const ownUpstream = computed(() => componentsStore.upstreamSources(props.asset.id))
 const sourceUpstream = computed(() => componentsStore.upstreamSources(props.source.id))
 const follows = computed(() => ownUpstream.value.length ? 'own' : sourceUpstream.value.length ? 'source' : 'organisation')
@@ -234,9 +234,8 @@ const sourceName = computed(() => props.source.name ?? props.source.key)
 /** What the asset reads, counted among the sources that fill its relations. */
 const followsLine = computed(() => {
     const total = upstreamSourceIds.value.size
-    const read = (ids: string[]) => ids.filter(id => upstreamSourceIds.value.has(id)).length
-    if (follows.value === 'own') return `Own selection · ${read(ownUpstream.value)} of ${total} sources`
-    if (follows.value === 'source') return `As its source · ${read(sourceUpstream.value)} of ${total} sources`
+    if (follows.value === 'own') return `Own selection · ${countCandidates(ownUpstream.value, upstreamSourceIds.value)} of ${total} sources`
+    if (follows.value === 'source') return `As its source · ${countCandidates(sourceUpstream.value, upstreamSourceIds.value)} of ${total} sources`
     return `All ${total} sources of the organisation`
 })
 
@@ -244,7 +243,7 @@ const followsNote = computed(() => {
     if (follows.value === 'source') return `Chosen on ${sourceName.value}`
     if (follows.value !== 'own') return ''
     return sourceUpstream.value.length
-        ? `Replaces the ${sourceUpstream.value.length} sources of ${sourceName.value}`
+        ? `Replaces the ${countCandidates(sourceUpstream.value, upstreamSourceIds.value)} sources of ${sourceName.value}`
         : `Replaces all sources of ${sourceName.value}`
 })
 

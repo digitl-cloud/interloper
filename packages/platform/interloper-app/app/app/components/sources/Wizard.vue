@@ -9,7 +9,7 @@ import type { ComponentRecord } from '~/types/component'
 import { relationIds } from '~/types/component'
 import type { SourceDefinition } from '~/types/catalog'
 import { allowedDestinationKeys, discriminatorField } from '~/types/catalog'
-import { UPSTREAM, carriesUpstream, upstreamCandidates } from '~/utils/upstream'
+import { UPSTREAM, candidateIds, carriesUpstream, countCandidates, picksComplete, upstreamCandidates } from '~/utils/upstream'
 
 const props = withDefaults(defineProps<{
     /** Pass an existing source to edit, or null to create. */
@@ -58,6 +58,14 @@ const upstreamGroups = computed(() => {
     if (!definition || !carriesUpstream(definition)) return []
     return upstreamCandidates(definition, definition.key, componentsStore.byKind('source'), catalogStore.catalog, props.source?.id)
 })
+
+/** Another type offers other assets and other sources, so a type change starts both picks over, as it does the form. */
+watch(() => chosenDefinition.value?.key, (key, previous) => {
+    if (props.source || !previous || key === previous) return
+    selectedAssetKeys.value = []
+    selectedUpstreamIds.value = undefined
+})
+
 /** A source reading exactly one upstream source starts with that source's discriminator, which then names its tables. */
 const suggestedConfig = computed(() => {
     const field = discriminatorField(chosenDefinition.value)
@@ -65,7 +73,8 @@ const suggestedConfig = computed(() => {
     const value = field && ids?.length === 1 ? componentsStore.byId(ids[0]!)?.discriminator : null
     return field && value ? { [field]: value } : {}
 })
-const upstreamCount = computed(() => new Set(upstreamGroups.value.flatMap(group => group.sources.map(source => source.id))).size)
+const upstreamCandidateIds = computed(() => candidateIds(upstreamGroups.value))
+const upstreamCount = computed(() => upstreamCandidateIds.value.size)
 const upstreamFollows = computed(() => {
     const keys = [...new Set(upstreamGroups.value.flatMap(group => group.sources.map(source => source.key)))]
     const type = keys.length === 1 ? (catalogStore.catalog[keys[0]!]?.name ?? keys[0]) : 'matching'
@@ -87,10 +96,10 @@ const extraSteps = computed(() => [
                 title: 'Upstream',
                 icon: appConfig.icons.source,
                 placement: 'end' as const,
-                canProceed: () => selectedUpstreamIds.value === undefined || selectedUpstreamIds.value.length > 0,
+                canProceed: () => picksComplete(upstreamGroups.value, selectedUpstreamIds.value),
                 recap: () => selectedUpstreamIds.value === undefined
                     ? 'All sources'
-                    : `${selectedUpstreamIds.value.length} of ${upstreamCount.value} sources`,
+                    : `${countCandidates(selectedUpstreamIds.value, upstreamCandidateIds.value)} of ${upstreamCount.value} sources`,
             }]
         : []),
     {
