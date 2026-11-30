@@ -3,9 +3,10 @@
  * Pick the sources a source's assets, or one asset, read: all of them (`undefined`, following what is above:
  * the organisation, or the asset's source), or only the ones ticked.
  */
+import type { ComponentRecord } from '~/types/component'
 import { componentIcon } from '~/utils/icons'
 import type { UpstreamGroup } from '~/utils/upstream'
-import { upstreamGroupLabel } from '~/utils/upstream'
+import { candidateIds, countCandidates, missesRequired, upstreamGroupLabel } from '~/utils/upstream'
 
 const props = defineProps<{
     groups: UpstreamGroup[]
@@ -17,12 +18,19 @@ const props = defineProps<{
 const selectedIds = defineModel<string[] | undefined>('selectedIds', { required: true })
 
 const appConfig = useAppConfig()
+const catalogStore = useCatalogStore()
 const search = ref('')
+
+/** The last picks, so going back to "Only these" after a look at the first tab finds them again. */
+const lastPicks = ref<string[]>(selectedIds.value ?? [])
+watch(selectedIds, (ids) => {
+    if (ids) lastPicks.value = ids
+})
 
 const mode = computed({
     get: () => (selectedIds.value === undefined ? 'follow' : 'only'),
     set: (value: string) => {
-        selectedIds.value = value === 'follow' ? undefined : (selectedIds.value ?? [])
+        selectedIds.value = value === 'follow' ? undefined : (selectedIds.value ?? lastPicks.value)
     },
 })
 
@@ -35,15 +43,23 @@ const description = computed(() => mode.value === 'follow'
     ? props.followDescription
     : 'Only the sources picked below. Sources added later are not read until you add them.')
 
-const candidateIds = computed(() => [...new Set(props.groups.flatMap(group => group.sources.map(source => source.id)))])
+const candidates = computed(() => candidateIds(props.groups))
 
+/** The source's type as the catalog names it, under the source's own name. */
+function typeName(source: ComponentRecord): string {
+    return catalogStore.catalog[source.key]?.name ?? source.key
+}
+
+/** Groups narrowed by the search; whether a required group is missing a pick is judged on all its sources. */
 const shown = computed(() => {
     const needle = search.value.trim().toLowerCase()
     return props.groups
         .map(group => ({
             ...group,
+            missing: missesRequired(group, selectedIds.value ?? []),
             sources: group.sources.filter(source => !needle
                 || (source.name ?? source.key).toLowerCase().includes(needle)
+                || typeName(source).toLowerCase().includes(needle)
                 || (source.discriminator ?? '').toLowerCase().includes(needle)),
         }))
         .filter(group => group.sources.length)
@@ -68,7 +84,7 @@ function toggle(id: string) {
         </div>
 
         <template v-if="mode === 'only'">
-            <UEmpty v-if="!candidateIds.length"
+            <UEmpty v-if="!candidates.size"
                     variant="subtle"
                     size="sm"
                     :icon="appConfig.icons.source"
@@ -88,14 +104,14 @@ function toggle(id: string) {
 
                     <div class="flex items-center justify-between">
                         <span class="text-sm text-muted tabular-nums">
-                            {{ selectedIds?.length ?? 0 }} of {{ candidateIds.length }} sources selected
+                            {{ countCandidates(selectedIds ?? [], candidates) }} of {{ candidates.size }} sources selected
                         </span>
                         <div class="flex gap-2">
                             <UButton size="sm"
                                      color="neutral"
                                      variant="ghost"
                                      label="Select all"
-                                     @click="selectedIds = [...candidateIds]" />
+                                     @click="selectedIds = [...candidates]" />
                             <UButton size="sm"
                                      color="neutral"
                                      variant="ghost"
@@ -115,8 +131,15 @@ function toggle(id: string) {
                      :key="group.relations.join()"
                      class="flex flex-col gap-3">
                     <span v-if="groups.length > 1"
-                          class="caption text-muted">
+                          class="caption flex items-center gap-1.5 text-muted">
                         {{ upstreamGroupLabel(group) }}
+                        <span v-if="group.missing"
+                              class="flex items-center gap-1 text-warning">
+                            ·
+                            <UIcon :name="appConfig.ui.icons.warning"
+                                   class="size-3.5" />
+                            Required
+                        </span>
                     </span>
                     <div class="flex flex-col gap-2">
                         <SelectionCard v-for="source in group.sources"
@@ -124,6 +147,7 @@ function toggle(id: string) {
                                        as="div"
                                        :selected="selectedIds?.includes(source.id)"
                                        :label="source.name || source.key"
+                                       :description="typeName(source)"
                                        :icon="componentIcon(source.key, appConfig.icons.source)"
                                        @select="toggle(source.id)">
                             <template #leading>

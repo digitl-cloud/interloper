@@ -9,15 +9,37 @@ import type { ComponentRecord } from '~/types/component'
 /** The relation upstream sources are bound under. */
 export const UPSTREAM = 'upstream'
 
-/** Sources that fill the same relations, and the names of those relations. */
+/** Sources that fill the same relations, the names of those relations, and whether one of them is required. */
 export interface UpstreamGroup {
     relations: string[]
     sources: ComponentRecord[]
+    required: boolean
 }
 
 /** Whether a definition carries the `upstream` relation, so its upstream sources can be chosen. */
 export function carriesUpstream(definition: ComponentDefinition | undefined): boolean {
     return !!definition?.relations?.[UPSTREAM]
+}
+
+/** Every source the groups offer. */
+export function candidateIds(groups: UpstreamGroup[]): Set<string> {
+    return new Set(groups.flatMap(group => group.sources.map(source => source.id)))
+}
+
+/** How many of `ids` are candidates: a picked source the catalog no longer offers reads nothing, so it is not counted. */
+export function countCandidates(ids: string[], candidates: Set<string>): number {
+    return ids.filter(id => candidates.has(id)).length
+}
+
+/** Whether a group holding a required relation has none of `ids`, which would leave that relation reading nothing. */
+export function missesRequired(group: UpstreamGroup, ids: string[]): boolean {
+    return group.required && !group.sources.some(source => ids.includes(source.id))
+}
+
+/** Whether the picks can be saved: following always can; picks need a candidate, and one in every required group. */
+export function picksComplete(groups: UpstreamGroup[], ids: string[] | undefined): boolean {
+    if (ids === undefined) return true
+    return countCandidates(ids, candidateIds(groups)) > 0 && !groups.some(group => missesRequired(group, ids))
 }
 
 /** "fact_campaign_performance, matches" → "Fact campaign performance, matches". */
@@ -48,8 +70,12 @@ export function upstreamCandidates(
             if (!fillers.length) continue
             const handle = fillers.map(source => source.id).join()
             const group = groups.get(handle)
-            if (group && !group.relations.includes(name)) group.relations.push(name)
-            else if (!group) groups.set(handle, { relations: [name], sources: fillers })
+            if (!group) {
+                groups.set(handle, { relations: [name], sources: fillers, required: !relation.optional })
+                continue
+            }
+            if (!group.relations.includes(name)) group.relations.push(name)
+            group.required ||= !relation.optional
         }
     }
     return [...groups.values()]
