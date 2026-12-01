@@ -262,7 +262,7 @@ the bundle (`external` in any bundler):
 |--------|------------|
 | `vue`, `vue-router`, `pinia`, `@vueuse/core` | the packages, as the app runs them |
 | `@iconify/vue` | the icon store `UIcon` renders from: `addCollection` registers an extension's own icons |
-| `@interloper/host` | the app itself: `defineExtension`, `useExtension`, `useAssetRows`, `useApi`, `useOrgApi`, `useRealtimeSubscription`, `useToast`, `useConfirm`, the organisation, user, catalog, components and runs stores, `errorToast`, `componentIcon`, the `AppNavbar`, `AssetRowsTable`, `AssetTableEditor`, `CardHeader`, `DataTable`, `LoadError` and `StatusBadge` components and a set of Nuxt UI components (`UButton`, `UCard`, `UDashboardPanel`, `UTable`, `UModal`, `UForm`, ...) that render with the app's theme |
+| `@interloper/host` | the app itself: `defineExtension`, `useExtension`, `useAssetRows`, `useApi`, `useOrgApi`, `useRealtimeSubscription`, `useToast`, `useConfirm`, the organisation, user, catalog, components and runs stores, `errorToast`, `componentIcon`, the `AppNavbar`, `AssetRowsTable`, `AssetTableEditor`, `AssetUIActions`, `CardHeader`, `DataTable`, `LoadError` and `StatusBadge` components and a set of Nuxt UI components (`UButton`, `UCard`, `UDashboardPanel`, `UTable`, `UModal`, `UForm`, ...) that render with the app's theme |
 
 The entry module's default export declares the extension. Its `setup` receives the extension's
 host, which adds its pages and its sidebar entries:
@@ -328,7 +328,8 @@ any other asset, and, in a graph the user may edit, from an icon on its card whe
 opens in one modal per source, titled with the source's name: a tab for every asset of the source
 that has a UI, in the source's order, the asset it opened on selected, plus that asset's rows when
 it has no UI. An asset's UI is the one an extension contributed, else the grid editor when it is a
-decision table. A second UI for the same asset replaces the first, with a warning in the console.
+decision table. The grid editors of the source's other decision tables are hidden at first: a
+**References** switch in the header shows them. A second UI for the same asset replaces the first, with a warning in the console.
 
 The component receives one prop, `context`, an `AssetUIContext`:
 
@@ -338,6 +339,16 @@ The component receives one prop, `context`, an `AssetUIContext`:
 | `source` | the source that owns it |
 | `assets` | the source's assets by bare key: `context.assets.buckets` |
 | `canEdit` | whether the user may write the source's decision tables and run it: an editor or an admin |
+
+An asset UI puts its actions, its "Save and run", in `AssetUIActions`: the modal renders them in
+its header, between the title and the close button, for the tab shown only. Outside the modal they
+render where they stand, aligned to the end of their row.
+
+```vue
+<AssetUIActions>
+    <UButton icon="i-lucide-play" label="Save and run" :disabled="!changes" @click="save" />
+</AssetUIActions>
+```
 
 An asset UI owns no storage and no routes: it is a client of the platform's rows API, and keeps to
 one rule. **An asset UI reads any asset of its source (and that source's upstreams), writes only its
@@ -390,10 +401,10 @@ The app's own UIs are exported for an asset UI to embed, each taking a `context`
   "more than N rows" note when the read stops short.
 - `AssetTableEditor`, a decision table's grid: a column per field of its schema (text, number,
   switch, date, date and time, and a select for an enum; a list or an object shows as JSON and
-  keeps its values), required fields marked, rows added, edited and deleted, then "Save and run"
-  writes the table with its version and runs its source: at once, or, when an asset of the
-  source is partitioned, through the source's run dialog, which asks for the partition as the
-  source's own Run does. A table changed meanwhile is
+  keeps its values), required fields marked, rows added, edited and deleted, then "Save and run",
+  in the modal's header, writes the table with its version and runs its source: at once, or,
+  when an asset of the source is partitioned, through the source's run dialog, which asks for the
+  partition as the source's own Run does. A table changed meanwhile is
   not overwritten: the editor says so and offers to reload it. A viewer sees the rows read-only,
   and so does everyone when the table holds more than the 10,000 rows a read reaches, since
   saving it would drop the rest.

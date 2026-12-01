@@ -1,12 +1,17 @@
-import type { Component } from 'vue'
+import type { Component, InjectionKey, Ref } from 'vue'
 import { LazyAssetsRowsTable, LazyAssetsTableEditor, LazyAssetsUIModal } from '#components'
 import { extensionAssetUI } from '~/composables/extensions'
 import { qualifiedKey } from '~/types/catalog'
 import type { ComponentRecord } from '~/types/component'
 
+/** Where the asset UI modal puts the shown tab's actions: its header, beside the close button. */
+export const ASSET_UI_ACTIONS: InjectionKey<Ref<HTMLElement | undefined>> = Symbol('asset-ui-actions')
+
 /** How an asset shows in the asset UI modal: its tab, the action that opens it, and what the tab renders. */
 export interface AssetUITab {
     asset: ComponentRecord
+    /** What the tab renders: an extension's UI, an editable reference's grid editor, or an asset's rows. */
+    kind: 'extension' | 'editor' | 'rows'
     /** The tab's label: the extension UI's own, else the asset's name. */
     label: string
     /** What the asset pane's button reads: the extension UI's label, "Edit" for an editable asset, "Rows" otherwise. */
@@ -31,18 +36,18 @@ export function useAssetUI() {
         const contributed = extensionAssetUI(key)
         if (contributed) {
             const { label, icon, component } = contributed
-            return { asset, label, action: label, icon: icon ?? appConfig.icons.extension, component }
+            return { asset, kind: 'extension', label, action: label, icon: icon ?? appConfig.icons.extension, component }
         }
         const definition = catalogStore.getAssetDefinition(key)
         if (definition?.editable)
-            return { asset, label: definition.name, action: 'Edit', icon: appConfig.icons.edit, component: LazyAssetsTableEditor }
+            return { asset, kind: 'editor', label: definition.name, action: 'Edit', icon: appConfig.icons.edit, component: LazyAssetsTableEditor }
         return undefined
     }
 
     /** What an asset opens in: its UI, else its row preview. */
     function tabOf(source: ComponentRecord, asset: ComponentRecord): AssetUITab {
         const name = catalogStore.getAssetDefinition(qualifiedKey(source.key, asset.key))?.name ?? asset.key
-        return uiOf(source, asset) ?? { asset, label: name, action: 'Rows', icon: appConfig.icons.rows, component: LazyAssetsRowsTable }
+        return uiOf(source, asset) ?? { asset, kind: 'rows', label: name, action: 'Rows', icon: appConfig.icons.rows, component: LazyAssetsRowsTable }
     }
 
     /**

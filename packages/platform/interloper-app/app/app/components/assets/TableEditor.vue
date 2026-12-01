@@ -192,15 +192,18 @@ async function save() {
                          variant="outline"
                          :disabled="!loaded"
                          @click="addRow" />
-                <UTooltip :text="partitioned ? `Saves the table, then asks which partition of ${sourceName} to run` : `Saves the table, then runs ${sourceName}`">
-                    <UButton :icon="appConfig.icons.run"
-                             label="Save and run"
-                             :loading="saving"
-                             :disabled="!dirty || conflict"
-                             @click="save" />
-                </UTooltip>
             </template>
         </FilterBar>
+
+        <AssetsUIActions>
+            <UTooltip :text="partitioned ? `Saves the table, then asks which partition of ${sourceName} to run` : `Saves the table, then runs ${sourceName}`">
+                <UButton :icon="appConfig.icons.run"
+                         label="Save and run"
+                         :loading="saving"
+                         :disabled="!dirty || conflict"
+                         @click="save" />
+            </UTooltip>
+        </AssetsUIActions>
 
         <UAlert v-if="conflict"
                 color="warning"
