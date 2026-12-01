@@ -4,12 +4,16 @@
  * Utilities only, against the app's theme: the app's page already carries the preflight
  * and every token, so a class here resolves to what it does in the app (`text-muted` to
  * `var(--ui-text-muted)`), and nothing here redefines a variable the app sets.
+ *
+ * They sit in a layer nested in the app's `utilities`, which ranks below the app's own: a
+ * class the app emits too keeps the app's order, so two classes a Nuxt UI theme puts on one
+ * element (an input's `px-2.5` and the `ps-8` of its leading icon) resolve as in the app.
  */
 @layer theme, base, components, utilities;
 
 @import "tailwindcss/theme.css" layer(theme) theme(reference inline);
 @import "../dist/theme.css";
-@import "tailwindcss/utilities.css" layer(utilities);
+@import "tailwindcss/utilities.css" layer(utilities.extension);
 
 @custom-variant dark (&:where(.dark, .dark *));
 @custom-variant light (&:where(.light, .light *));
