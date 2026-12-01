@@ -2,6 +2,28 @@
 
 <!-- version list -->
 
+## v0.149.0 (2026-12-01)
+
+### Bug Fixes
+
+- **app**: Keep upstream picks and counts consistent, name each source's type
+  ([`69a03ff`](https://github.com/digitl-cloud/interloper/commit/69a03ffcb513a8ec7f7e8e7a5abb668c13b2f2d2))
+
+- **dev**: The scale harness reads relation rows by their renamed columns
+  ([`9cc1241`](https://github.com/digitl-cloud/interloper/commit/9cc124191d09dcdd25c5da0cc0509194dd8e1c82))
+
+### Features
+
+- References the app edits, and an asset's rows read through its destinations
+  ([`a481476`](https://github.com/digitl-cloud/interloper/commit/a48147679918c4ab8ba0f22e7263f0c675b63fa5))
+
+- **app**: Asset UIs, row previews and table editors
+  ([`0d6a82b`](https://github.com/digitl-cloud/interloper/commit/0d6a82bc804447fff806194b9ea6bd2ec47eac6c))
+
+- **app**: Interloper dev offers to recreate a SQLite database at another revision
+  ([`eb78481`](https://github.com/digitl-cloud/interloper/commit/eb78481c1bcbaffd0c33f560632d5824667dd47c))
+
+
 ## v0.148.0 (2026-11-26)
 
 ### Features
