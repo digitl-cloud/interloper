@@ -40,6 +40,7 @@ const LABELS: Record<string, [running: string, done: string]> = {
     job_health: ['Checking job health', 'Checked job health'],
     run_stats: ['Computing run statistics', 'Computed run statistics'],
     asset_coverage: ['Checking asset coverage', 'Checked asset coverage'],
+    show_widget: ['Drawing the chart', 'Drew the chart'],
 }
 
 /** The label of a tool call in the given tense; a tool with no entry gets its name made readable. */

@@ -433,6 +433,7 @@ export default defineAppConfig({
     components: 'i-lucide-boxes',
     executions: 'i-lucide-activity',
     agent: 'icon:agent',
+    dashboard: 'i-lucide-chart-column-big',
     source: 'i-lucide-plug',
     destination: 'i-lucide-database',
     connection: 'i-lucide-key-round',
