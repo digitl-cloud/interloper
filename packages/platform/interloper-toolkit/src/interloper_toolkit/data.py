@@ -6,6 +6,11 @@ destination names for them (a discriminated instance's carry its ``__<value>`` s
 is unioned into that platform; an instance that does not enable a dimension view its platform's other instances
 publish contributes its rows with that dimension's columns NULL. A recipe compiles to one query, so every view must be
 reachable from the destination the query runs on.
+
+An organisation with a ``campaign_semantic_layer`` source has its own semantic layer: the rows of its
+``campaign_groups`` table, read once per call from the destination the query runs on, group and exclude campaigns in
+every recipe. A layer whose table lives where the query cannot reach it, or is not materialized yet, is left out, and
+recipes run as they would without it.
 """
 
 from __future__ import annotations
@@ -31,8 +36,10 @@ from interloper_toolkit.recipe import (
     RecipeError,
     RecipeQuery,
     RecipeResult,
+    SemanticLayer,
     ValidatedRecipe,
     Vocabulary,
+    table_of,
     today_in,
 )
 
@@ -40,6 +47,8 @@ logger = logging.getLogger(__name__)
 
 STAR_SCHEMA_SUFFIX = "_star_schema"
 VIEWS = {"fact_campaign_performance": "fact", "dim_campaigns": "campaigns", "dim_accounts": "accounts"}
+SEMANTIC_LAYER = "campaign_semantic_layer"
+CAMPAIGN_GROUPS = "campaign_groups"
 
 
 @dataclass(frozen=True)
@@ -48,6 +57,20 @@ class _StarView:
 
     asset: il.Asset
     destination: DatabaseDestination
+
+    @classmethod
+    def from_asset(cls, asset: il.Asset) -> _StarView | None:
+        """Pair an asset with the database destination a query reads it through, its default one first.
+
+        Args:
+            asset: The hydrated asset.
+
+        Returns:
+            The view, or ``None`` when the asset writes to no database destination.
+        """
+        ordered = sorted(asset.destinations, key=lambda candidate: candidate.key != asset.default_destination_key)
+        destination = next((candidate for candidate in ordered if isinstance(candidate, DatabaseDestination)), None)
+        return cls(asset, destination) if destination is not None else None
 
     @cached_property
     def reference(self) -> TableReference:
@@ -120,11 +143,10 @@ class _StarSchemaInstance:
             return None
         views: dict[str, _StarView] = {}
         for asset in assets:
-            ordered = sorted(asset.destinations, key=lambda candidate: candidate.key != asset.default_destination_key)
-            destination = next((candidate for candidate in ordered if isinstance(candidate, DatabaseDestination)), None)
-            if destination is None:
+            view = _StarView.from_asset(asset)
+            if view is None:
                 raise RecipeError(f"star schema '{name}' writes {asset.key} to no database destination")
-            views[VIEWS[asset.key]] = _StarView(asset, destination)
+            views[VIEWS[asset.key]] = view
         return cls(platform=platform, name=name, views=views)
 
     @cached_property
@@ -171,10 +193,15 @@ class _StarSchemaInstance:
 
 @dataclass(frozen=True)
 class _StarSchemas:
-    """Every star schema instance of an organisation, and the destination a recipe's query runs on."""
+    """Every star schema instance of an organisation, the destination a recipe's query runs on, and its semantic layer.
+
+    ``layer_tables`` are the ``campaign_groups`` tables of the organisation's semantic layer sources that a query on
+    ``destination`` can reach.
+    """
 
     destination: DatabaseDestination
     instances: list[_StarSchemaInstance]
+    layer_tables: list[_StarView]
 
     @classmethod
     def from_context(cls, context: ToolkitContext) -> _StarSchemas:
@@ -184,7 +211,8 @@ class _StarSchemas:
             context: The call's context, whose organisation's sources are loaded.
 
         Returns:
-            Every instance that publishes a campaign fact, the query running on the first one's destination.
+            Every instance that publishes a campaign fact, the query running on the first one's destination, and the
+            ``campaign_groups`` table of every semantic layer source that destination reaches.
 
         Raises:
             RecipeError: The organisation has no star schema, one cannot be loaded, or their views live on
@@ -192,8 +220,9 @@ class _StarSchemas:
         """
         rows = context.store.components.list(context.org_id, ComponentQuery(kind=["source"], limit=None)).items
         instances: list[_StarSchemaInstance] = []
+        layers: list[il.Source] = []
         for row in rows:
-            if not row.key.endswith(STAR_SCHEMA_SUFFIX):
+            if not row.key.endswith(STAR_SCHEMA_SUFFIX) and row.key != SEMANTIC_LAYER:
                 continue
             try:
                 source = context.store.components.load(row.id)
@@ -212,6 +241,9 @@ class _StarSchemas:
                 raise RecipeError(f"star schema '{row.name or row.key}' could not be loaded: {detail}") from error
             if not isinstance(source, il.Source):
                 continue
+            if row.key == SEMANTIC_LAYER:
+                layers.append(source)
+                continue
             instance = _StarSchemaInstance.from_source(
                 row.key.removesuffix(STAR_SCHEMA_SUFFIX), row.name or row.key, source
             )
@@ -227,7 +259,30 @@ class _StarSchemas:
                         f"star schema views on destinations '{destination.key}' and '{view.destination.key}' cannot "
                         f"be queried together ({view.label}): write every star schema to one warehouse"
                     )
-        return cls(destination=destination, instances=instances)
+        return cls(destination=destination, instances=instances, layer_tables=cls._layer_tables(layers, destination))
+
+    @classmethod
+    def _layer_tables(cls, layers: list[il.Source], destination: DatabaseDestination) -> list[_StarView]:
+        """Pick each semantic layer source's ``campaign_groups`` table that a query on the destination reaches.
+
+        Args:
+            layers: The organisation's hydrated ``campaign_semantic_layer`` sources.
+            destination: The destination the recipe's query runs on.
+
+        Returns:
+            The reachable tables; one written elsewhere is logged and left out.
+        """
+        tables: list[_StarView] = []
+        for layer in layers:
+            for asset in layer.assets:
+                if asset.key != CAMPAIGN_GROUPS:
+                    continue
+                table = _StarView.from_asset(asset)
+                if table is None or not destination.reaches(table.destination):
+                    logger.warning("Semantic layer table %s is not on destination '%s'", asset.key, destination.key)
+                    continue
+                tables.append(table)
+        return tables
 
     @property
     def views(self) -> list[PlatformViews]:
@@ -238,36 +293,54 @@ class _StarSchemas:
         """
         return [instance.platform_views for instance in self.instances]
 
-    def vocabulary(self) -> Vocabulary:
-        """Merge what each platform's instances publish.
+    def semantic_layer(self, *, max_bytes_billed: int) -> SemanticLayer | None:
+        """Read the organisation's campaign rules from every reachable, materialized ``campaign_groups`` table.
+
+        Args:
+            max_bytes_billed: The most bytes each read may bill.
 
         Returns:
-            Each platform to its columns' semantics.
+            The layer over every table's rules, ``None`` when no table is reachable and materialized. Checking or
+            reading a table fails with a ``RecipeError`` whose backend message is logged, not returned.
+        """
+        tables = [table for table in self.layer_tables if table.materialized()]
+        if not tables:
+            return None
+        rows: list[dict[str, Any]] = []
+        for table in tables:
+            reference = table_of(table.reference)
+            expression = reference.select("pattern", "campaign_group", "exclude", "priority")
+            rows += self.query(expression, max_bytes_billed=max_bytes_billed)
+        return SemanticLayer.from_rows(rows)
+
+    def vocabulary(self, layer: SemanticLayer | None = None) -> Vocabulary:
+        """Merge what each platform's instances publish.
+
+        Args:
+            layer: The organisation's semantic layer, ``None`` when it has none.
+
+        Returns:
+            Each platform to its columns' semantics, and the layer.
         """
         platforms: dict[str, dict] = {}
         for views in self.views:
             platforms.setdefault(views.platform, {}).update(views.semantics)
-        return Vocabulary(platforms=platforms)
+        return Vocabulary(platforms=platforms, layer=layer)
 
-    def check_materialized(self, validated: ValidatedRecipe) -> None:
+    def check_materialized(self, query: RecipeQuery) -> None:
         """Make sure every view a recipe reads exists: each selected instance's fact, and the dimensions it joins.
 
         Args:
-            validated: The validated recipe.
+            query: The compiled recipe, whose view columns name the dimensions joined.
 
         Raises:
             RecipeError: Naming the views that are not materialized yet.
         """
-        recipe = validated.recipe
-        names = [dimension.partition(":")[0] for dimension in recipe.dimensions] + [
-            recipe_filter.dimension for recipe_filter in recipe.filters
-        ]
-        columns = [column for column in dict.fromkeys(names) if column != "platform"]
         missing = [
             view.label
             for instance in self.instances
-            if instance.platform in validated.platforms
-            for view in instance.used(columns)
+            if instance.platform in query.validated.platforms
+            for view in instance.used(query.view_columns)
             if not view.materialized()
         ]
         if missing:
@@ -320,14 +393,21 @@ def describe_vocabulary(ctx: ToolkitContext) -> VocabularyDescription | ToolErro
     groups by day, or by 'date:week' or 'date:month'. Days are counted in the organisation's timezone and today is
     always excluded, since it is not complete yet: relative ranges end yesterday, and an explicit end must be before
     today.
+
+    When the organisation defines its own campaign groups, campaign_groups lists them: 'campaign_group' is then a
+    dimension of every platform, comparable across platforms, usable to group by and to filter on; a campaign no rule
+    matches is 'Ungrouped'. excluding_rules counts the organisation's rules that leave matching campaigns out of every
+    number.
     """
+    settings = RecipeSettings.get()
     try:
         schemas = _StarSchemas.from_context(ctx)
         timezone = ctx.store.organisations.get(ctx.org_id).timezone
+        layer = schemas.semantic_layer(max_bytes_billed=settings.max_bytes_billed)
     except Exception as error:
         return ToolError.from_exception(error, tool="describe_vocabulary")
     return VocabularyDescription.from_vocabulary(
-        schemas.vocabulary(), timezone=timezone, max_days=RecipeSettings.get().max_days
+        schemas.vocabulary(layer), timezone=timezone, max_days=settings.max_days
     )
 
 
@@ -341,7 +421,8 @@ def run_recipe(ctx: ToolkitContext, recipe: Recipe) -> RecipeResult | ToolError:
 
     Money summed over several currencies is refused: add 'currency' as a dimension then. Each column says its unit,
     its currency when there is one, and the selected platforms that do not publish it (their rows count nothing
-    towards it). truncated means the row cap cut the result: narrow the recipe or set a limit.
+    towards it). truncated means the row cap cut the result: narrow the recipe or set a limit. excluded_campaigns
+    counts the campaigns the organisation's own rules left out of every number; mention it when it is not 0.
 
     When the tool refuses a metric or a combination, explain the refusal to the user instead of computing the number
     yourself from other columns. For a platform's own conversion value per cost use conversion_roas, with a single
@@ -360,11 +441,12 @@ def run_recipe(ctx: ToolkitContext, recipe: Recipe) -> RecipeResult | ToolError:
     try:
         schemas = _StarSchemas.from_context(ctx)
         today = today_in(ctx.store.organisations.get(ctx.org_id).timezone)
+        layer = schemas.semantic_layer(max_bytes_billed=settings.max_bytes_billed)
         validated = ValidatedRecipe.from_recipe(
-            recipe, vocabulary=schemas.vocabulary(), max_days=settings.max_days, today=today
+            recipe, vocabulary=schemas.vocabulary(layer), max_days=settings.max_days, today=today
         )
-        schemas.check_materialized(validated)
-        query = RecipeQuery.from_views(validated, schemas.views, settings.max_rows)
+        query = RecipeQuery.from_views(validated, schemas.views, settings.max_rows, layer)
+        schemas.check_materialized(query)
         rows = schemas.query(query.expression(), max_bytes_billed=settings.max_bytes_billed)
         return RecipeResult.from_rows(query, rows)
     except Exception as error:

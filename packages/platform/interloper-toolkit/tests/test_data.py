@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import json
+from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,12 +32,20 @@ from interloper_toolkit.recipe import Recipe, RecipeResult, today_in
 duckdb = pytest.importorskip("duckdb")
 facebook = pytest.importorskip("interloper_assets.facebook_ads.star_schema.source")
 bing = pytest.importorskip("interloper_assets.bing_ads.star_schema.source")
+semantic_layer = pytest.importorskip("interloper_assets.campaign.semantic_layer.source")
 duckdb_extension = pytest.importorskip("interloper_duckdb")
 
 TODAY = today_in("Europe/Berlin")
 YESTERDAY = TODAY - dt.timedelta(days=1)
 BEFORE = TODAY - dt.timedelta(days=2)
-DUCKDB_TYPES = {str: "VARCHAR", int: "BIGINT", float: "DOUBLE", dt.date: "DATE", dt.datetime: "TIMESTAMP"}
+DUCKDB_TYPES = {
+    str: "VARCHAR",
+    bool: "BOOLEAN",
+    int: "BIGINT",
+    float: "DOUBLE",
+    dt.date: "DATE",
+    dt.datetime: "TIMESTAMP",
+}
 
 
 class Warehouse:
@@ -151,6 +160,7 @@ def store(toolkit_db: Engine) -> Store:
         [
             facebook.FacebookAdsStarSchema,
             bing.BingAdsStarSchema,
+            semantic_layer.CampaignSemanticLayer,
             duckdb_extension.DuckDBDestination,
             duckdb_extension.DuckDBConnection,
         ]
@@ -176,6 +186,12 @@ def seeded(warehouse: Warehouse) -> Warehouse:
     _seed_facebook(warehouse, "111", 100.0)
     _seed_bing(warehouse)
     return warehouse
+
+
+def _seed_layer(warehouse: Warehouse, rules: Sequence[tuple]) -> None:
+    names = ("pattern", "campaign_group", "exclude", "priority")
+    rows = [dict(zip(names, rule, strict=True)) for rule in rules]
+    warehouse.seed("campaign", semantic_layer.CampaignSemanticLayer, "campaign_groups", "campaign_groups", rows)
 
 
 def _recipe(**fields: Any) -> Recipe:
@@ -426,3 +442,51 @@ class TestRunRecipe:
 
         assert "s3cr3t" not in error
         assert "invalid fields: metrics" in error
+
+
+class TestSemanticLayer:
+    RULES = (("summer", "Seasonal", False, 1), ("", "Ignored", True, 1), ("search", None, True, None))
+
+    def test_groups_and_exclusions_apply_to_every_recipe(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("campaign_semantic_layer")
+        _seed_layer(seeded, self.RULES)
+
+        total = _ok(run_recipe(ctx, _recipe(metrics=["cost"])))
+        grouped = _ok(run_recipe(ctx, _recipe(metrics=["cost"], dimensions=["campaign_group"])))
+
+        assert total.rows == [{"cost": 200.0}]
+        assert total.excluded_campaigns == 1
+        assert grouped.rows == [{"campaign_group": "Seasonal", "cost": 200.0}]
+
+    def test_describe_lists_the_groups_and_exclusions(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("campaign_semantic_layer")
+        _seed_layer(seeded, [*self.RULES, ("brand", "Brand", None, 2)])
+
+        result = describe_vocabulary(ctx)
+
+        assert isinstance(result, VocabularyDescription)
+        assert result.campaign_groups == ["Brand", "Seasonal", "Ungrouped"]
+        assert result.excluding_rules == 1
+
+    def test_an_unmaterialized_layer_changes_nothing(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("campaign_semantic_layer")
+
+        result = _ok(run_recipe(ctx, _recipe(metrics=["cost"])))
+        description = describe_vocabulary(ctx)
+
+        assert result.rows == [{"cost": 220.0}] and result.excluded_campaigns == 0
+        assert isinstance(description, VocabularyDescription) and description.campaign_groups is None
+        assert "unknown dimension 'campaign_group'" in _error(
+            run_recipe(ctx, _recipe(metrics=["cost"], dimensions=["campaign_group"]))
+        )
+
+    def test_a_layer_on_an_unreachable_destination_is_left_out(
+        self, ctx: ToolkitContext, seeded: Warehouse, tmp_path: Path
+    ):
+        elsewhere = Warehouse(seeded.store, seeded.org_id, tmp_path / "elsewhere.duckdb")
+        elsewhere.add_star("campaign_semantic_layer")
+        _seed_layer(elsewhere, self.RULES)
+
+        result = _ok(run_recipe(ctx, _recipe(metrics=["cost"])))
+
+        assert result.rows == [{"cost": 220.0}] and result.excluded_campaigns == 0

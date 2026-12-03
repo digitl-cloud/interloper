@@ -11,9 +11,11 @@ from interloper_toolkit.recipe.compile import (
     CURRENCY_MAX,
     CURRENCY_MIN,
     CURRENCY_NULLS,
+    EXCLUDED_COUNT,
     OVERLAP_COUNT,
     OVERLAP_MAX,
     OVERLAP_MIN,
+    PRESENT,
     RecipeQuery,
 )
 from interloper_toolkit.recipe.model import DERIVED, Recipe, RecipeError
@@ -119,7 +121,11 @@ class ColumnMeta(BaseModel):
 
 
 class RecipeResult(BaseModel):
-    """The rows a recipe returned, its columns, the days and platforms it covered, and the recipe itself."""
+    """The rows a recipe returned, its columns, the days and platforms it covered, and the recipe itself.
+
+    ``excluded_campaigns`` counts the distinct campaigns in range on the selected platforms that the organisation's
+    semantic layer left out of every number, 0 without a layer.
+    """
 
     status: Literal["success"] = "success"
     columns: list[ColumnMeta]
@@ -129,6 +135,7 @@ class RecipeResult(BaseModel):
     platforms: list[str]
     recipe: Recipe
     truncated: bool
+    excluded_campaigns: int = 0
 
     @classmethod
     def from_rows(cls, query: RecipeQuery, rows: list[dict[str, Any]]) -> RecipeResult:
@@ -136,7 +143,8 @@ class RecipeResult(BaseModel):
 
         Args:
             query: The query that returned the rows.
-            rows: Its rows, by column name, up to one past the row limit.
+            rows: Its rows, by column name, up to one past the row limit; with a semantic layer, a padding row with
+                ``_present`` NULL when no group is left, carrying only the summaries.
 
         Returns:
             The result, cut to the row limit, ``truncated`` when ``max_rows`` cut rows off.
@@ -146,6 +154,10 @@ class RecipeResult(BaseModel):
                 ``currency`` as a dimension and the rows carry more than one currency, or some with none.
         """
         recipe = query.validated.recipe
+        excluded = 0
+        if query.layer is not None:
+            excluded = next((row[EXCLUDED_COUNT] for row in rows), None) or 0
+            rows = [row for row in rows if row[PRESENT] is not None]
         overlapping = next((row for row in rows if row[OVERLAP_COUNT]), None)
         if overlapping is not None:
             first, last, count = overlapping[OVERLAP_MIN], overlapping[OVERLAP_MAX], overlapping[OVERLAP_COUNT]
@@ -178,6 +190,7 @@ class RecipeResult(BaseModel):
             platforms=query.validated.platforms,
             recipe=recipe,
             truncated=query.capped and len(rows) > query.row_limit,
+            excluded_campaigns=excluded,
         )
 
     @classmethod

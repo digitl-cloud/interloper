@@ -12,6 +12,11 @@ past the row limit.
 Instances of one platform over overlapping accounts would count those accounts twice. Every branch is stamped with its
 instance's position, and the query carries a one-row summary of the accounts that appear in more than one instance,
 over the same filtered rows the sums read, so the result refuses a double count whatever the recipe groups by.
+
+With the organisation's semantic layer, every branch also reads its campaigns' names from ``dim_campaigns`` to compute
+``campaign_group`` and whether the campaign is excluded; excluded rows are dropped right after the union, before any
+filter or sum. The query then carries how many distinct campaigns were dropped, and returns that count on a padding
+row (``_present`` NULL) even when no group is left.
 """
 
 from __future__ import annotations
@@ -28,6 +33,7 @@ import ibis.expr.types as ir
 from interloper.destination import TableReference
 from interloper.semantics import ColumnSemantics, semantics_of
 
+from interloper_toolkit.recipe.layer import CAMPAIGN_GROUP, SemanticLayer
 from interloper_toolkit.recipe.model import DERIVED, RecipeError
 from interloper_toolkit.recipe.validate import ValidatedRecipe
 
@@ -35,11 +41,14 @@ __all__ = [
     "CURRENCY_MAX",
     "CURRENCY_MIN",
     "CURRENCY_NULLS",
+    "EXCLUDED_COUNT",
     "OVERLAP_COUNT",
     "OVERLAP_MAX",
     "OVERLAP_MIN",
+    "PRESENT",
     "PlatformViews",
     "RecipeQuery",
+    "table_of",
 ]
 
 CURRENCY_MIN = "_currency_min"
@@ -48,8 +57,12 @@ CURRENCY_NULLS = "_currency_nulls"
 OVERLAP_COUNT = "_overlap_count"
 OVERLAP_MIN = "_overlap_min"
 OVERLAP_MAX = "_overlap_max"
+EXCLUDED_COUNT = "_excluded_count"
+PRESENT = "_present"
 _INSTANCE = "_instance"
 _ACCOUNT = "_account"
+_CAMPAIGN = "_campaign"
+_EXCLUDED = "_excluded"
 
 _IBIS_TYPES: dict[Any, str] = {
     str: "string",
@@ -62,6 +75,30 @@ _IBIS_TYPES: dict[Any, str] = {
     bytes: "binary",
 }
 _GRAIN_UNITS: dict[str, Literal["W", "M"]] = {"week": "W", "month": "M"}
+
+
+def table_of(reference: TableReference) -> ibis.Table:
+    """Build the unbound ibis table a reference points at, typed from its declared schema.
+
+    Args:
+        reference: The table's reference.
+
+    Returns:
+        The table, named by the reference's last part inside its outer parts.
+
+    Raises:
+        RecipeError: The reference declares no schema to type its columns.
+    """
+    if reference.schema is None:
+        raise RecipeError(f"view {reference.name} declares no schema")
+    columns = {spec.name: _IBIS_TYPES.get(spec.type, "string") for spec in reference.schema.field_specs()}
+    *outer, name = reference.parts
+    location = {}
+    if outer:
+        location["database"] = outer[-1]
+    if len(outer) > 1:
+        location["catalog"] = outer[-2]
+    return ibis.table(ibis.schema(columns), name=name, **location)
 
 
 @dataclass(frozen=True)
@@ -80,11 +117,11 @@ class PlatformViews:
         Returns:
             ``fact``, ``campaign_id`` and ``account_id`` (a dimension keyed by its join column) to its table.
         """
-        tables = {"fact": self._table(self.fact)}
+        tables = {"fact": table_of(self.fact)}
         if self.campaigns is not None:
-            tables["campaign_id"] = self._table(self.campaigns)
+            tables["campaign_id"] = table_of(self.campaigns)
         if self.accounts is not None:
-            tables["account_id"] = self._table(self.accounts)
+            tables["account_id"] = table_of(self.accounts)
         return tables
 
     @cached_property
@@ -125,36 +162,29 @@ class PlatformViews:
                 return table.schema()[column]
         return None
 
-    def branch(
-        self,
-        instance: int,
-        columns: list[str],
-        metrics: list[str],
-        types: dict[str, dtypes.DataType],
-        query: RecipeQuery,
-    ) -> ibis.Table:
+    def branch(self, instance: int, types: dict[str, dtypes.DataType], query: RecipeQuery) -> ibis.Table:
         """Project this instance's fact over the range to the requested columns, stamped with its platform.
 
         Args:
             instance: This instance's position among the query's views, stamped on its rows with its account so the
                 query can find an account two instances both count.
-            columns: The dimension columns to project, without ``platform``.
-            metrics: The base metrics to project.
             types: Every projected column's type, the same on every branch so the union lines up.
-            query: The query being built, for its range and date grain.
+            query: The query being built, for its columns, metrics, range, date grain and semantic layer.
 
         Returns:
-            One row per fact row in range, every column cast to its shared type, a missing one NULL.
+            One row per fact row in range, every column cast to its shared type, a missing one NULL; with a semantic
+            layer, also each row's campaign, and whether the layer excludes it.
         """
+        columns, metrics = query.columns, query.base_metrics
         fact = self.tables["fact"]
         rows = fact.filter(fact.date.between(query.validated.start, query.validated.end))
         expressions: dict[str, ibis.Value] = {
-            column: rows[column] for column in [*columns, *metrics] if column in fact.columns
+            column: rows[column] for column in [*query.view_columns, *metrics] if column in fact.columns
         }
         joined = rows
         dimensions = {key: table for key, table in self.tables.items() if key != "fact"}
         for key, table in dimensions.items():
-            wanted = [column for column in columns if column not in expressions and column in table.columns]
+            wanted = [column for column in query.view_columns if column not in expressions and column in table.columns]
             if not wanted:
                 continue
             side = table.select(**{f"_{key}": table[key]}, **{column: table[column] for column in wanted})
@@ -169,34 +199,16 @@ class PlatformViews:
             _INSTANCE: ibis.literal(instance, type="int64"),
             _ACCOUNT: rows.account_id.cast("string"),
         }
+        if query.layer is not None:
+            name = expressions.get("campaign_name", ibis.null("string")).cast("string")
+            expressions[CAMPAIGN_GROUP] = query.layer.group(name)
+            projected[_CAMPAIGN] = rows.campaign_id.cast("string")
+            projected[_EXCLUDED] = query.layer.excluded(name)
         for column in [*columns, *metrics]:
             projected[column] = (
                 expressions[column].cast(types[column]) if column in expressions else ibis.null(types[column])
             )
         return joined.select(**projected)
-
-    def _table(self, reference: TableReference) -> ibis.Table:
-        """Build the unbound ibis table one of the views points at, typed from its declared schema.
-
-        Args:
-            reference: The view's table reference.
-
-        Returns:
-            The table, named by the reference's last part inside its outer parts.
-
-        Raises:
-            RecipeError: The view declares no schema to type its columns.
-        """
-        if reference.schema is None:
-            raise RecipeError(f"view {reference.name} declares no schema")
-        columns = {spec.name: _IBIS_TYPES.get(spec.type, "string") for spec in reference.schema.field_specs()}
-        *outer, name = reference.parts
-        location = {}
-        if outer:
-            location["database"] = outer[-1]
-        if len(outer) > 1:
-            location["catalog"] = outer[-2]
-        return ibis.table(ibis.schema(columns), name=name, **location)
 
 
 @dataclass(frozen=True)
@@ -206,20 +218,29 @@ class RecipeQuery:
     validated: ValidatedRecipe
     views: list[PlatformViews]
     max_rows: int
+    layer: SemanticLayer | None = None
 
     @classmethod
-    def from_views(cls, validated: ValidatedRecipe, views: list[PlatformViews], max_rows: int) -> RecipeQuery:
+    def from_views(
+        cls,
+        validated: ValidatedRecipe,
+        views: list[PlatformViews],
+        max_rows: int,
+        layer: SemanticLayer | None = None,
+    ) -> RecipeQuery:
         """Keep the views of the recipe's platforms.
 
         Args:
             validated: The validated recipe.
             views: Every star schema instance's views, of any platform; several of one platform are all unioned.
             max_rows: The most rows a result may return; the query returns one more so truncation shows.
+            layer: The organisation's semantic layer, ``None`` when it has none: no ``campaign_group``, nothing
+                excluded.
 
         Returns:
             The query over the selected platforms' views.
         """
-        return cls(validated, [view for view in views if view.platform in validated.platforms], max_rows)
+        return cls(validated, [view for view in views if view.platform in validated.platforms], max_rows, layer)
 
     @cached_property
     def dimensions(self) -> list[str]:
@@ -229,6 +250,35 @@ class RecipeQuery:
             The output names of the requested dimensions.
         """
         return [dimension.partition(":")[0] for dimension in self.validated.recipe.dimensions]
+
+    @cached_property
+    def columns(self) -> list[str]:
+        """The non-metric columns every branch projects: dimensions, filtered columns and, when checked, currency.
+
+        Returns:
+            Distinct column names, without ``platform``, which every branch stamps.
+        """
+        recipe = self.validated.recipe
+        names = [
+            *self.dimensions,
+            *(recipe_filter.dimension for recipe_filter in recipe.filters),
+            *(["currency"] if self.checks_currency else []),
+        ]
+        return [column for column in dict.fromkeys(names) if column != "platform"]
+
+    @cached_property
+    def view_columns(self) -> list[str]:
+        """The non-metric columns read from the views, ``campaign_name`` included whenever there is a layer.
+
+        ``campaign_group`` is not read: the semantic layer computes it from ``campaign_name``.
+
+        Returns:
+            Distinct column names.
+        """
+        names = [column for column in self.columns if column != CAMPAIGN_GROUP]
+        if self.layer is not None:
+            names.append("campaign_name")
+        return list(dict.fromkeys(names))
 
     @cached_property
     def date_grain(self) -> str | None:
@@ -295,8 +345,11 @@ class RecipeQuery:
             column: The column name.
 
         Returns:
-            The platforms publishing it.
+            The platforms publishing it; ``campaign_group`` is published where ``campaign_name`` is, when there is a
+            semantic layer.
         """
+        if column == CAMPAIGN_GROUP:
+            return self.publishers("campaign_name") if self.layer is not None else set()
         return {view.platform for view in self.views if view.publishes(column)}
 
     def semantics(self, column: str) -> ColumnSemantics | None:
@@ -322,22 +375,13 @@ class RecipeQuery:
         if not self.views:
             raise RecipeError(f"no star schema views for {', '.join(self.validated.platforms)}")
         recipe = self.validated.recipe
-        columns = [
-            column
-            for column in dict.fromkeys(
-                [
-                    *self.dimensions,
-                    *(recipe_filter.dimension for recipe_filter in recipe.filters),
-                    *(["currency"] if self.checks_currency else []),
-                ]
-            )
-            if column != "platform"
-        ]
-        types = {column: self._type_of(column) for column in [*columns, *self.base_metrics]}
-        branches = (
-            views.branch(instance, columns, self.base_metrics, types, self) for instance, views in enumerate(self.views)
-        )
+        types = {column: self._type_of(column) for column in [*self.columns, *self.base_metrics]}
+        branches = (views.branch(instance, types, self) for instance, views in enumerate(self.views))
         union = ibis.union(*branches, distinct=False)
+        excluded: ibis.Table | None = None
+        if self.layer is not None:
+            excluded = self._exclusions(union)
+            union = union.filter(~union[_EXCLUDED])
 
         for recipe_filter in recipe.filters:
             union = union.filter(recipe_filter.condition(union[recipe_filter.dimension]))
@@ -356,9 +400,13 @@ class RecipeQuery:
                 union.currency.max().name(CURRENCY_MAX),
                 union.currency.isnull().cast("int64").sum().name(CURRENCY_NULLS),
             ]
-        result = union.aggregate(aggregates, by=[union[dimension] for dimension in self.dimensions]).cross_join(
-            self._overlaps(union)
-        )
+        grouped = union.aggregate(aggregates, by=[union[dimension] for dimension in self.dimensions])
+        summary = self._overlaps(union)
+        if excluded is None:
+            result = grouped.cross_join(summary)
+        else:
+            grouped = grouped.mutate(**{PRESENT: ibis.literal(1, type="int64")})
+            result = grouped.right_join(summary.cross_join(excluded), [])
 
         sorted_by = [sort.field.partition(":")[0] for sort in recipe.sort]
         order = [
@@ -389,6 +437,19 @@ class RecipeQuery:
                 label.max().name(OVERLAP_MAX),
             ]
         )
+
+    def _exclusions(self, union: ibis.Table) -> ibis.Table:
+        """Count the distinct campaigns the semantic layer excludes, over every branch's rows in range.
+
+        Args:
+            union: Every branch's rows, before the exclusion and the recipe's filters.
+
+        Returns:
+            One row: how many campaigns, told apart by platform and id, the layer excludes.
+        """
+        dropped = union.filter(union[_EXCLUDED])
+        campaign = dropped.platform.concat(":", dropped[_CAMPAIGN].fill_null(""))
+        return dropped.aggregate([campaign.nunique().name(EXCLUDED_COUNT)])
 
     def _type_of(self, column: str) -> dtypes.DataType:
         """Return the type a column takes on every branch: its type in the first view that carries it.

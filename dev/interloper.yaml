@@ -26,6 +26,7 @@ catalog:
     - interloper_assets.brandwatch.connector.source.Brandwatch
     - interloper_assets.campaign_manager_360.connector.source.CampaignManager360
     - interloper_assets.campaign.performance_analysis.source.CampaignPerformanceAnalysis
+    - interloper_assets.campaign.semantic_layer.source.CampaignSemanticLayer
     - interloper_assets.criteo.connector.source.Criteo
     - interloper_assets.criteo.star_schema.source.CriteoStarSchema
     - interloper_assets.demo.basic.source.DemoSource

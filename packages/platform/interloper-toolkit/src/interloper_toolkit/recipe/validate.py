@@ -7,6 +7,7 @@ from datetime import date
 
 from interloper.semantics import ColumnSemantics
 
+from interloper_toolkit.recipe.layer import CAMPAIGN_GROUP, SemanticLayer
 from interloper_toolkit.recipe.model import DERIVED, Filter, Recipe, RecipeError
 
 __all__ = ["RecipeError", "ValidatedRecipe", "Vocabulary"]
@@ -16,9 +17,14 @@ GRAINS = ("week", "month")
 
 @dataclass(frozen=True)
 class Vocabulary:
-    """What each platform publishes: its three views' column semantics merged, keyed by platform."""
+    """What each platform publishes: its three views' column semantics merged, keyed by platform.
+
+    ``layer`` is the organisation's semantic layer, ``None`` when it has none; with one, ``campaign_group`` is a
+    dimension of every platform, comparable across them.
+    """
 
     platforms: dict[str, dict[str, ColumnSemantics]]
+    layer: SemanticLayer | None = None
 
     def published(self, platforms: list[str], role: str) -> dict[str, list[ColumnSemantics]]:
         """Collect the columns of one role that any of the platforms publishes.
@@ -28,13 +34,17 @@ class Vocabulary:
             role: ``metric`` or ``dimension``.
 
         Returns:
-            Each column name to its semantics on every platform that publishes it, in platform order.
+            Each column name to its semantics on every platform that publishes it, in platform order; with a
+            semantic layer, ``campaign_group`` among the dimensions, comparable on every platform.
         """
         columns: dict[str, list[ColumnSemantics]] = {}
         for platform in platforms:
             for name, semantics in self.platforms[platform].items():
                 if semantics.role == role:
                     columns.setdefault(name, []).append(semantics)
+        if role == "dimension" and self.layer is not None:
+            group = ColumnSemantics(role="dimension", unit=None, comparable=True, aggregation=None)
+            columns[CAMPAIGN_GROUP] = [group for _ in platforms]
         return columns
 
 

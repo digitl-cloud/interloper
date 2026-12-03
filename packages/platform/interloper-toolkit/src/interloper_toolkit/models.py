@@ -1106,6 +1106,8 @@ class VocabularyDescription(BaseModel):
     timezone: str
     relative_ranges: list[str]
     max_days: int
+    campaign_groups: list[str] | None = None
+    excluding_rules: int = 0
 
     @classmethod
     def from_vocabulary(cls, vocabulary: Vocabulary, *, timezone: str, max_days: int) -> VocabularyDescription:
@@ -1117,8 +1119,10 @@ class VocabularyDescription(BaseModel):
             max_days: The longest date range a recipe may span.
 
         Returns:
-            The description, platforms sorted by name.
+            The description, platforms sorted by name; with a semantic layer, its campaign groups (``Ungrouped``
+            last) and how many of its rules exclude campaigns.
         """
+        layer = vocabulary.layer
         return cls(
             platforms=[
                 PlatformVocabulary.from_semantics(platform, vocabulary.platforms[platform])
@@ -1127,4 +1131,6 @@ class VocabularyDescription(BaseModel):
             timezone=timezone,
             relative_ranges=list(get_args(RelativeRange)),
             max_days=max_days,
+            campaign_groups=layer.groups if layer is not None else None,
+            excluding_rules=layer.exclusions if layer is not None else 0,
         )
