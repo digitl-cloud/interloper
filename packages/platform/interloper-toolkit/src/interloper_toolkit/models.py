@@ -23,11 +23,14 @@ definition-specific JSON schema material with no fixed shape to type.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from uuid import UUID
 
 from interloper.connection import CheckResult
+from interloper.errors import QueryLimitError
+from interloper.semantics import ColumnSemantics
 from interloper_db.models import Backfill, Component, Event, Execution, Run
 from interloper_db.store.insights import (
     Activity,
@@ -41,6 +44,11 @@ from interloper_db.store.insights import (
     OrgHealth,
 )
 from pydantic import BaseModel
+
+from interloper_toolkit.recipe.model import DERIVED, RecipeError, RelativeRange
+from interloper_toolkit.recipe.validate import Vocabulary
+
+logger = logging.getLogger(__name__)
 
 _UNSUCCESSFUL_RANGES_LIMIT = 20
 
@@ -59,6 +67,25 @@ class ToolError(BaseModel):
     valid_values: list[str] | None = None
     category: str | None = None
     used_by: list[ComponentRef] | None = None
+
+    @classmethod
+    def from_exception(cls, error: Exception, *, tool: str) -> ToolError:
+        """Turn a tool's failure into the error the model reads, without leaking an unexpected one's message.
+
+        A recipe, query-limit or not-implemented error is written for the model and passes verbatim. Anything else
+        may carry a backend's message, a connection string or a credential, so it is logged and named by its type.
+
+        Args:
+            error: The exception the tool caught.
+            tool: The tool's name, for the log and the message.
+
+        Returns:
+            The tool error.
+        """
+        if isinstance(error, RecipeError | QueryLimitError | NotImplementedError):
+            return cls(error=str(error))
+        logger.exception("Tool %s failed", tool, exc_info=error)
+        return cls(error=f"{tool} failed unexpectedly ({type(error).__name__}); the error is logged")
 
 
 # -- Catalog --------------------------------------------------------------------
@@ -1013,4 +1040,91 @@ class AssetCoverage(BaseModel):
             count=len(page),
             total=len(assets),
             assets=page,
+        )
+
+
+# -- Data -----------------------------------------------------------------------
+
+
+class VocabularyMetric(BaseModel):
+    """A metric a platform publishes: its label, its unit and whether it means the same on every platform."""
+
+    name: str
+    label: str
+    unit: str | None
+    comparable: bool
+
+
+class VocabularyDimension(BaseModel):
+    """A dimension a platform publishes, and whether it means the same on every platform."""
+
+    name: str
+    comparable: bool
+
+
+class PlatformVocabulary(BaseModel):
+    """What one platform's star schema views publish, and the derived metrics its own metrics compute."""
+
+    platform: str
+    metrics: list[VocabularyMetric]
+    dimensions: list[VocabularyDimension]
+    derived_metrics: list[str]
+
+    @classmethod
+    def from_semantics(cls, platform: str, semantics: dict[str, ColumnSemantics]) -> PlatformVocabulary:
+        """Describe a platform from its columns' declared semantics.
+
+        Args:
+            platform: The platform's name.
+            semantics: Each column it publishes to its semantics.
+
+        Returns:
+            The platform's metrics and dimensions, and each derived metric whose two inputs it publishes.
+        """
+        metrics = [
+            VocabularyMetric(
+                name=name, label=name.replace("_", " ").title(), unit=column.unit, comparable=column.comparable
+            )
+            for name, column in semantics.items()
+            if column.role == "metric"
+        ]
+        dimensions = [
+            VocabularyDimension(name=name, comparable=column.comparable)
+            for name, column in semantics.items()
+            if column.role == "dimension"
+        ]
+        published = {metric.name for metric in metrics}
+        derived = [name for name, ratio in DERIVED.items() if {ratio.numerator, ratio.denominator} <= published]
+        return cls(platform=platform, metrics=metrics, dimensions=dimensions, derived_metrics=derived)
+
+
+class VocabularyDescription(BaseModel):
+    """Every platform's vocabulary, the organisation's timezone, and the date ranges a recipe takes."""
+
+    status: Literal["success"] = "success"
+    platforms: list[PlatformVocabulary]
+    timezone: str
+    relative_ranges: list[str]
+    max_days: int
+
+    @classmethod
+    def from_vocabulary(cls, vocabulary: Vocabulary, *, timezone: str, max_days: int) -> VocabularyDescription:
+        """Describe a vocabulary for the model.
+
+        Args:
+            vocabulary: What each platform publishes.
+            timezone: The IANA timezone the organisation's days are counted in.
+            max_days: The longest date range a recipe may span.
+
+        Returns:
+            The description, platforms sorted by name.
+        """
+        return cls(
+            platforms=[
+                PlatformVocabulary.from_semantics(platform, vocabulary.platforms[platform])
+                for platform in sorted(vocabulary.platforms)
+            ],
+            timezone=timezone,
+            relative_ranges=list(get_args(RelativeRange)),
+            max_days=max_days,
         )

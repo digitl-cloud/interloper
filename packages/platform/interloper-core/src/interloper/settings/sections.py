@@ -172,3 +172,21 @@ class RunSettings(Settings):
         description="Seconds the run may go without a heartbeat before the reaper fails it, the scheduler's "
         "`reaper.heartbeat_timeout`; a run that cannot record one for half of it stops itself first.",
     )
+
+
+class RecipeSettings(Settings):
+    """The guardrails a recipe query runs under: what one may scan, span and return."""
+
+    public: ClassVar[frozenset[str]] = frozenset({"max_bytes_billed", "max_days", "max_rows"})
+
+    max_bytes_billed: int = Field(
+        default=10_000_000_000,
+        gt=0,
+        description=(
+            "Bytes a recipe's query may bill before the warehouse refuses it. A recipe reads the views twice, once "
+            "for the totals and once for the check that no account is counted in two star schemas, so its scan is "
+            "roughly double the data the recipe covers."
+        ),
+    )
+    max_days: int = Field(default=400, gt=0, description="Days a recipe's date range may span.")
+    max_rows: int = Field(default=5000, gt=0, description="Rows a recipe's query returns at most.")

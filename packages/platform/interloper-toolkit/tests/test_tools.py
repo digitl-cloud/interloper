@@ -8,7 +8,17 @@ from typing import Any
 
 from interloper_db import RunStatus
 
-from interloper_toolkit import ToolkitContext, analytics, catalog, collection, jobs, lineage, scheduling, sources
+from interloper_toolkit import (
+    ToolkitContext,
+    analytics,
+    catalog,
+    collection,
+    data,
+    jobs,
+    lineage,
+    scheduling,
+    sources,
+)
 from interloper_toolkit.models import ToolError
 from interloper_toolkit.tools import TOOLS, Effect, Tool
 
@@ -22,7 +32,7 @@ class TestTable:
         names = [tool.name for tool in TOOLS]
 
         assert len(names) == len(set(names))
-        for module in (analytics, catalog, collection, jobs, lineage, scheduling, sources):
+        for module in (analytics, catalog, collection, data, jobs, lineage, scheduling, sources):
             public = {
                 name
                 for name, member in vars(module).items()
@@ -52,6 +62,14 @@ class TestTable:
 
     def test_the_credential_taking_tool_carries_secrets(self):
         assert {tool.name for tool in TOOLS if tool.carries_secrets} == {"create_connections"}
+
+    def test_tools_table_registers_data_tools_as_read(self):
+        by_name = {tool.name: tool for tool in TOOLS}
+
+        assert by_name["describe_vocabulary"].effect is Effect.READ
+        assert by_name["describe_vocabulary"].title == "Describe the data"
+        assert by_name["run_recipe"].effect is Effect.READ
+        assert by_name["run_recipe"].title == "Query the data"
 
     def test_reads_are_the_tools_without_a_role_gate(self):
         reads = {tool.name for tool in TOOLS if tool.effect in (Effect.READ, Effect.READ_PROVIDER)}

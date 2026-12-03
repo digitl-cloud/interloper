@@ -73,8 +73,12 @@ class FakeStore:
         """Set up the recorders and the default fixture data."""
         self.caller = _profile()
         self.orgs: dict[UUID, SimpleNamespace] = {
-            _ORG_ID: SimpleNamespace(id=_ORG_ID, name="Dev Org", key="dev-org", created_at=_NOW),
-            _OTHER_ORG_ID: SimpleNamespace(id=_OTHER_ORG_ID, name="Other Org", key="other-org", created_at=_NOW),
+            _ORG_ID: SimpleNamespace(
+                id=_ORG_ID, name="Dev Org", key="dev-org", timezone="Europe/Berlin", created_at=_NOW
+            ),
+            _OTHER_ORG_ID: SimpleNamespace(
+                id=_OTHER_ORG_ID, name="Other Org", key="other-org", timezone="Europe/Berlin", created_at=_NOW
+            ),
         }
         self.roles: dict[tuple[UUID, UUID], str] = {(_ORG_ID, _USER_ID): "admin"}
         self.profiles: dict[UUID, SimpleNamespace] = {_USER_ID: _profile()}
@@ -83,6 +87,7 @@ class FakeStore:
 
         self.created_orgs: list[tuple[str, UUID | None]] = []
         self.updated_orgs: list[tuple[UUID, str | None, str | None]] = []
+        self.updated_timezones: list[str] = []
         self.update_error: Exception | None = None
         self.deleted_orgs: list[UUID] = []
         self.listed_orgs: list[OrganisationQuery] = []
@@ -129,7 +134,7 @@ class FakeStore:
 
     def _create_org(self, name: str, creator_id: UUID | None = None) -> SimpleNamespace:
         self.created_orgs.append((name, creator_id))
-        return SimpleNamespace(id=_ORG_ID, name=name, key=name.lower(), created_at=_NOW)
+        return SimpleNamespace(id=_ORG_ID, name=name, key=name.lower(), timezone="Europe/Berlin", created_at=_NOW)
 
     def _list_orgs(self, query: OrganisationQuery) -> Page:
         self.listed_orgs.append(query)
@@ -140,12 +145,22 @@ class FakeStore:
             raise NotFoundError(f"Organisation {org_id} not found")
         return self.orgs[org_id]
 
-    def _update_org(self, org_id: UUID, *, name: str | None = None, key: str | None = None) -> SimpleNamespace:
+    def _update_org(
+        self, org_id: UUID, *, name: str | None = None, key: str | None = None, timezone: str | None = None
+    ) -> SimpleNamespace:
         if self.update_error is not None:
             raise self.update_error
         self.updated_orgs.append((org_id, name, key))
+        if timezone is not None:
+            self.updated_timezones.append(timezone)
         current = self.orgs[org_id]
-        return SimpleNamespace(id=org_id, name=name or current.name, key=key or current.key, created_at=_NOW)
+        return SimpleNamespace(
+            id=org_id,
+            name=name or current.name,
+            key=key or current.key,
+            timezone=timezone or current.timezone,
+            created_at=_NOW,
+        )
 
     def _delete_org(self, org_id: UUID) -> None:
         self.deleted_orgs.append(org_id)
@@ -327,6 +342,7 @@ class TestCreateOrganisation:
             "id": str(_ORG_ID),
             "name": "Acme",
             "key": "acme",
+            "timezone": "Europe/Berlin",
             "created_at": "2026-06-01T00:00:00Z",
         }
         assert store.created_orgs == [("Acme", _USER_ID)]
@@ -340,8 +356,8 @@ class TestListOrganisations:
 
     def test_lists_the_users_organisations(self, client: TestClient, store: FakeStore) -> None:
         store.user_orgs = [
-            SimpleNamespace(id=_ORG_ID, name="Dev Org", key="dev-org", created_at=_NOW),
-            SimpleNamespace(id=uuid4(), name="Other", key="other", created_at=None),
+            SimpleNamespace(id=_ORG_ID, name="Dev Org", key="dev-org", timezone="Europe/Berlin", created_at=_NOW),
+            SimpleNamespace(id=uuid4(), name="Other", key="other", timezone="Europe/Berlin", created_at=None),
         ]
 
         response = client.get("/organisations")
@@ -413,9 +429,23 @@ class TestUpdateOrganisation:
             "id": str(_ORG_ID),
             "name": "Renamed",
             "key": "dev-org",
+            "timezone": "Europe/Berlin",
             "created_at": "2026-06-01T00:00:00Z",
         }
         assert store.updated_orgs == [(_ORG_ID, "Renamed", None)]
+
+    def test_update_organisation_timezone(self, client: TestClient, store: FakeStore) -> None:
+        response = client.patch(f"/organisations/{_ORG_ID}", json={"timezone": "America/New_York"})
+
+        assert response.status_code == 200
+        assert response.json()["timezone"] == "America/New_York"
+        assert store.updated_timezones == ["America/New_York"]
+
+    def test_update_organisation_rejects_unknown_timezone(self, client: TestClient, store: FakeStore) -> None:
+        response = client.patch(f"/organisations/{_ORG_ID}", json={"timezone": "Mars/Olympus"})
+
+        assert response.status_code == 422
+        assert store.updated_timezones == []
 
     def test_an_editor_cannot_rename(self, client: TestClient, store: FakeStore) -> None:
         store.roles[(_ORG_ID, _USER_ID)] = "editor"

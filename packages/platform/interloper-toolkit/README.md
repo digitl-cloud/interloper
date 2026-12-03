@@ -32,7 +32,10 @@ Modules:
 - `lineage`: dependency analysis, impact assessment, DAG traversal
 - `scheduling`: jobs, runs and backfills, monitoring and control
 - `analytics`: job health, run statistics, partition coverage
+- `data`: the star schema vocabulary, and recipes run over the views
+- `recipe`: recipes, their validation, their compilation to one query, and their results
 - `tools`: the table above
 
-Depends only on `interloper-core` and `interloper-db`; no LLM-framework
-dependencies (no pydantic-ai, no mcp).
+Depends only on `interloper-core`, `interloper-db` and `ibis-framework`
+(recipes compile to ibis expressions); no LLM-framework dependencies (no
+pydantic-ai, no mcp).

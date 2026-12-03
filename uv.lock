@@ -2485,12 +2485,14 @@ name = "interloper-toolkit"
 version = "0.149.0"
 source = { editable = "packages/platform/interloper-toolkit" }
 dependencies = [
+    { name = "ibis-framework" },
     { name = "interloper-core" },
     { name = "interloper-db" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "ibis-framework", specifier = ">=12,<13" },
     { name = "interloper-core", editable = "packages/platform/interloper-core" },
     { name = "interloper-db", editable = "packages/platform/interloper-db" },
 ]

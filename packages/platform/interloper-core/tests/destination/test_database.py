@@ -450,3 +450,12 @@ class TestCreateView:
         destination = ViewlessDatabase(id="db")
         with pytest.raises(ConfigError, match="declares no dialect"):
             destination.create_view(plain_asset(destinations=[destination]), Definition())
+
+
+class TestQuery:
+    """A read-only query is the backend's to implement."""
+
+    def test_query_not_supported_by_default(self):
+        destination = RecordingDatabase(id="db")
+        with pytest.raises(NotImplementedError, match="does not support recipe queries"):
+            destination.query("SELECT 1 AS a")

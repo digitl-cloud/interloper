@@ -93,6 +93,15 @@ class TestKey:
         updated = store.organisations.update(org.id, name="Acme Corp")
         assert (updated.name, updated.key) == ("Acme Corp", "acme")
 
+    def test_new_organisation_defaults_to_berlin(self, store: Store):
+        assert store.organisations.create(name="Acme").timezone == "Europe/Berlin"
+
+    def test_update_sets_the_timezone(self, store: Store):
+        org = store.organisations.create(name="Acme")
+        updated = store.organisations.update(org.id, timezone="Asia/Tokyo")
+        assert updated.timezone == "Asia/Tokyo"
+        assert store.organisations.get(org.id).timezone == "Asia/Tokyo"
+
     def test_update_sets_a_free_key(self, store: Store):
         org = store.organisations.create(name="Acme")
         updated = store.organisations.update(org.id, key="acme-eu")

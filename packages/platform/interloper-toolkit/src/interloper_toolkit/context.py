@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -34,7 +35,7 @@ class ToolkitContext:
 def serialize(obj: Any) -> Any:
     """Convert a SQLModel instance (or collection) to a JSON-safe dict.
 
-    Recursively handles UUIDs, datetimes, dates, lists, and nested models.
+    Recursively handles UUIDs, datetimes, dates, decimals (as floats), lists, and nested models.
 
     Args:
         obj: A SQLModel row, dict, list, or primitive.
@@ -47,6 +48,8 @@ def serialize(obj: Any) -> Any:
         return None
     if isinstance(obj, (str, int, float, bool)):
         return obj
+    if isinstance(obj, Decimal):
+        return float(obj)
     if isinstance(obj, UUID):
         return str(obj)
     if isinstance(obj, datetime.datetime):

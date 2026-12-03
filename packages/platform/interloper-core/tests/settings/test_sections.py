@@ -1,18 +1,28 @@
 """Tests for ``interloper.settings.sections``."""
 
 import pytest
+from pydantic import ValidationError
 
 from interloper.errors import ConfigError
 from interloper.settings import (
     CatalogSettings,
     LogSettings,
+    RecipeSettings,
     RunnerSettings,
     RunSettings,
     ServerSettings,
     TelemetrySettings,
 )
 
-SECTIONS = [CatalogSettings, LogSettings, RunnerSettings, RunSettings, ServerSettings, TelemetrySettings]
+SECTIONS = [
+    CatalogSettings,
+    LogSettings,
+    RecipeSettings,
+    RunnerSettings,
+    RunSettings,
+    ServerSettings,
+    TelemetrySettings,
+]
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +41,7 @@ def _no_ambient_yaml(tmp_path, monkeypatch: pytest.MonkeyPatch):
     [
         (CatalogSettings, "catalog"),
         (LogSettings, "log"),
+        (RecipeSettings, "recipe"),
         (RunnerSettings, "runner"),
         (RunSettings, "run"),
         (ServerSettings, "server"),
@@ -136,3 +147,25 @@ def test_server_internal_url_env_override(monkeypatch: pytest.MonkeyPatch):
 def test_server_public_url_is_the_external_url_else_the_local_server(external_url: str, public_url: str):
     """The OAuth issuer the API and the MCP server both name."""
     assert ServerSettings(external_url=external_url, port=3100).public_url == public_url
+
+
+def test_recipe_settings_defaults():
+    """The guardrails a recipe query runs under, until a deployment sets them."""
+    recipe = RecipeSettings()
+
+    assert (recipe.max_bytes_billed, recipe.max_days, recipe.max_rows) == (10_000_000_000, 400, 5000)
+
+
+def test_recipe_settings_read_the_environment(monkeypatch: pytest.MonkeyPatch):
+    """A deployment sets a guardrail through its ``INTERLOPER_RECIPE_*`` variable."""
+    monkeypatch.setenv("INTERLOPER_RECIPE_MAX_ROWS", "100")
+
+    assert RecipeSettings().max_rows == 100
+
+
+@pytest.mark.parametrize("field", ["max_bytes_billed", "max_days", "max_rows"])
+@pytest.mark.parametrize("value", [0, -1])
+def test_recipe_settings_refuse_a_guardrail_below_one(field: str, value: int):
+    """A zero or negative guardrail would refuse every recipe, or let one through unbounded."""
+    with pytest.raises(ValidationError, match=field):
+        RecipeSettings.model_validate({field: value})
