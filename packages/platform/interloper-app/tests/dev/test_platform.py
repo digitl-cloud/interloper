@@ -37,7 +37,7 @@ def spec() -> PlatformSpec:
         parent=os.getpid(),
         root="/work/acme",
         public_url="http://127.0.0.1:3100",
-        sign_in=SignIn.generate("acme", "acme"),
+        sign_in=SignIn.generate("acme"),
         ui_entries={"acme": "http://127.0.0.1:5173/src/index.ts", "beta": "http://127.0.0.1:5173/other.ts"},
     )
 

@@ -22,35 +22,34 @@ PATH = "/api/dev/sign-in"
 
 
 class SignIn(BaseModel):
-    """The code the link carries, and where it lands.
+    """The code the link carries, and the organisation it lands on.
 
-    The local developer and the organisation are looked up when the link is
-    followed, not when ``dev`` starts, so a database reset under a running
-    ``dev`` never leaves the route pointing at rows that are gone.
+    The link lands on the organisation, never on an extension's page: an
+    extension's UI registers its pages in the browser, so the server cannot
+    know one exists. The local developer and the organisation are looked up
+    when the link is followed, not when ``dev`` starts, so a database reset
+    under a running ``dev`` never leaves the route pointing at rows that are
+    gone.
 
     Attributes:
         code: The secret the link carries.
         organisation: The dev organisation's name, the project's.
-        extension: The key of the extension whose page the link lands on;
-            ``None`` lands on the organisation.
     """
 
     code: str
     organisation: str
-    extension: str | None = None
 
     @classmethod
-    def generate(cls, organisation: str, extension: str | None = None) -> SignIn:
+    def generate(cls, organisation: str) -> SignIn:
         """Draw a fresh code.
 
         Args:
             organisation: The dev organisation's name.
-            extension: The key of the extension to land on, if any.
 
         Returns:
             The sign-in, its code 32 random bytes, URL-safe.
         """
-        return cls(code=secrets.token_urlsafe(32), organisation=organisation, extension=extension)
+        return cls(code=secrets.token_urlsafe(32), organisation=organisation)
 
     def link(self, port: int) -> str:
         """Spell the link to print and open.
@@ -100,8 +99,7 @@ class SignIn(BaseModel):
             settings: The API's settings, the session cookie's among them.
 
         Returns:
-            A redirect to the extension's page or the organisation, the
-            session cookie set.
+            A redirect to the organisation, the session cookie set.
 
         Raises:
             HTTPException: 403 when the code is not the one ``dev`` printed.
@@ -109,7 +107,6 @@ class SignIn(BaseModel):
         if not secrets.compare_digest(code.encode(), self.code.encode()):
             raise HTTPException(status_code=403, detail="This is not the sign-in link interloper dev printed")
         developer, organisation = self.ensure(store)
-        landing = f"/{organisation.key}/ext/{self.extension}" if self.extension else f"/{organisation.key}"
-        response = RedirectResponse(url=landing, status_code=302)
+        response = RedirectResponse(url=f"/{organisation.key}", status_code=302)
         settings.auth.set_session_cookie(response, store.tokens.create_session(developer.id))
         return response
