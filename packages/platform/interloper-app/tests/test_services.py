@@ -163,7 +163,7 @@ class TestParentWatchdog:
     """The dev-mode orphan watchdog."""
 
     def test_reparenting_returns(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        # `make dev-up` runs us under make/uv; if that chain dies we get
+        # `interloper dev` runs us under uv; if that chain dies we get
         # reparented and must not run on as an orphan.
         parent_pids = iter([os.getppid(), 1, 1])
         monkeypatch.setattr(os, "getppid", lambda: next(parent_pids))

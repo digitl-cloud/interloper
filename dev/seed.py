@@ -4,16 +4,13 @@
 Creates (idempotently):
 
 - a super-admin :class:`Profile` for the dev user (see ``INTERLOPER_DEV_USER``),
-- the repository's dev :class:`Organisation`, with that profile as ``admin``
-  member: the one ``interloper dev`` serves the repository in, found by the
-  same key,
-- unless ``--no-demo``: the ``demo`` catalog source and its assets (the
-  ``a -> b,c,d -> e`` DAG) and a daily partitioned :class:`Job` over it.
+- ``Dev Org``, with that profile as ``admin`` member,
+- the ``demo`` catalog source and its assets (the ``a -> b,c,d -> e`` DAG) and
+  a daily partitioned :class:`Job` over it.
 
-The host path (``make dev-reset``) seeds with ``--no-demo``: ``make dev-up``
-runs ``interloper dev -f collection.yaml``, which declares the demo source and
-its job itself. The compose stack, which cannot run ``interloper dev``, and
-the screenshot tooling built on it seed the demo here.
+For the compose stack, which cannot run ``interloper dev``, and the screenshot
+tooling built on it; the local instance declares the same demo in
+``dev/collection.yaml``.
 
 It reuses the same Store/CLI APIs the app uses — no hand-rolled row inserts —
 so the seeded shape stays in sync with production code paths. Safe to re-run:
@@ -26,8 +23,8 @@ holds claims it, so your first login with that address, through any provider,
 lands on the seeded profile: super-admin in the seed org, no duplicate, and no
 mail server needed.
 
-Run directly against a reachable Postgres (host path or inside the compose
-``seed`` service)::
+Run directly against a reachable Postgres (from the repository root, or inside
+the compose ``seed`` service)::
 
     INTERLOPER_DEV_USER_EMAIL=you@example.com uv run python dev/seed.py
 
@@ -37,7 +34,6 @@ env), so point those at the target database before running.
 
 from __future__ import annotations
 
-import argparse
 import os
 from uuid import UUID
 
@@ -53,8 +49,7 @@ from interloper_db.store import ComponentQuery, ProfileQuery, Store
 DEV_USER_EMAIL = os.environ.get("INTERLOPER_DEV_USER_EMAIL", "admin@dev.local")
 
 ORG_NAME = "Dev Org"
-# The key `interloper dev` derives from the workspace's [project].name, so both find the same organisation.
-ORG_KEY = derive_key("interloper-workspace")
+ORG_KEY = derive_key(ORG_NAME)
 
 DEMO_SOURCE_KEY = "demo_source"  # catalog key of interloper_assets.demo.basic.source.DemoSource
 DEMO_SOURCE_NAME = "Demo Data"
@@ -78,7 +73,7 @@ def _ensure_super_admin(store: Store) -> tuple[Profile, bool]:
 
 
 def _ensure_org(store: Store, admin_id: UUID) -> Organisation:
-    """Return the repository's dev org, creating it (with admin as member) if absent."""
+    """Return the dev org, creating it (with admin as member) if absent."""
     return store.organisations.ensure(ORG_NAME, key=ORG_KEY, admin_id=admin_id)
 
 
@@ -115,9 +110,6 @@ def _ensure_demo_job(store: Store, org_id: UUID, source_id: UUID) -> bool:
 
 def main() -> None:
     """Provision the dev dataset against the configured database."""
-    parser = argparse.ArgumentParser(description="Seed a local/dev interloper database.")
-    parser.add_argument("--no-demo", action="store_true", help="Seed the dev user and organisation only")
-    demo = not parser.parse_args().no_demo
     postgres = PostgresSettings.get()
     catalog = il.Catalog.from_settings()
 
@@ -138,8 +130,6 @@ def main() -> None:
     print("Seed complete:")
     print(f"  org    : {org.name} ({org.id})")
     print(f"  admin  : {DEV_USER_EMAIL} ({admin.id}) [super_admin] ({how})")
-    if not demo:
-        return
     source = _ensure_demo_source(store, org.id)
     assert source.id is not None
     asset_count = len(source.children)

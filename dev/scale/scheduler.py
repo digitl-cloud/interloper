@@ -17,8 +17,7 @@ second each, so a run of a job over 30 assets lasts about half a minute.
 
 Prints every ``--report`` seconds the loops' pass times, the pods' spec
 loads (``spec``) and event deliveries (``ingest``), and the runs' dispatch
-latency, and writes a summary to ``state/`` at the end. Run from ``dev/``,
-whose ``interloper.yaml`` holds the catalog the pods build their runs with::
+latency, and writes a summary to ``state/`` at the end. Run from ``dev/``::
 
     uv run python scale/scheduler.py --orgs 10 --live-runs 3 --duration 600
 """

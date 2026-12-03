@@ -1,7 +1,7 @@
 # Local dev/test stack: Postgres + seed + api + scheduler + frontend.
 #
-# Lives under dev/ because it is dev-only — it mounts this directory's
-# interloper.yaml (catalog-only) and seed.py. Build context is the repo root
+# Lives under dev/ because it is dev-only: it mounts the repo-root
+# interloper.yaml and this directory's seed.py. Build context is the repo root
 # (..), where the multi-target dockerfile lives. The one-shot `seed` service
 # migrates the DB and inserts the minimal dataset (see seed.py) before
 # api/scheduler start.
@@ -17,9 +17,8 @@
 
 name: interloper-dev
 
-# Shared interloper settings. The mounted interloper.yaml carries only the
-# catalog (no postgres/launcher/runner blocks), so these env vars drive the DB
-# connection and select the in-process launcher/runner.
+# Shared interloper settings. They beat the mounted interloper.yaml field by
+# field: the containers' database, launcher and runner.
 x-interloper-env: &interloper-env
   INTERLOPER_POSTGRES_HOST: postgres
   INTERLOPER_POSTGRES_PORT: "5432"
@@ -67,9 +66,9 @@ x-api-build: &api-build
   args:
     API_EXTRAS: agent
 
-# Mount the dev catalog so seed/api/scheduler all load the same sources.
+# Mount the repository's config so seed/api/scheduler all read the same settings.
 x-interloper-config: &interloper-config
-  - ./interloper.yaml:/interloper/interloper.yaml:ro
+  - ../interloper.yaml:/interloper/interloper.yaml:ro
 
 # Load the repo-root .env into the Python services (connector OAuth creds,
 # GEMINI_API_KEY, SMTP password, …). Optional, so a missing .env is fine. The
@@ -109,7 +108,7 @@ services:
     environment: *interloper-env
     env_file: *dotenv
     volumes:
-      - ./interloper.yaml:/interloper/interloper.yaml:ro
+      - ../interloper.yaml:/interloper/interloper.yaml:ro
       - ./seed.py:/interloper/seed.py:ro
     command: ["sh", "-c", "interloper db init && python seed.py"]
     restart: "no"
@@ -146,7 +145,7 @@ services:
     # (dev-only; the launcher likewise runs spawned run-containers as root).
     user: root
     volumes:
-      - ./interloper.yaml:/interloper/interloper.yaml:ro
+      - ../interloper.yaml:/interloper/interloper.yaml:ro
       # Let the launcher spawn run/asset containers on the host Docker daemon.
       # NOTE: those containers reach Postgres via host.docker.internal, which
       # resolves on Docker Desktop (macOS/Windows) out of the box. On Linux it
@@ -164,7 +163,7 @@ services:
     environment:
       API_UPSTREAM: http://api:3000
     ports:
-      # The app lives here — matches `make dev-up` (:3000) for consistency.
+      # The app lives here, on the port `interloper dev` serves by default.
       - "3000:80"
 
 volumes:

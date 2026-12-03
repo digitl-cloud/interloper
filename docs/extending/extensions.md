@@ -501,7 +501,7 @@ losing the components made in the app and the run history; what the files or tar
 written again on start. Declined, or with no terminal to ask on, `dev` stops and says to delete
 the file, with its `-wal` and `-shm` files. A configured Postgres is migrated instead.
 
-To work on a UI with hot reload, install its Python package editable and run `make dev-up`:
+To work on a UI with hot reload, install its Python package editable and run `interloper dev`:
 `interloper dev` serves every extension UI the project holds from its own Vite dev server
 (`uv pip install -e examples/extension` for the example, which is not a workspace package and is
 never published). The app then imports the extension's entry from that server instead of its

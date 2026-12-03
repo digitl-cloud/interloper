@@ -1,59 +1,105 @@
-postgres:
-  host: localhost
-  port: 5432
-  user: postgres
-  password: postgres
-  database: interloper
+encryption:
+  key: dev-encryption-key-not-for-production
 
-server:
-  host: 0.0.0.0
-  port: 3000
+# postgres:
+#   host: localhost
+#   port: 5432
+#   user: ""
+#   password: ""
+#   database: interloper
+#   statement_timeout: null
 
-cron:
-  reconcile_interval: 10
+# server:
+#   enabled: true
+#   host: 0.0.0.0
+#   port: 3000
+#   external_url: ""
+#   internal_url: http://localhost:3000
 
-worker:
-  poll_interval: 5
+# auth:
+#   google_client_id: ""
+#   google_client_secret: ""
+#   microsoft_client_id: ""
+#   microsoft_client_secret: ""
+#   cookie_secure: true
+#   session_expiry_days: 30
+#   access_token_expiry_minutes: 60
+#   refresh_token_expiry_days: 30
+#   super_admin_emails: []
+#   allowed_domains: []
 
-launcher:
-  type: in_process
+# smtp:
+#   host: smtp.gmail.com
+#   port: 465
+#   user: "noreply@interloper.dev"
+#   password: ""
+#   from_addr: noreply@interloper.dev
 
-  # type: docker
-  # config:
-  #   image: interloper-scheduler:latest
-  #   internal_url: http://host.docker.internal:3000
+# catalog:
+#   include: []
 
-  # type: kubernetes
-  # config:
-  #   image: interloper-scheduler:latest
-  #   namespace: interloper
-  #   image_pull_policy: Never
+# quota:
+#   max_sources: null
+#   max_assets_per_source: null
+#   max_successful_runs_per_month: null
+#   max_backfill_partitions: null
 
-runner:
-  type: async
+# agent:
+#   enabled: false
+#   model: null
 
-  # type: docker
-  # config:
-  #   image: interloper-scheduler:latest
-  #   auto_remove: false
-  #   image_pull_policy: Never
+# mcp:
+#   host: 0.0.0.0
+#   port: 3001
+#   token: ""
 
-  # type: kubernetes
-  # config:
-  #   image: interloper-scheduler:latest
-  #   namespace: interloper
+# runner:
+#   type: async
+#   config: {}
 
-smtp:
-  host: smtp.gmail.com
-  port: 465
-  user: "no-reply@digitlcloud.com"
+# launcher:
+#   type: in_process
+#   config: {}
 
-otel:
-  enabled: false
-  endpoint: http://localhost:4317
-  protocol: grpc
+# run:
+#   token: ""
+#   heartbeat_interval: 10
+#   heartbeat_timeout: 90
 
-  # protocol: http/protobuf   # endpoint: http://localhost:4318
-  # sample_ratio: 0.1
-  # traces: false
-  # metrics: false
+# cron:
+#   enabled: true
+#   reconcile_interval: 10
+#   max_execution_delay: 3600
+#   batch_size: 50
+
+# worker:
+#   enabled: true
+#   poll_interval: 5
+
+# reaper:
+#   enabled: true
+#   poll_interval: 15
+#   startup_timeout: 600
+#   heartbeat_interval: 10
+#   heartbeat_timeout: 90
+#   run_timeout: 43200
+#   credential_retention_days: 30
+
+# renewal:
+#   enabled: true
+#   reconcile_interval: 60
+#   batch_size: 50
+
+# log:
+#   format: text
+
+# otel:
+#   enabled: false
+#   endpoint: ""
+#   protocol: grpc
+#   headers: ""
+#   service_name: ""
+#   traces: true
+#   metrics: true
+#   sample_ratio: 1.0
+#   metric_export_interval: 60
