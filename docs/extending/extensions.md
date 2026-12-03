@@ -497,6 +497,14 @@ partitioned assets backfills its trailing window), so the app opens on its runs;
 an edit fires nothing. Without them, `dev` serves the collection you build in the app.
 `uv run interloper run weather.paris` runs the same instance in the terminal, recording nothing.
 
+To try an extension against platform code that is not released yet, run `dev` against a
+checkout of the platform:
+`uv run --with-editable <checkout>/packages/platform/interloper-app interloper dev`. uv installs
+the checkout's platform packages editable over the project's, leaving its lock alone, and `dev`
+holds every package installed editable, wherever it is: an edit in the checkout restarts the
+platform as one in the project does, and the app is served from the checkout's Nuxt source with
+hot reload (installing its dependencies with pnpm on first use).
+
 The SQLite files in `.interloper/` are never migrated. When a release needs another revision than
 a file is at, `dev` names the file and both revisions and offers to delete it and start afresh,
 losing the components made in the app and the run history; what the files or targets declare is

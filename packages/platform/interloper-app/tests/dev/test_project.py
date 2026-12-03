@@ -96,13 +96,13 @@ class TestDiscover:
 
         assert (project.root, project.name) == (tmp_path.resolve(), tmp_path.name)
 
-    def test_it_holds_the_distributions_installed_editable_from_under_it(self, tmp_path: Path, installed):
+    def test_it_holds_every_distribution_installed_editable(self, tmp_path: Path, installed):
         root = _pyproject(tmp_path / "acme", '[project]\nname = "acme"\n')
         installed.extend(
             [
                 _distribution(root.as_uri()),
                 _distribution((root / "examples" / "extension").as_uri()),
-                _distribution((tmp_path / "elsewhere").as_uri()),
+                _distribution((tmp_path / "checkout" / "interloper-app").as_uri()),
                 _distribution((root / "vendored").as_uri(), editable=False),
                 SimpleNamespace(read_text=lambda name: None),
             ]
@@ -110,7 +110,11 @@ class TestDiscover:
 
         project = DevProject.discover(root)
 
-        assert project.held == (root.resolve(), (root / "examples" / "extension").resolve())
+        assert project.held == (
+            root.resolve(),
+            (root / "examples" / "extension").resolve(),
+            (tmp_path / "checkout" / "interloper-app").resolve(),
+        )
 
 
 class TestExtensions:
@@ -210,6 +214,19 @@ class TestWatches:
         (project.root / ".git").mkdir()
         assert project.watches(Change.modified, str(project.root / "src" / "routes.py")) is True
 
+    def test_a_held_directory_outside_the_root_is_watched_too(self, tmp_path: Path):
+        root, checkout = tmp_path / "acme", tmp_path / "checkout" / "interloper-core"
+        project = DevProject(root, "acme", root / "interloper.yaml", held=(root, root / "examples", checkout))
+
+        assert project.watched == [root, checkout]
+        assert project.watches(Change.modified, str(checkout / "src" / "interloper" / "dag.py")) is True
+
+    def test_a_file_is_named_from_the_root_or_in_full_outside_it(self, project: DevProject, tmp_path_factory):
+        outside = tmp_path_factory.mktemp("checkout") / "interloper" / "dag.py"
+
+        assert project.display(str(project.root / "src" / "routes.py")) == "src/routes.py"
+        assert project.display(str(outside)) == str(outside)
+
     def test_a_pnpm_workspace_installs_with_pnpm(self, project: DevProject):
         assert project.pnpm_workspace is False
         (project.root / "pnpm-workspace.yaml").write_text("packages: []\n")
@@ -244,6 +261,15 @@ class TestAppSource:
         root = _pyproject(tmp_path, '[project]\nname = "interloper-workspace"\n[tool.uv.workspace]\nmembers = ["*"]\n')
         app = tmp_path / "interloper-app"
         installed.append(_distribution(app.as_uri()))
+        monkeypatch.setattr(DevProject, "_location", staticmethod(lambda package: app / "src" / "interloper_app"))
+        monkeypatch.setattr(project_module, "source_dir", lambda: app / "app")
+
+        assert DevProject.discover(root).app_source == app / "app"
+
+    def test_a_project_run_against_a_checkout_serves_the_checkout_s_app(self, tmp_path: Path, monkeypatch, installed):
+        root = _pyproject(tmp_path / "matcher", '[project]\nname = "matcher"\n')
+        app = tmp_path / "checkout" / "packages" / "platform" / "interloper-app"
+        installed.extend([_distribution(root.as_uri()), _distribution(app.as_uri())])
         monkeypatch.setattr(DevProject, "_location", staticmethod(lambda package: app / "src" / "interloper_app"))
         monkeypatch.setattr(project_module, "source_dir", lambda: app / "app")
 

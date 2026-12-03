@@ -84,8 +84,10 @@ The collection can also come from files: an instance in a module (`uv run interl
 weather.paris`), or the documents of a spec file (`uv run interloper dev -f collection.yaml`).
 Either serves the collection from those files alone, read-only in the app, from a database of its
 own, and `--run` fires each job they declare once at start; without them, `dev` serves the
-collection you build in the app.
-[Extensions & registries](extensions.md#building-it-with-the-sdk) says more about both.
+collection you build in the app. To run against a checkout of the platform instead of its
+release, add it editable: `uv run --with-editable <checkout>/packages/platform/interloper-app
+interloper dev`.
+[Extensions & registries](extensions.md#building-it-with-the-sdk) says more about all three.
 
 ## Build and ship it
 

@@ -2,9 +2,10 @@
 
 What the project holds is served from source and reloads; everything else
 runs as installed. It holds the Python files under its root, and every
-distribution installed editable from a directory under it, as its
-``direct_url.json`` records: uv installs the project itself editable, and
-every member of a workspace. Nothing is decided from folder names.
+distribution installed editable, as its ``direct_url.json`` records: uv
+installs the project itself editable and every member of a workspace, and
+``uv run --with-editable <checkout>/packages/platform/interloper-app`` adds a
+checkout's platform packages. Nothing is decided from folder names.
 """
 
 from __future__ import annotations
@@ -69,8 +70,8 @@ class DevProject:
             it declares none; it names the dev organisation.
         config: The ``interloper.yaml`` every command reads, in the
             directory ``dev`` runs from.
-        held: The directories of the distributions installed editable from
-            under the root.
+        held: The directories of the distributions installed editable,
+            under the root or not.
         files: The spec files ``dev`` applies, absolute; watched wherever
             they are.
     """
@@ -114,26 +115,29 @@ class DevProject:
             (path for path, pyproject in declared.items() if cls._workspace_holds(path, pyproject, nearest)), nearest
         )
         name = declared.get(root, {}).get("project", {}).get("name") or root.name
-        return cls(root, name, directory / CONFIG, cls._editable_under(root), files)
+        return cls(root, name, directory / CONFIG, cls._editable(), files)
 
     @property
     def watched(self) -> list[Path]:
-        """The directories whose edits restart the platform: the root, and those of the spec files outside it.
+        """The directories whose edits restart the platform: the root, and those held or of spec files outside it.
 
         Returns:
             Each directory once.
         """
-        outside = [file.parent for file in self.files if not file.is_relative_to(self.root)]
+        outside = [
+            directory
+            for directory in (*self.held, *(file.parent for file in self.files))
+            if not directory.is_relative_to(self.root)
+        ]
         return list(dict.fromkeys([self.root, *outside]))
 
     @property
     def app_source(self) -> Path | None:
-        """The app's own Nuxt source, when the project holds interloper-app: the platform's repository.
+        """The app's own Nuxt source, when the project holds interloper-app: the repository, or a checkout of it.
 
         Returns:
-            The ``app/`` beside the interloper-app package installed editable
-            from under the root, or ``None`` when interloper-app runs as
-            installed.
+            The ``app/`` beside the interloper-app package installed editable,
+            or ``None`` when interloper-app runs as installed.
         """
         location = self._location("interloper_app")
         if location is None or not any(location.is_relative_to(path) for path in self.held):
@@ -225,6 +229,18 @@ class DevProject:
             return False
         return not any(self._kept_apart(parent) for parent in edited.parents if parent.is_relative_to(self.root))
 
+    def display(self, path: str | Path) -> str:
+        """Name a file in dev's lines: relative to the root when under it, absolute otherwise.
+
+        Args:
+            path: The file's absolute path.
+
+        Returns:
+            The name to show.
+        """
+        file = Path(path)
+        return str(file.relative_to(self.root)) if file.is_relative_to(self.root) else str(file)
+
     # -- Internals -------------------------------------------------------------
 
     def _kept_apart(self, directory: Path) -> bool:
@@ -284,11 +300,8 @@ class DevProject:
             return tomllib.load(file)
 
     @staticmethod
-    def _editable_under(root: Path) -> tuple[Path, ...]:
-        """Find the distributions installed editable from a directory under the root.
-
-        Args:
-            root: The project's root.
+    def _editable() -> tuple[Path, ...]:
+        """Find the distributions installed editable.
 
         Returns:
             Their directories, each once, sorted.
@@ -302,9 +315,7 @@ class DevProject:
             url = urlsplit(direct_url.get("url", ""))
             if url.scheme != "file" or not direct_url.get("dir_info", {}).get("editable"):
                 continue
-            directory = Path(url2pathname(url.path)).resolve()
-            if directory.is_relative_to(root):
-                directories.add(directory)
+            directories.add(Path(url2pathname(url.path)).resolve())
         return tuple(sorted(directories))
 
     @staticmethod

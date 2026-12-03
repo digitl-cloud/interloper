@@ -233,7 +233,7 @@ class DevCommand(Command):
                 raise SystemExit("Error: the app's Nuxt dev server stopped (see its output above).")
             if not changes:
                 continue
-            edited = ", ".join(sorted({str(Path(path).relative_to(project.root)) for _, path in changes}))
+            edited = ", ".join(sorted({project.display(path) for _, path in changes}))
             logger.info("%s changed: restarting", edited)
             if any(Path(path).name == MANIFEST for _, path in changes):
                 cls._refresh_uis(project, platform, nuxt, uis)
