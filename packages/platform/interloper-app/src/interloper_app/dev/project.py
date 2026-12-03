@@ -17,6 +17,7 @@ import tomllib
 from collections.abc import Sequence
 from dataclasses import dataclass
 from fnmatch import fnmatch
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,6 +27,7 @@ from interloper.extension import Manifests
 from watchfiles import Change, DefaultFilter
 
 from interloper_app.assets import source_dir
+from interloper_app.dev.sdk import CheckoutSdk
 
 CONFIG = "interloper.yaml"
 MANIFEST = "extension.yaml"
@@ -146,6 +148,24 @@ class DevProject:
             return source_dir()
         except FileNotFoundError:
             return None
+
+    @cached_property
+    def sdk(self) -> CheckoutSdk | None:
+        """The checkout's SDK, which the held UIs installing with npm build against in place of the release.
+
+        A UI in a pnpm workspace resolves the SDK in the workspace, and the
+        release is the one to build against when the app runs as installed.
+
+        Returns:
+            The SDK beside `app_source`, packed into the project's state
+            folder; ``None`` in a pnpm workspace or when the app runs as
+            installed.
+        """
+        from interloper_app.dev.database import DevDatabase
+
+        if self.pnpm_workspace or (app_source := self.app_source) is None:
+            return None
+        return CheckoutSdk.beside(app_source, self.root / DevDatabase.FOLDER)
 
     @property
     def pnpm_workspace(self) -> bool:
