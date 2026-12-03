@@ -235,6 +235,25 @@ class DatabaseDestination(Destination):
         """
         raise ConfigError(f"Destination '{self.key}' does not support views")
 
+    def query(self, sql: str, *, max_bytes_billed: int | None = None) -> list[dict[str, Any]]:
+        """Run a query in this destination's dialect and return its rows.
+
+        Read-only is the callers' contract, not this method's: it runs whatever it is given, with no check that
+        the statement only reads. Callers pass only SELECTs they generate themselves (the recipe compiler's),
+        never SQL a user or a model wrote.
+
+        Args:
+            sql: The query, a generated SELECT.
+            max_bytes_billed: The most bytes the query may bill, for a backend that bills by scan; others ignore it.
+
+        Returns:
+            One dict per row, column name to Python value.
+
+        Raises:
+            NotImplementedError: Always; this backend does not support recipe queries.
+        """
+        raise NotImplementedError(f"Destination '{self.key}' does not support recipe queries")
+
     def reaches(self, other: Destination) -> bool:
         """Whether a view in this destination may query tables in *other*.
 

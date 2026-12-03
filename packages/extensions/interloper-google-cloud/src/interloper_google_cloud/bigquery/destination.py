@@ -13,11 +13,12 @@ from typing import Any, ClassVar
 
 import google.auth
 import pandas as pd
+from google.api_core.exceptions import BadRequest
 from google.cloud import bigquery
 from google.cloud.exceptions import Conflict, NotFound
 from google.oauth2 import service_account
 from interloper.destination import DatabaseDestination, Destination, IOContext, destination
-from interloper.errors import ConfigError, DataNotFoundError
+from interloper.errors import ConfigError, DataNotFoundError, QueryLimitError
 from interloper.partitioning import PartitionConfig, PartitionFilter, TimeGranularity, TimePartitionConfig
 from interloper.representation import TableData
 from interloper.resource import FetchField, InputField, SelectField
@@ -569,6 +570,30 @@ class BigQueryDestination(DatabaseDestination):
         return self.client.query(f"{query} LIMIT {int(limit)}", job_config=job_config).result().to_dataframe()
 
     # -- Introspection ---------------------------------------------------------
+
+    def query(self, sql: str, *, max_bytes_billed: int | None = None) -> list[dict[str, Any]]:
+        """Run a read-only query, capped at *max_bytes_billed* and served from the cache when it can be.
+
+        Args:
+            sql: The query.
+            max_bytes_billed: The most bytes the query may bill; ``None`` for no cap.
+
+        Returns:
+            One dict per row, column name to Python value.
+
+        Raises:
+            QueryLimitError: If BigQuery refuses the query for exceeding the cap.
+            BadRequest: For any other rejected query.
+        """
+        config = bigquery.QueryJobConfig(maximum_bytes_billed=max_bytes_billed, use_query_cache=True)
+        try:
+            rows = self.client.query(sql, job_config=config).result()
+            return [dict(row.items()) for row in rows]
+        except BadRequest as error:
+            if any(detail.get("reason") == "bytesBilledLimitExceeded" for detail in error.errors or []):
+                limit = f"{max_bytes_billed / 1e9:g} GB" if max_bytes_billed is not None else "its limit"
+                raise QueryLimitError(f"the query would scan more than {limit}") from error
+            raise
 
     def count(self, table: str, dataset: str | None, column: str) -> dict[str, int]:
         """Return row counts grouped by partition column via BigQuery SQL.

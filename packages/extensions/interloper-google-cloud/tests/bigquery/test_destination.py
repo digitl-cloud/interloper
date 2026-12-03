@@ -10,7 +10,7 @@ import interloper as il
 import pytest
 from google.cloud import bigquery
 from interloper.destination import IOContext, TableReference
-from interloper.errors import ConfigError, DataNotFoundError
+from interloper.errors import ConfigError, DataNotFoundError, QueryLimitError
 from interloper.partitioning import PartitionFilter
 from interloper.schema import Schema
 from pydantic import BaseModel, Field
@@ -928,3 +928,42 @@ class TestViews:
         assert not destination.reaches(other_location)
         assert not destination.reaches(il.MemoryDestination(id="memory"))
         assert BigQueryDestination.dialect == "bigquery"
+
+
+class TestQuery:
+    """A read-only query runs capped and cached, and a breach of the cap is a QueryLimitError."""
+
+    def test_query_sets_maximum_bytes_billed(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        mock_client.query.return_value.result.return_value = [{"a": 1}, {"a": None}]
+
+        rows = dest.query("SELECT 1 AS a", max_bytes_billed=5_000_000_000)
+
+        assert rows == [{"a": 1}, {"a": None}]
+        assert mock_client.query.call_args.args[0] == "SELECT 1 AS a"
+        config = mock_client.query.call_args.kwargs["job_config"]
+        assert config.maximum_bytes_billed == 5_000_000_000
+        assert config.use_query_cache is True
+
+    def test_bytes_exceeded_raises_query_limit_error(self):
+        from google.api_core.exceptions import BadRequest
+
+        dest, mock_client = _make_destination(dataset="ds")
+        mock_client.query.return_value.result.side_effect = BadRequest(
+            "Query exceeded limit for bytes billed: 5000000000. 9000000000 or higher required.",
+            errors=[{"reason": "bytesBilledLimitExceeded", "message": "Query exceeded limit for bytes billed"}],
+        )
+
+        with pytest.raises(QueryLimitError, match="would scan more than 5 GB"):
+            dest.query("SELECT 1 AS a", max_bytes_billed=5_000_000_000)
+
+    def test_other_errors_propagate(self):
+        from google.api_core.exceptions import BadRequest
+
+        dest, mock_client = _make_destination(dataset="ds")
+        mock_client.query.return_value.result.side_effect = BadRequest(
+            "Syntax error", errors=[{"reason": "invalidQuery"}]
+        )
+
+        with pytest.raises(BadRequest):
+            dest.query("SELEC", max_bytes_billed=1)

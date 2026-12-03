@@ -330,6 +330,21 @@ class DuckDBDestination(DatabaseDestination):
         with self._cursor() as cursor:
             return bool(self._columns(cursor, table, dataset))
 
+    def query(self, sql: str, *, max_bytes_billed: int | None = None) -> list[dict[str, Any]]:
+        """Run a read-only query on the connection.
+
+        Args:
+            sql: The query.
+            max_bytes_billed: Ignored: DuckDB bills nothing.
+
+        Returns:
+            One dict per row, column name to Python value.
+        """
+        with self._cursor() as cursor:
+            result = cursor.execute(sql)
+            names = [column[0] for column in result.description]
+            return [dict(zip(names, row, strict=True)) for row in result.fetchall()]
+
     def count(self, table: str, dataset: str | None, column: str) -> dict[str, int]:
         """Return row counts grouped by a column.
 

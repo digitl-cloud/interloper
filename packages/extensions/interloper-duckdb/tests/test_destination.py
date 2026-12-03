@@ -456,3 +456,21 @@ class TestHasTable:
         assert destination.has_table("plain", None) is False
         destination.write(_ctx(plain()), [{"a": 1}])
         assert destination.has_table("plain", None) is True
+
+
+class TestQuery:
+    """A read-only query returns plain rows."""
+
+    def test_query_returns_rows_as_dicts(self):
+        destination = DuckDBDestination(id="d", connection=DuckDBConnection(id="c", database=":memory:"))
+        destination.connection.client.execute("CREATE TABLE t (day DATE, cost DOUBLE, n BIGINT, note VARCHAR)")
+        destination.connection.client.execute(
+            "INSERT INTO t VALUES (DATE '2024-01-02', 1.5, 3, 'a'), (DATE '2024-01-03', NULL, 4, NULL)"
+        )
+
+        rows = destination.query("SELECT * FROM t ORDER BY day", max_bytes_billed=1)
+
+        assert rows == [
+            {"day": datetime.date(2024, 1, 2), "cost": 1.5, "n": 3, "note": "a"},
+            {"day": datetime.date(2024, 1, 3), "cost": None, "n": 4, "note": None},
+        ]

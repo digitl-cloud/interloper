@@ -115,6 +115,10 @@ class DestinationError(InterloperError):
     """Base class for destination-related errors."""
 
 
+class QueryLimitError(ConfigError):
+    """A query was refused because it would scan more data than its limit allows."""
+
+
 class DataNotFoundError(DestinationError):
     """No data was found in the destination backend for the requested key."""
 
