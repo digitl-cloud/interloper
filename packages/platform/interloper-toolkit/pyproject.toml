@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 dependencies = [
     "interloper-core",
     "interloper-db",
+    "ibis-framework>=12,<13",
 ]
 
 [project.entry-points."interloper.extensions"]
