@@ -97,8 +97,6 @@ services:
         condition: service_started
     working_dir: /interloper
     environment: *interloper-env
-    volumes:
-      - ../interloper.yaml:/interloper/interloper.yaml:ro
     mem_limit: 1g
     cpus: ${SCALE_API_CPUS:-1}
     deploy:

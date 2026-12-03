@@ -125,8 +125,8 @@ the MCP service when `mcp.enabled`, and `/.well-known/oauth-authorization-server
 on the app hostnames.
 
 Outside the chart, `interloper app`, the compose stack's nginx and the Nuxt dev server route
-`/.well-known/oauth-authorization-server` to the API too, and `make dev-up` and the compose stack
-set `server.external_url` to the address the browser opens.
+`/.well-known/oauth-authorization-server` to the API too, and `interloper dev` and the compose
+stack set `server.external_url` to the address the browser opens.
 
 Without `server.external_url`, the issuer falls back to `http://localhost:<port>`, which serves a
 local development instance and nothing else. The API and the MCP server derive it, and the MCP

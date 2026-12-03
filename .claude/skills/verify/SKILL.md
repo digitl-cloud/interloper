@@ -7,7 +7,7 @@ description: Build, launch, and drive a seeded interloper dev instance headlessl
 
 ## Launch
 
-`make dev-up DEV_ARGS="--port 3100 --no-browser"` (background), which runs `interloper dev -f collection.yaml` from `dev/`. Needs local Postgres at `localhost:5432` (`postgres/postgres/interloper`). A taken port is an error naming it, never a move to another: free it or pick another. Wait for the `INFO app Ready in …s on http://127.0.0.1:3100/api/dev/sign-in?code=…` line; a Python edit restarts the platform and prints it again. Add `-v` to `DEV_ARGS` to see every request line and libraries' info lines.
+`uv run interloper dev -f dev/collection.yaml --port 3100 --no-browser` from the repository root (background). No Postgres needed: the state lives in SQLite under the checkout's `.interloper/`, so the instance is this worktree's own, unless a `.env` up the tree sets `INTERLOPER_POSTGRES_*`, which every worktree then shares. `-f` serves the demo the file declares, read-only in the app; for a flow that creates or edits components, drop `-f dev/collection.yaml` to serve the collection built in the app. A taken port is an error naming it, never a move to another: free it or pick another. Wait for the `INFO app Ready in …s on http://127.0.0.1:3100/api/dev/sign-in?code=…` line; a Python edit restarts the platform and prints it again. Add `-v` to see every request line and libraries' info lines.
 
 ## Authenticate headlessly (no OAuth)
 
@@ -20,4 +20,4 @@ Open the printed link in the browser that drives the app: it starts an ordinary 
 
 ## Hygiene
 
-The dev DB is shared — track every component id you create and delete exactly those (children/referrers first: job → source → connection; the in-use guard 409s out-of-order deletes). Never key-filtered bulk deletes. Components `dev/collection.yaml` declares are read-only: change them in the file. Tear down with TaskStop on the dev-up task; confirm the port is free.
+On SQLite the instance is this worktree's: to start afresh, stop it and delete `.interloper/interloper.db` and `.interloper/files.db` with their `-wal` and `-shm` files, by name. On a shared Postgres, track every component id you create and delete exactly those (children/referrers first: job → source → connection; the in-use guard 409s out-of-order deletes), never key-filtered bulk deletes. Components `dev/collection.yaml` declares are read-only: change them in the file. Tear down with TaskStop on the dev task; confirm the port is free.

@@ -12,6 +12,7 @@ packages/extensions/*/src/*/static/
 examples/*/src/*/static/
 .DS_Store
 .env
+.interloper/
 data/
 .vscode
 .ruff_cache

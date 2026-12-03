@@ -24,9 +24,8 @@ is all the overview, coverage and failure readers look at; their full event
 history would only add bulk, which ``--event-days`` scales on purpose.
 
 Sessions for the members are written to ``state/sessions.json`` for the load
-driver. Run from ``dev/``, whose ``interloper.yaml`` holds the catalog, with
-the ``INTERLOPER_*`` connection settings the Makefile's ``scale-*`` targets
-set::
+driver. Run from ``dev/``, with the ``INTERLOPER_*`` connection settings the
+Makefile's ``scale-*`` targets set::
 
     uv run python scale/generate.py --orgs 10
 """
