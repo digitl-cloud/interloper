@@ -23,7 +23,7 @@ conversation shrinks with it.
 from __future__ import annotations
 
 import dataclasses
-from typing import cast
+from typing import Any, cast
 
 from interloper.telemetry import meter
 from interloper_toolkit import ToolkitContext
@@ -199,7 +199,7 @@ def _elide(message: ModelMessage) -> ModelMessage:
     return message if parts == list(message.parts) else dataclasses.replace(message, parts=parts)
 
 
-def _stub(part: ToolReturnPart) -> dict[str, str]:
+def _stub(part: ToolReturnPart) -> dict[str, Any]:
     """The result standing in for an elided tool return.
 
     It speaks the toolkit's ``status`` envelope, so the app can tell an
@@ -209,12 +209,15 @@ def _stub(part: ToolReturnPart) -> dict[str, str]:
         part: The tool return being elided.
 
     Returns:
-        The stub result.
+        The stub result; a widget's keeps its title, chart and recipe, which the app reruns it from.
     """
-    return {
+    stub: dict[str, Any] = {
         "status": "elided",
         "message": f"The {part.tool_name} result was dropped from the history; call the tool again if you need it.",
     }
+    if part.tool_name == "show_widget" and isinstance(part.content, dict):
+        stub |= {key: part.content[key] for key in ("title", "chart", "recipe") if key in part.content}
+    return stub
 
 
 def _transcript(messages: list[ModelMessage]) -> str:

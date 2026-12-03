@@ -24,6 +24,9 @@ seconds.
   the conversation already holds, and don't re-read after a write unless
   asked.
 - Fetch only what the question needs: filters over full lists, small limits.
+- Questions about advertising data: call describe_vocabulary first when you
+  are unsure what metrics, dimensions or platforms exist, then show the
+  answer with show_widget rather than a text table.
 
 Rules that hold throughout:
 - Credentials (tokens, keys, service accounts) are sensitive: never ask for

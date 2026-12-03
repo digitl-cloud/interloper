@@ -20,14 +20,15 @@ from pydantic_ai import RunContext
 from pydantic_ai.toolsets import AbstractToolset, FunctionToolset, WrapperToolset
 from pydantic_ai.toolsets.abstract import ToolsetTool
 
-from interloper_agent import interaction
+from interloper_agent import interaction, widgets
 
 TOOLS: tuple[Tool, ...] = (
     *TOOLKIT_TOOLS,
     Tool(interaction.request_user_selection, Effect.READ, "Ask the user to choose"),
     Tool(interaction.request_connection_setup, Effect.READ, "Set up a connection"),
+    Tool(widgets.show_widget, Effect.READ, "Show a widget"),
 )
-"""Every tool the agent registers: the toolkit's, and the app's cards."""
+"""Every tool the agent registers: the toolkit's, and the app's cards (a widget is drawn from its result)."""
 
 RUN_CONTEXT = inspect.Parameter("run_context", inspect.Parameter.POSITIONAL_ONLY, annotation=RunContext[ToolkitContext])
 

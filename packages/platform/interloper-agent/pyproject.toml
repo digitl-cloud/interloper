@@ -37,4 +37,4 @@ extend = "../../../pyproject.toml"
 extend-select = ["TID251"]
 
 [tool.ruff.lint.extend-per-file-ignores]
-"src/interloper_agent/interaction.py" = ["D417", "DOC201", "DOC501"]
+"src/interloper_agent/{interaction,widgets}.py" = ["D417", "DOC201", "DOC501"]

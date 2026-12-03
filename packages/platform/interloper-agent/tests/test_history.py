@@ -101,6 +101,32 @@ class TestElideToolReturns:
         assert [p.content for p in recent] == [BULK] * RETAINED_TURNS
         assert len(elided) == len(history)
 
+    def test_an_elided_widget_keeps_what_the_app_reruns_it_from(self):
+        recipe = {"metrics": ["cost"], "date_range": {"relative": "last_7_days"}}
+        widget = {
+            "status": "success",
+            "title": "Spend",
+            "chart": "kpi",
+            "recipe": recipe,
+            "result": {"rows": [{"cost": i} for i in range(300)]},
+        }
+        history = [
+            ModelRequest(parts=[UserPromptPart("show spend")]),
+            ModelResponse(parts=[ToolCallPart("show_widget", {}, tool_call_id="w")]),
+            ModelRequest(parts=[ToolReturnPart("show_widget", widget, tool_call_id="w")]),
+            *turns(RETAINED_TURNS),
+        ]
+
+        stub: Any = returns(elide_tool_returns(history))[0].content
+
+        assert stub["status"] == "elided"
+        assert {key: stub[key] for key in ("title", "chart", "recipe")} == {
+            "title": "Spend",
+            "chart": "kpi",
+            "recipe": recipe,
+        }
+        assert "result" not in stub
+
     def test_small_returns_are_kept_however_old(self):
         history = [*turn("first", SMALL, "c1"), *turns(RETAINED_TURNS)]
 
