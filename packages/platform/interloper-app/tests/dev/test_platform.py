@@ -10,6 +10,8 @@ import runpy
 import socket
 import threading
 import time
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -28,6 +30,28 @@ from interloper_app.dev.platform import Platform, PlatformSpec
 from interloper_app.dev.signin import SignIn
 
 ORG = uuid4()
+
+
+@pytest.fixture
+def healthy_port() -> Iterator[int]:
+    """Serve a health check on the loopback.
+
+    Yields:
+        Its port, which answers ``GET /api/health`` with 200.
+    """
+
+    class Health(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200 if self.path == "/api/health" else 404)
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Health)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1]
+    server.shutdown()
 
 
 @pytest.fixture
@@ -76,25 +100,31 @@ class TestPlatform:
     def test_a_platform_that_is_not_running_is_never_ready(self, spec: PlatformSpec):
         assert Platform(spec).wait_ready(timeout=5) is False
 
-    def test_the_health_check_never_goes_through_a_proxy(self, spec: PlatformSpec, monkeypatch: pytest.MonkeyPatch):
-        class Health(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                self.send_response(200 if self.path == "/api/health" else 404)
-                self.end_headers()
-
-            def log_message(self, format: str, *args: object) -> None:
-                pass
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), Health)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+    def test_the_health_check_never_goes_through_a_proxy(
+        self, spec: PlatformSpec, healthy_port: int, monkeypatch: pytest.MonkeyPatch
+    ):
         monkeypatch.setenv("http_proxy", "http://proxy.invalid:8080")
-        spec.port = server.server_address[1]
+        spec.port = healthy_port
         platform = Platform(spec)
         monkeypatch.setattr(platform, "_group", SimpleNamespace(running=True))
-        try:
-            assert platform.wait_ready(timeout=10) is True
-        finally:
-            server.shutdown()
+
+        assert platform.wait_ready(timeout=10) is True
+
+    def test_jobs_fire_on_the_first_start_that_answers_and_never_again(
+        self, spec: PlatformSpec, healthy_port: int, monkeypatch: pytest.MonkeyPatch
+    ):
+        spec.run = True
+        platform = Platform(spec)
+        monkeypatch.setattr(platform, "_group", SimpleNamespace(running=False))
+
+        assert platform.wait_ready(timeout=5) is False
+        assert spec.run is True
+
+        spec.port = healthy_port
+        monkeypatch.setattr(platform, "_group", SimpleNamespace(running=True))
+
+        assert platform.wait_ready(timeout=10) is True
+        assert spec.run is False
 
 
 class TestServe:
@@ -208,6 +238,26 @@ class TestServe:
         assert built["served_from"] == "collection.yaml"
         store.components.apply.assert_called_once_with(mock.ANY, ["row"])
 
+    def test_serving_with_run_fires_the_declared_jobs(self, spec: PlatformSpec, monkeypatch: pytest.MonkeyPatch):
+        fired: list[tuple[object, object]] = []
+        monkeypatch.setattr(
+            PlatformSpec, "_fire", staticmethod(lambda store, org_id, served_from: fired.append((store, served_from)))
+        )
+        declared: list[Any] = [SimpleNamespace(file="collection.yaml", rows=["row"], classes=[])]
+        spec.run = True
+
+        _, _, store, _ = self._serve(spec, monkeypatch, declared)
+
+        assert fired == [(store, "collection.yaml")]
+
+    def test_serving_without_run_fires_nothing(self, spec: PlatformSpec, monkeypatch: pytest.MonkeyPatch):
+        fire = mock.Mock()
+        monkeypatch.setattr(PlatformSpec, "_fire", staticmethod(fire))
+
+        self._serve(spec, monkeypatch, [SimpleNamespace(file="collection.yaml", rows=["row"], classes=[])])
+
+        fire.assert_not_called()
+
 
 class TestLifecycle:
     def test_each_start_stamps_when_it_began(self, spec: PlatformSpec, monkeypatch: pytest.MonkeyPatch):
@@ -275,3 +325,27 @@ class TestApply:
 
         with pytest.raises(SystemExit, match=r"collection\.yaml: 'demo' collides"):
             PlatformSpec._apply(store, ORG, [], "collection.yaml")
+
+
+class TestFire:
+    def test_each_enabled_job_the_files_declare_is_made_due_now(self, caplog: pytest.LogCaptureFixture):
+        daily = SimpleNamespace(id=uuid4(), name="Demo Daily", enabled=True)
+        paused = SimpleNamespace(id=uuid4(), name="Paused", enabled=False)
+        store = mock.Mock()
+        store.components.list.return_value = SimpleNamespace(items=[daily, paused])
+        caplog.set_level("INFO")
+        before = datetime.now(UTC)
+
+        PlatformSpec._fire(store, ORG, "collection.yaml")
+
+        store.components.stamp_state.assert_called_once_with(daily.id, next_run_at=mock.ANY)
+        assert store.components.stamp_state.call_args.kwargs["next_run_at"] >= before
+        assert "collection.yaml: Demo Daily due now" in caplog.text
+
+    def test_without_declarations_nothing_fires_and_dev_says_so(self, caplog: pytest.LogCaptureFixture):
+        store = mock.Mock()
+
+        PlatformSpec._fire(store, ORG, None)
+
+        store.components.stamp_state.assert_not_called()
+        assert "--run fires the jobs files or instances declare" in caplog.text

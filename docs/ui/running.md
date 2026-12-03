@@ -168,9 +168,9 @@ included, on `127.0.0.1` with a printed sign-in link, and restarts the platform 
 Python files changes; [Extensions](../extending/extensions.md#building-it-with-the-sdk) walks
 through it.
 
-The repository runs the same way, from its root: `uv run interloper dev -f dev/collection.yaml`
-serves it with the Nuxt dev server on port 3000 and declares the demo source and a daily job, its
-state in SQLite under `.interloper/` unless a Postgres is configured. `make compose-up` runs the
-roles' images in Docker instead, a seed putting the demo source and its job in, and nginx serving
-the built app. The screenshots on the [Tour](index.md) come from a
+The repository runs the same way, from its root: `uv run interloper dev -f dev/collection.yaml --run`
+serves it with the Nuxt dev server on port 3000, declares the demo source and a daily job, and
+fires the job once, its state in SQLite under `.interloper/` unless a Postgres is configured.
+`make compose-up` runs the roles' images in Docker instead, a seed putting the demo source and its
+job in, and nginx serving the built app. The screenshots on the [Tour](index.md) come from a
 seeded instance with a few more demo components added.

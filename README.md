@@ -249,10 +249,10 @@ helm install interloper oci://ghcr.io/digitl-cloud/charts/interloper --version <
 ## Development
 
 ```bash
-make setup                                     # pre-commit hooks + uv sync --all-packages --all-extras
-make check                                     # ruff, ty, pytest, frontend lint and typecheck
-uv run interloper dev -f dev/collection.yaml   # local instance with the demo, the web UI on :3000
-uv run zensical serve                          # documentation site
+make setup                                           # pre-commit hooks + uv sync --all-packages --all-extras
+make check                                           # ruff, ty, pytest, frontend lint and typecheck
+uv run interloper dev -f dev/collection.yaml --run   # local instance with the demo, the web UI on :3000
+uv run zensical serve                                # documentation site
 ```
 
 Layout, conventions and the local dev instance are in [AGENTS.md](AGENTS.md).

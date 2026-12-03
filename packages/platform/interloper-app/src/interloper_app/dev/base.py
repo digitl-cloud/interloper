@@ -42,14 +42,15 @@ class DevCommand(Command):
     them alone, read-only in the app, from a database of its own; without
     them, the collection is the one made in the app. The extensions the
     project holds are served from source, their UIs from their Vite dev
-    servers. The platform restarts when a Python file, a manifest, a spec file
+    servers. With --run, each job the files declare fires once when dev starts.
+    The platform restarts when a Python file, a manifest, a spec file
     or interloper.yaml changes; open the printed link to sign in. Its state is
     kept in SQLite files in .interloper/, unless interloper.yaml or the
     environment configures a Postgres.
     """
 
     def add_arguments(self, parser: argparse.ArgumentParser) -> None:
-        """Declare the targets, the port and whether to open a browser.
+        """Declare the targets, the files, whether to fire their jobs, the port and whether to open a browser.
 
         Args:
             parser: The command's own parser.
@@ -70,6 +71,11 @@ class DevCommand(Command):
             metavar="FILE",
             help="A spec file to serve the collection from, read-only in the app (repeatable)",
         )
+        parser.add_argument(
+            "--run",
+            action="store_true",
+            help="Fire each job the files or instances declare once when dev starts, as its schedule would",
+        )
         parser.add_argument("--port", type=int, default=None, help="Port on 127.0.0.1 (default: server.port, 3000)")
         parser.add_argument(
             "--no-browser", action="store_true", default=False, help="Print the sign-in link without opening it"
@@ -85,10 +91,12 @@ class DevCommand(Command):
         """Serve the project until Ctrl-C, a terminal closed or a termination signal.
 
         Args:
-            args: The parsed command line: ``targets``, ``files``, ``port``, ``no_browser`` and ``verbose``.
+            args: The parsed command line: ``targets``, ``files``, ``run``, ``port``, ``no_browser`` and
+                ``verbose``.
 
         Raises:
-            SystemExit: On Windows, when the port is taken or the database cannot be brought up.
+            SystemExit: On Windows, when ``--run`` has nothing declaring jobs, a spec file is missing, the port
+                is taken or the database cannot be brought up.
         """
         from interloper.cli.console import configure_console_logging
         from interloper.settings import LogSettings
@@ -98,6 +106,8 @@ class DevCommand(Command):
 
         if sys.platform == "win32":
             raise SystemExit("Error: interloper dev runs on macOS and Linux; on Windows, run it inside WSL.")
+        if args.run and not (args.files or args.targets):
+            raise SystemExit("Error: --run fires the jobs that spec files or instances declare: pass -f or a target.")
         files = [Path(file).resolve() for file in args.files]
         if missing := [str(file) for file in files if not file.is_file()]:
             raise SystemExit(f"Error: no such spec file: {', '.join(missing)}")
@@ -133,6 +143,7 @@ class DevCommand(Command):
                 files=[str(file) for file in files],
                 sign_in=sign_in,
                 verbose=args.verbose,
+                run=args.run,
             )
         )
         for signal_number in (signal.SIGTERM, signal.SIGHUP):

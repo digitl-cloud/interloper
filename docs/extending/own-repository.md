@@ -83,7 +83,8 @@ can join the catalog without an extension, from any module: `uv run interloper d
 The collection can also come from files: an instance in a module (`uv run interloper dev
 weather.paris`), or the documents of a spec file (`uv run interloper dev -f collection.yaml`).
 Either serves the collection from those files alone, read-only in the app, from a database of its
-own; without them, `dev` serves the collection you build in the app.
+own, and `--run` fires each job they declare once at start; without them, `dev` serves the
+collection you build in the app.
 [Extensions & registries](extensions.md#building-it-with-the-sdk) says more about both.
 
 ## Build and ship it
