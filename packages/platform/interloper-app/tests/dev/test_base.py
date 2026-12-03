@@ -104,13 +104,13 @@ def test_it_serves_the_project_then_stops_everything(project: DevProject, served
     (spec,) = built
     assert (spec.port, spec.parent, spec.targets) == (3100, os.getpid(), ["weather.OpenMeteo"])
     assert (spec.root, spec.files) == (str(project.root), [])
-    assert (spec.sign_in.organisation, spec.sign_in.extension) == ("Weather", None)
+    assert spec.sign_in.organisation == "Weather"
     assert opened == [spec.sign_in.link(3100)]
     platform.start.assert_called_once_with()
     platform.stop.assert_called_once_with()
 
 
-def test_the_one_extension_with_a_ui_is_where_the_link_lands(
+def test_an_extension_ui_is_served_from_its_vite_server(
     project: DevProject, served, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
     built, _, _ = served
@@ -124,7 +124,6 @@ def test_the_one_extension_with_a_ui_is_where_the_link_lands(
     DevCommand().run(_args())
 
     (spec,) = built
-    assert spec.sign_in.extension == "acme"
     assert spec.ui_entries == {"acme": "http://127.0.0.1:5173/src/index.ts"}
     vite.start.assert_called_once_with()
     vite.stop.assert_called_once_with()

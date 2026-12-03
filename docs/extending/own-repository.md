@@ -71,8 +71,8 @@ uv run interloper dev
 
 `dev` serves the project with the real app on `http://127.0.0.1:3000`, and prints a sign-in link
 it opens in your browser: it needs no login provider, signs in a local developer and lands on
-your extension's page, in an organisation named after the project. Keep it running while you
-work:
+an organisation named after the project, where your extension's pages are in the sidebar. Keep
+it running while you work:
 
 - an edit to a Python file, the manifest or `interloper.yaml` restarts the platform;
 - the UI comes from its own Vite dev server, built or not: a stylesheet edit applies in place and

@@ -115,7 +115,7 @@ class DevCommand(Command):
             for extension in extensions
             if (directory := extension.ui_directory) is not None
         ]
-        sign_in = SignIn.generate(project.name, extensions[0].key if len(extensions) == 1 else None)
+        sign_in = SignIn.generate(project.name)
         app_source = project.app_source
         nuxt = None
         api_port = port

@@ -49,16 +49,13 @@ def test_the_link_names_the_loopback_address_not_localhost():
     assert sign_in.link(3100) == f"http://127.0.0.1:3100/api/dev/sign-in?code={sign_in.code}"
 
 
-@pytest.mark.parametrize(
-    ("extension", "landing"), [("acme", "/weather-pipelines/ext/acme"), (None, "/weather-pipelines")]
-)
-def test_the_code_signs_in_the_local_developer_where_dev_works(store, extension: str | None, landing: str):
-    sign_in = SignIn.generate("Weather pipelines", extension)
+def test_the_code_signs_in_the_local_developer_on_the_organisation(store):
+    sign_in = SignIn.generate("Weather pipelines")
 
     response = _client(sign_in, store).get("/api/dev/sign-in", params={"code": sign_in.code})
 
     assert response.status_code == 302
-    assert response.headers["location"] == landing
+    assert response.headers["location"] == "/weather-pipelines"
     cookie = response.headers["set-cookie"]
     assert cookie.startswith("session_token=the-session-token;")
     assert "HttpOnly" in cookie
