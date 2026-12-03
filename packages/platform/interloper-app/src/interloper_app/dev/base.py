@@ -121,7 +121,7 @@ class DevCommand(Command):
         self._check_database(project.root)
         extensions = [extension for extension in project.extensions() if extension.ui_directory is not None]
         uis = [
-            ViteServer(extension.key, directory, pnpm=project.pnpm_workspace)
+            ViteServer(extension.key, directory, pnpm=project.pnpm_workspace, sdk=project.sdk)
             for extension in extensions
             if (directory := extension.ui_directory) is not None
         ]
@@ -268,7 +268,7 @@ class DevCommand(Command):
             ui.stop()
             uis.remove(ui)
         for key in declared.keys() - running:
-            ui = ViteServer(key, declared[key], pnpm=project.pnpm_workspace)
+            ui = ViteServer(key, declared[key], pnpm=project.pnpm_workspace, sdk=project.sdk)
             try:
                 ui.start()
             except SystemExit as error:

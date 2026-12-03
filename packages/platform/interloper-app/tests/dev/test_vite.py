@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from pathlib import Path
 
@@ -9,6 +10,7 @@ import pytest
 
 from interloper_app.dev.port import Port
 from interloper_app.dev.process import ProcessGroup
+from interloper_app.dev.sdk import CheckoutSdk
 from interloper_app.dev.vite import ViteServer
 
 
@@ -41,8 +43,40 @@ class _Group:
         self.stopped += 1
 
 
-def _server(tmp_path: Path, group: _Group, monkeypatch: pytest.MonkeyPatch, *, answers: bool = True) -> ViteServer:
-    server = ViteServer("acme", tmp_path, pnpm=False)
+class _Sdk(CheckoutSdk):
+    """A checkout's SDK whose tarball is already packed."""
+
+    def __init__(self, tarball: Path) -> None:
+        super().__init__(tarball.parent, tarball)
+        self.groups: list[ProcessGroup] = []
+
+    def pack(self, group: ProcessGroup) -> Path:
+        self.groups.append(group)
+        return self.tarball
+
+
+def _installed(directory: Path, resolved: str) -> Path:
+    """Record in npm's hidden lockfile that the SDK installed from ``resolved``.
+
+    Returns:
+        The SDK's folder in ``node_modules``.
+    """
+    folder = directory / "node_modules" / "@interloper" / "ui"
+    folder.mkdir(parents=True)
+    record = {"packages": {"node_modules/@interloper/ui": {"version": "0.149.0", "resolved": resolved}}}
+    (directory / "node_modules" / ".package-lock.json").write_text(json.dumps(record))
+    return folder
+
+
+def _server(
+    tmp_path: Path,
+    group: _Group,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    answers: bool = True,
+    sdk: _Sdk | None = None,
+) -> ViteServer:
+    server = ViteServer("acme", tmp_path, pnpm=False, sdk=sdk)
     monkeypatch.setattr(server, "_group", group)
     monkeypatch.setattr(Port, "answers", property(lambda self: answers))
     return server
@@ -128,3 +162,48 @@ def test_dev_waits_until_the_server_answers(tmp_path: Path, monkeypatch: pytest.
     monkeypatch.setattr(Port, "answers", property(lambda self: next(answers)))
 
     server.start()
+
+
+class TestCheckoutSdk:
+    def test_the_checkout_s_sdk_is_installed_over_the_release_on_every_start(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ):
+        caplog.set_level(logging.INFO, logger="interloper_app")
+        (tmp_path / "node_modules").mkdir()
+        group, sdk = _Group(), _Sdk(tmp_path / ".interloper" / CheckoutSdk.TARBALL)
+
+        _server(tmp_path, group, monkeypatch, sdk=sdk).start()
+
+        assert group.commands[0] == [
+            *("npm", "install", "--no-audit", "--no-fund", "--loglevel", "warn"),
+            *("--no-save", str(sdk.tarball)),
+        ]
+        assert group.commands[1][:2] == ["npm", "exec"]
+        assert len(sdk.groups) == 1
+        assert caplog.messages == ["Installing the checkout's @interloper/ui into the acme UI"]
+
+    def test_without_a_checkout_the_release_is_put_back(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ):
+        caplog.set_level(logging.INFO, logger="interloper_app")
+        packed = _installed(tmp_path, f"file:../.interloper/{CheckoutSdk.TARBALL}")
+        group = _Group()
+
+        _server(tmp_path, group, monkeypatch).start()
+
+        assert not packed.exists()
+        assert group.commands[0] == ["npm", "install", "--no-audit", "--no-fund", "--loglevel", "warn", "--no-save"]
+        assert group.commands[1][:2] == ["npm", "exec"]
+        assert caplog.messages == ["Putting the released @interloper/ui back into the acme UI"]
+
+    @pytest.mark.parametrize(
+        "resolved", ["https://registry.npmjs.org/@interloper/ui/-/ui-0.149.0.tgz", "file:../../sdk"]
+    )
+    def test_any_other_sdk_is_left_as_it_is(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, resolved: str):
+        installed = _installed(tmp_path, resolved)
+        group = _Group()
+
+        _server(tmp_path, group, monkeypatch).start()
+
+        assert installed.exists()
+        assert [command[:2] for command in group.commands] == [["npm", "exec"]]

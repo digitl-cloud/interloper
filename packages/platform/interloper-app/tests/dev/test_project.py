@@ -275,6 +275,34 @@ class TestAppSource:
 
         assert DevProject.discover(root).app_source == app / "app"
 
+    def test_the_uis_build_against_the_sdk_beside_the_checkout_s_app(self, tmp_path: Path, monkeypatch, installed):
+        root = _pyproject(tmp_path / "matcher", '[project]\nname = "matcher"\n')
+        app = tmp_path / "checkout" / "interloper-app"
+        _pyproject(app / "sdk", "")
+        (app / "sdk" / "package.json").write_text("{}")
+        monkeypatch.setattr(DevProject, "app_source", property(lambda self: app / "app"))
+        project = DevProject.discover(root)
+
+        assert project.sdk is not None
+        assert (project.sdk.directory, project.sdk.tarball) == (
+            app / "sdk",
+            root.resolve() / ".interloper" / "interloper-ui.tgz",
+        )
+        assert project.sdk is project.sdk
+
+    def test_a_pnpm_workspace_or_an_installed_app_builds_against_no_checkout_sdk(
+        self, tmp_path: Path, monkeypatch, installed
+    ):
+        app = tmp_path / "checkout" / "interloper-app"
+        (app / "sdk").mkdir(parents=True)
+        (app / "sdk" / "package.json").write_text("{}")
+        monkeypatch.setattr(DevProject, "app_source", property(lambda self: None))
+        assert DevProject.discover(tmp_path).sdk is None
+
+        monkeypatch.setattr(DevProject, "app_source", property(lambda self: app / "app"))
+        (tmp_path / "pnpm-workspace.yaml").write_text("packages: []\n")
+        assert DevProject.discover(tmp_path).sdk is None
+
     def test_an_installed_app_runs_as_installed(self, tmp_path: Path, monkeypatch, installed):
         monkeypatch.setattr(DevProject, "_location", staticmethod(lambda package: tmp_path / "site" / package))
 

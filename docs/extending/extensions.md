@@ -503,7 +503,10 @@ checkout of the platform:
 the checkout's platform packages editable over the project's, leaving its lock alone, and `dev`
 holds every package installed editable, wherever it is: an edit in the checkout restarts the
 platform as one in the project does, and the app is served from the checkout's Nuxt source with
-hot reload (installing its dependencies with pnpm on first use).
+hot reload (installing its dependencies with pnpm on first use). The extension's UI builds
+against the checkout's `@interloper/ui` too: on every start, `dev` builds the SDK and packs it into
+`.interloper/` (about ten seconds), then installs it in `ui/` over the released one without
+saving it, so no tracked file changes. Run without the checkout, `dev` puts the released SDK back.
 
 The SQLite files in `.interloper/` are never migrated. When a release needs another revision than
 a file is at, `dev` names the file and both revisions and offers to delete it and start afresh,

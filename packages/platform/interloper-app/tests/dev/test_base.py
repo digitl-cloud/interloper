@@ -120,12 +120,21 @@ def test_an_extension_ui_is_served_from_its_vite_server(
     held = [HeldExtension("acme", "acme_interloper", tmp_path, declares_ui=True)]
     monkeypatch.setattr(DevProject, "extensions", lambda self: held)
     vite = mock.Mock(key="acme", entry="http://127.0.0.1:5173/src/index.ts")
-    monkeypatch.setattr(base_module, "ViteServer", lambda key, directory, pnpm: vite)
+    made: list[tuple[str, Path, bool, object]] = []
+
+    def make_vite(key: str, directory: Path, pnpm: bool, sdk: object) -> mock.Mock:
+        made.append((key, directory, pnpm, sdk))
+        return vite
+
+    monkeypatch.setattr(base_module, "ViteServer", make_vite)
+    sdk = mock.Mock()
+    monkeypatch.setattr(DevProject, "sdk", property(lambda self: sdk))
 
     DevCommand().run(_args())
 
     (spec,) = built
     assert spec.ui_entries == {"acme": "http://127.0.0.1:5173/src/index.ts"}
+    assert made == [("acme", tmp_path / "ui", False, sdk)]
     vite.start.assert_called_once_with()
     vite.stop.assert_called_once_with()
 
@@ -313,7 +322,7 @@ def test_a_ui_added_while_dev_runs_gets_its_vite_server(
     monkeypatch.setattr(DevProject, "extensions", lambda self: list(held))
     started: list[mock.Mock] = []
 
-    def make_vite(key: str, directory: Path, pnpm: bool) -> mock.Mock:
+    def make_vite(key: str, directory: Path, pnpm: bool, sdk: object) -> mock.Mock:
         started.append(mock.Mock(key=key, entry=f"http://127.0.0.1:5173/{key}.ts"))
         return started[-1]
 
@@ -349,7 +358,7 @@ def test_a_ui_added_while_dev_runs_restarts_nuxt_with_its_entry(
     nuxt = mock.Mock(running=True)
     monkeypatch.setattr(base_module, "NuxtServer", lambda directory, **kwargs: nuxt)
     vite = mock.Mock(key="acme", entry="http://127.0.0.1:5173/acme.ts")
-    monkeypatch.setattr(base_module, "ViteServer", lambda key, directory, pnpm: vite)
+    monkeypatch.setattr(base_module, "ViteServer", lambda key, directory, pnpm, sdk: vite)
     manifest = {(1, str(project.root / "src" / "acme_interloper" / "extension.yaml"))}
 
     def watch(*args: object, **kwargs: object):
@@ -376,7 +385,7 @@ def test_a_manifest_caught_mid_edit_leaves_the_uis_as_they_are(
     monkeypatch.setattr(DevProject, "extensions", lambda self: list(held))
     monkeypatch.setattr(DevProject, "unread", lambda self: list(unread))
     vite = mock.Mock(key="acme", entry="http://127.0.0.1:5173/acme.ts")
-    monkeypatch.setattr(base_module, "ViteServer", lambda key, directory, pnpm: vite)
+    monkeypatch.setattr(base_module, "ViteServer", lambda key, directory, pnpm, sdk: vite)
     manifest = {(1, str(project.root / "src" / "acme_interloper" / "extension.yaml"))}
 
     def watch(*args: object, **kwargs: object):
@@ -402,7 +411,7 @@ def test_a_ui_that_fails_to_start_while_dev_runs_is_left_out(
     monkeypatch.setattr(DevProject, "extensions", lambda self: list(held))
     vite = mock.Mock(key="acme", entry="http://127.0.0.1:5173/acme.ts")
     vite.start.side_effect = SystemExit("`npm install` failed in ui.")
-    monkeypatch.setattr(base_module, "ViteServer", lambda key, directory, pnpm: vite)
+    monkeypatch.setattr(base_module, "ViteServer", lambda key, directory, pnpm, sdk: vite)
     manifest = {(1, str(project.root / "src" / "acme_interloper" / "extension.yaml"))}
 
     def watch(*args: object, **kwargs: object):
