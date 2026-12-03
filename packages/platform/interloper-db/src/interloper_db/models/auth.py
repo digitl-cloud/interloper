@@ -161,6 +161,8 @@ class Organisation(SQLModel, table=True):
         key: The organisation's name in the app's address, unique across
             every row (a deleted organisation keeps its key); see
             :mod:`interloper_db.organisation_keys` for what one may be.
+        timezone: IANA name of the zone the organisation's days are counted
+            in, which relative date ranges ("last 7 days") count back from.
     """
 
     __tablename__: ClassVar[str] = "organisations"
@@ -172,6 +174,7 @@ class Organisation(SQLModel, table=True):
     )
     name: str
     key: str = SQLField(index=True, unique=True)
+    timezone: str = SQLField(default="Europe/Berlin", sa_column_kwargs={"server_default": "Europe/Berlin"})
     deleted_at: datetime | None = SQLField(default=None, sa_column=Column(TZDateTime))
     created_at: datetime | None = timestamp_column()
 

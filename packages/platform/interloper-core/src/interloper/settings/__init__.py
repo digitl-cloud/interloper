@@ -4,6 +4,7 @@ from interloper.settings.base import CONFIG_FILE, PREFIX, SETTINGS, Settings
 from interloper.settings.sections import (
     CatalogSettings,
     LogSettings,
+    RecipeSettings,
     RunnerSettings,
     RunSettings,
     ServerSettings,
@@ -16,6 +17,7 @@ __all__ = [
     "SETTINGS",
     "CatalogSettings",
     "LogSettings",
+    "RecipeSettings",
     "RunSettings",
     "RunnerSettings",
     "ServerSettings",

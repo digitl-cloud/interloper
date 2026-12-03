@@ -511,7 +511,7 @@ class FakeProfileStore:
     """In-memory stand-in for ``PATCH /auth/me``: the profile update and what ``GET /auth/me`` reads."""
 
     def __init__(self) -> None:
-        self.org = SimpleNamespace(id=uuid4(), name="Dev Org", key="dev-org", created_at=None)
+        self.org = SimpleNamespace(id=uuid4(), name="Dev Org", key="dev-org", timezone="Europe/Berlin", created_at=None)
         self.profile = SimpleNamespace(
             id=uuid4(),
             email="user@example.com",
@@ -1274,7 +1274,7 @@ def _me_profile(**overrides: Any) -> SimpleNamespace:
 
 
 def _organisation(name: str, key: str) -> SimpleNamespace:
-    return SimpleNamespace(id=uuid4(), name=name, key=key, created_at=None)
+    return SimpleNamespace(id=uuid4(), name=name, key=key, timezone="Europe/Berlin", created_at=None)
 
 
 class TestGetMe:
@@ -1445,7 +1445,11 @@ class TestAcceptInvite:
     def test_the_joined_organisation_is_returned(self) -> None:
         org_id = uuid4()
         created_at = dt.datetime(2026, 1, 2, tzinfo=dt.UTC)
-        store = CallerStore(accepted=SimpleNamespace(id=org_id, name="Dev Org", key="dev-org", created_at=created_at))
+        store = CallerStore(
+            accepted=SimpleNamespace(
+                id=org_id, name="Dev Org", key="dev-org", timezone="Europe/Berlin", created_at=created_at
+            )
+        )
 
         response = _session_client(store).post("/auth/accept-invite", json={"token": "invite-token"})
 
@@ -1455,6 +1459,7 @@ class TestAcceptInvite:
             "id": str(org_id),
             "name": "Dev Org",
             "key": "dev-org",
+            "timezone": "Europe/Berlin",
             "created_at": "2026-01-02T00:00:00Z",
         }
 

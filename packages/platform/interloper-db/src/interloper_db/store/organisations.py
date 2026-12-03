@@ -179,8 +179,10 @@ class OrganisationStore:
                 commit(session)
         return organisation if organisation is not None else self.create(name, creator_id=admin_id, key=key)
 
-    def update(self, org_id: UUID, *, name: str | None = None, key: str | None = None) -> Organisation:
-        """Rename an organisation or change its key.
+    def update(
+        self, org_id: UUID, *, name: str | None = None, key: str | None = None, timezone: str | None = None
+    ) -> Organisation:
+        """Rename an organisation, change its key or its timezone.
 
         Renaming leaves the key alone: it is part of the addresses people have
         bookmarked and shared. A key that is malformed or reserved raises
@@ -190,6 +192,7 @@ class OrganisationStore:
             org_id: Organisation UUID.
             name: New organisation name; ``None`` keeps the current one.
             key: New key; ``None`` keeps the current one.
+            timezone: New IANA timezone name; ``None`` keeps the current one.
 
         Returns:
             The updated Organisation.
@@ -206,6 +209,8 @@ class OrganisationStore:
                 if session.exec(select(Organisation.id).where(Organisation.key == key)).first() is not None:
                     raise ConflictError(f"Key {key!r} is already taken")
                 db_organisation.key = key
+            if timezone is not None:
+                db_organisation.timezone = timezone
             save(session, db_organisation)
             return db_organisation
 
