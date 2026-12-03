@@ -3101,8 +3101,8 @@ path in a fresh project against the SDK packed as npm publishes it, as CI does.<
 <p>Such an extension runs inside the real app with <code>uv run interloper dev</code>, from its project. It
 serves the platform on <code>127.0.0.1:3000</code> (<code>--port</code> to change it), its state in <code>.interloper/</code> or
 a configured Postgres, and prints a sign-in link that needs no login provider: it signs in a
-local developer, super-admin of an organisation named after the project, and lands on the
-extension's page. The UI comes from its Vite dev server, built or not: a stylesheet edit
+local developer, super-admin of an organisation named after the project, and lands on that
+organisation. The UI comes from its Vite dev server, built or not: a stylesheet edit
 applies in place, a <code>.vue</code> edit reloads the page, and an edit to a Python file, the manifest or
 <code>interloper.yaml</code> restarts the platform. Class paths given as arguments join the catalog, so a
 plain project serves its sources the same way (<code>uv run interloper dev weather.OpenMeteo</code>).</p>
