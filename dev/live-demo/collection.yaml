@@ -1,0 +1,55 @@
+# The live dashboards demo's collection, applied read-only by `interloper dev -f collection.yaml`.
+# The warehouse path is relative to the folder dev runs from: run it from dev/live-demo.
+
+key: duckdb_connection
+id: demo-warehouse-connection
+init:
+  database: warehouse.duckdb
+---
+key: duckdb_destination
+id: demo-warehouse
+init:
+  connection:
+    ref: demo-warehouse-connection
+---
+key: facebook_ads_star_schema
+id: facebook-demo-retail-de
+init:
+  account_id: "1001"
+  destinations:
+    - ref: demo-warehouse
+---
+key: facebook_ads_star_schema
+id: facebook-demo-retail-ch
+init:
+  account_id: "1002"
+  destinations:
+    - ref: demo-warehouse
+---
+key: bing_ads_star_schema
+id: bing-demo-search
+init:
+  account_id: B-01
+  destinations:
+    - ref: demo-warehouse
+---
+key: campaign_semantic_layer
+id: semantic-layer
+init:
+  destinations:
+    - ref: demo-warehouse
+---
+key: demo_ads_feed
+id: demo-ads-feed
+init:
+  destinations:
+    - ref: demo-warehouse
+---
+key: cron_job
+id: demo-ads-feed-every-minute
+init:
+  cron: "* * * * *"
+  timezone: Europe/Berlin
+  enabled: true
+  targets:
+    - ref: demo-ads-feed
