@@ -31,6 +31,7 @@ from collections.abc import Iterator
 
 import interloper as il
 from interloper.schema import FieldSpec
+from interloper.semantics import ColumnSemantics, semantics_of
 from interloper.source import Source
 
 import interloper_assets
@@ -110,6 +111,34 @@ VOCABULARY: dict[str, dict[str, type]] = {
         "updated_at": dt.datetime,
         "as_of_date": dt.date,
     },
+}
+
+
+def _count(comparable: bool) -> ColumnSemantics:
+    return ColumnSemantics("metric", "count", comparable, "sum")
+
+
+def _money(comparable: bool) -> ColumnSemantics:
+    return ColumnSemantics("metric", "money", comparable, "sum")
+
+
+def _dimension(comparable: bool) -> ColumnSemantics:
+    return ColumnSemantics("dimension", None, comparable, None)
+
+
+SEMANTICS: dict[str, dict[str, ColumnSemantics]] = {
+    "fact_campaign_performance": {
+        **dict.fromkeys(("impressions", "clicks", "purchases"), _count(True)),
+        **dict.fromkeys(("cost", "revenue"), _money(True)),
+        "conversions": _count(False),
+        "conversion_value": _money(False),
+        **dict.fromkeys(("date", "account_id", "campaign_id", "currency"), _dimension(True)),
+    },
+    "dim_campaigns": {
+        **dict.fromkeys(("campaign_id", "campaign_name"), _dimension(True)),
+        **dict.fromkeys(("status", "objective", "campaign_type"), _dimension(False)),
+    },
+    "dim_accounts": dict.fromkeys(("account_id", "account_name", "currency"), _dimension(True)),
 }
 KEYS = {
     "fact_campaign_performance": ["date", "account_id", "campaign_id"],
@@ -269,3 +298,24 @@ def test_every_star_schema_is_discriminated_like_the_platform_it_reads():
         field = sources[platform].discriminator_field()
         assert field is not None and star.discriminator_field() == field, star.__name__
         assert star.model_fields[field].default is None, star.__name__
+
+
+def test_star_schema_columns_declare_contract_semantics():
+    misses, checked = [], 0
+    for source in _catalog_sources():
+        if not source.__name__.endswith("StarSchema"):
+            continue
+        for asset_type in source.asset_types:
+            expected = SEMANTICS.get(asset_type.key)
+            if expected is None or asset_type.schema is None:
+                continue
+            checked += 1
+            declared = semantics_of(asset_type.schema)
+            for spec in asset_type.schema.field_specs():
+                if spec.name not in expected:
+                    continue
+                path = f"{source.__name__}.{asset_type.key}.{spec.name}"
+                if declared.get(spec.name) != expected[spec.name]:
+                    misses.append(f"{path}: expected {expected[spec.name]}, declared {declared.get(spec.name)}")
+    assert checked >= 18, f"expected three contracted views on at least six star schemas, found {checked}"
+    assert not misses, "star schema columns off the recipe semantics contract:\n" + "\n".join(misses)
