@@ -176,3 +176,21 @@ async def test_list_organisations_lists_memberships_with_roles(store: Store, cat
         "status": "success",
         "organisations": [{"id": str(seeded["org"].id), "key": "acme", "name": "Acme", "role": "viewer"}],
     }
+
+
+async def test_run_recipe_exposes_the_recipe_schema_and_names_a_misspelt_key(
+    store: Store, catalog: il.Catalog, seeded: dict
+):
+    async with Client(_server(store, catalog, seeded, role="viewer")) as client:
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+        result = await client.call_tool(
+            "run_recipe", {"recipe": {"metrix": ["cost"], "date_range": {"relative": "yesterday"}}}
+        )
+
+    schema = tools["run_recipe"].input_schema
+    assert schema["required"] == ["recipe"]
+    assert {"metrics", "dimensions", "filters", "date_range"} <= set(schema["$defs"]["Recipe"]["properties"])
+    assert schema["$defs"]["Recipe"]["additionalProperties"] is False
+    assert result.is_error
+    content = result.content[0]
+    assert isinstance(content, TextContent) and "recipe.metrix" in content.text

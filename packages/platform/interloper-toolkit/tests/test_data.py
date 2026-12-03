@@ -1,0 +1,428 @@
+"""Tests for ``interloper_toolkit.data``: recipes over real star schema sources materialized in DuckDB.
+
+Facebook's star schema is discriminated by account (its views are ``<view>__<account>``), Bing's is not. The
+extension packages are reached through ``pytest.importorskip``: the toolkit never imports them by name.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import datetime as dt
+import json
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID
+
+import interloper as il
+import pytest
+from interloper.errors import QueryLimitError
+from interloper_db import HydrationError
+from interloper_db.store import Store
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import Engine
+
+from interloper_toolkit import ToolkitContext
+from interloper_toolkit.data import _StarSchemaInstance, describe_vocabulary, run_recipe
+from interloper_toolkit.models import ToolError, VocabularyDescription
+from interloper_toolkit.recipe import Recipe, RecipeResult, today_in
+
+duckdb = pytest.importorskip("duckdb")
+facebook = pytest.importorskip("interloper_assets.facebook_ads.star_schema.source")
+bing = pytest.importorskip("interloper_assets.bing_ads.star_schema.source")
+duckdb_extension = pytest.importorskip("interloper_duckdb")
+
+TODAY = today_in("Europe/Berlin")
+YESTERDAY = TODAY - dt.timedelta(days=1)
+BEFORE = TODAY - dt.timedelta(days=2)
+DUCKDB_TYPES = {str: "VARCHAR", int: "BIGINT", float: "DOUBLE", dt.date: "DATE", dt.datetime: "TIMESTAMP"}
+
+
+class Warehouse:
+    """An organisation's star schema sources in the store, and the DuckDB file their views live in."""
+
+    def __init__(self, store: Store, org_id: UUID, path: Path) -> None:
+        self.store = store
+        self.org_id = org_id
+        self.path = path
+        self.destination = self.add_destination(path)
+
+    def add_destination(self, path: Path) -> UUID:
+        connection = self.store.components.create(
+            self.org_id, kind="connection", key="duckdb_connection", config={"database": str(path)}, encrypted=False
+        )
+        return self.store.components.create(
+            self.org_id, kind="destination", key="duckdb_destination", relations={"connection": [connection.id]}
+        ).id
+
+    def add_star(
+        self,
+        key: str,
+        config: dict[str, Any] | None = None,
+        destination: UUID | None = None,
+        children: list[str] | None = None,
+    ) -> UUID:
+        return self.store.components.create(
+            self.org_id,
+            kind="source",
+            key=key,
+            config=config,
+            children=children,
+            relations={"destinations": [destination or self.destination]},
+        ).id
+
+    def seed(self, dataset: str, source: type[il.Source], view: str, table: str, rows: list[dict[str, Any]]) -> None:
+        schema = getattr(source, view).schema
+        columns = {spec.name: DUCKDB_TYPES[spec.type] for spec in schema.field_specs()}
+        with duckdb.connect(str(self.path)) as connection:
+            connection.execute(f'CREATE SCHEMA IF NOT EXISTS "{dataset}"')
+            definition = ", ".join(f'"{name}" {kind}' for name, kind in columns.items())
+            connection.execute(f'CREATE TABLE "{dataset}"."{table}" ({definition})')
+            for row in rows:
+                values = [row.get(name) for name in columns]
+                placeholders = ", ".join("?" for _ in columns)
+                connection.execute(f'INSERT INTO "{dataset}"."{table}" VALUES ({placeholders})', values)
+
+
+def _fact(day: dt.date, account: str, campaign: str, cost: float, clicks: int, **extra: Any) -> dict[str, Any]:
+    return {
+        "date": day,
+        "account_id": account,
+        "campaign_id": campaign,
+        "impressions": clicks * 10,
+        "clicks": clicks,
+        "cost": cost,
+        "currency": "EUR",
+        **extra,
+    }
+
+
+def _seed_facebook(warehouse: Warehouse, account: str, cost: float) -> None:
+    source = facebook.FacebookAdsStarSchema
+    warehouse.seed(
+        "facebook_ads",
+        source,
+        "fact_campaign_performance",
+        f"fact_campaign_performance__{account}",
+        [
+            _fact(YESTERDAY, account, f"fb-{account}", cost, 10, purchases=2, revenue=cost * 3),
+            _fact(BEFORE, account, f"fb-{account}", cost, 10, purchases=1, revenue=cost),
+        ],
+    )
+    warehouse.seed(
+        "facebook_ads",
+        source,
+        "dim_campaigns",
+        f"dim_campaigns__{account}",
+        [{"campaign_id": f"fb-{account}", "account_id": account, "campaign_name": f"Summer {account}"}],
+    )
+    warehouse.seed(
+        "facebook_ads",
+        source,
+        "dim_accounts",
+        f"dim_accounts__{account}",
+        [{"account_id": account, "account_name": f"Shop {account}", "currency": "EUR"}],
+    )
+
+
+def _seed_bing(warehouse: Warehouse) -> None:
+    source = bing.BingAdsStarSchema
+    warehouse.seed(
+        "bing_ads",
+        source,
+        "fact_campaign_performance",
+        "fact_campaign_performance",
+        [_fact(YESTERDAY, "C", "bing-1", 20.0, 5, conversions=1, conversion_value=40.0)],
+    )
+    warehouse.seed(
+        "bing_ads",
+        source,
+        "dim_campaigns",
+        "dim_campaigns",
+        [{"campaign_id": "bing-1", "account_id": "C", "campaign_name": "Search"}],
+    )
+    warehouse.seed("bing_ads", source, "dim_accounts", "dim_accounts", [{"account_id": "C", "account_name": "Bing C"}])
+
+
+@pytest.fixture
+def store(toolkit_db: Engine) -> Store:
+    catalog = il.Catalog.from_assets(
+        [
+            facebook.FacebookAdsStarSchema,
+            bing.BingAdsStarSchema,
+            duckdb_extension.DuckDBDestination,
+            duckdb_extension.DuckDBConnection,
+        ]
+    )
+    return Store(catalog=catalog, encrypt=lambda b: b, decrypt=lambda b: b)
+
+
+@pytest.fixture
+def ctx(store: Store) -> ToolkitContext:
+    organisation = store.organisations.create("Acme")
+    return ToolkitContext(store=store, catalog={}, org_id=organisation.id, role="editor")
+
+
+@pytest.fixture
+def warehouse(store: Store, ctx: ToolkitContext, tmp_path: Path) -> Warehouse:
+    return Warehouse(store, ctx.org_id, tmp_path / "warehouse.duckdb")
+
+
+@pytest.fixture
+def seeded(warehouse: Warehouse) -> Warehouse:
+    warehouse.add_star("facebook_ads_star_schema", {"account_id": "111"})
+    warehouse.add_star("bing_ads_star_schema")
+    _seed_facebook(warehouse, "111", 100.0)
+    _seed_bing(warehouse)
+    return warehouse
+
+
+def _recipe(**fields: Any) -> Recipe:
+    fields.setdefault("date_range", {"relative": "last_7_days"})
+    return Recipe.model_validate(fields)
+
+
+def _ok(result: RecipeResult | ToolError) -> RecipeResult:
+    assert isinstance(result, RecipeResult), result
+    return result
+
+
+def _error(result: BaseModel) -> str:
+    assert isinstance(result, ToolError), result
+    return result.error
+
+
+class TestDescribeVocabulary:
+    def test_describe_vocabulary_lists_platforms_and_rules(self, ctx: ToolkitContext, seeded: Warehouse):
+        result = describe_vocabulary(ctx)
+
+        assert isinstance(result, VocabularyDescription)
+        assert result.timezone == "Europe/Berlin"
+        assert "last_7_days" in result.relative_ranges and "yesterday" in result.relative_ranges
+        platforms = {p.platform: p for p in result.platforms}
+        assert set(platforms) == {"facebook_ads", "bing_ads"}
+        fb_metrics = {m.name: m for m in platforms["facebook_ads"].metrics}
+        assert {"cost", "purchases", "revenue"} <= set(fb_metrics)
+        assert fb_metrics["cost"].unit == "money" and fb_metrics["cost"].label == "Cost"
+        bing_metrics = {m.name: m for m in platforms["bing_ads"].metrics}
+        assert bing_metrics["conversions"].comparable is False
+        assert "purchases" not in bing_metrics
+        assert {"ctr", "cpc", "roas"} <= set(platforms["facebook_ads"].derived_metrics)
+        assert "roas" not in platforms["bing_ads"].derived_metrics
+        assert "conversion_roas" in platforms["bing_ads"].derived_metrics
+        assert "conversion_roas" not in platforms["facebook_ads"].derived_metrics
+        fb_dimensions = {d.name: d.comparable for d in platforms["facebook_ads"].dimensions}
+        assert fb_dimensions["campaign_name"] is True and fb_dimensions["status"] is False
+        assert "today" in (describe_vocabulary.__doc__ or "")
+
+    def test_without_a_star_schema_it_refuses(self, ctx: ToolkitContext):
+        assert "no star schema" in _error(describe_vocabulary(ctx))
+
+
+class TestRunRecipe:
+    def test_run_recipe_cross_platform_cost(self, ctx: ToolkitContext, seeded: Warehouse):
+        result = _ok(run_recipe(ctx, _recipe(metrics=["cost", "clicks"], dimensions=["platform"])))
+
+        assert {row["platform"]: row["cost"] for row in result.rows} == {"facebook_ads": 200.0, "bing_ads": 20.0}
+        assert result.platforms == ["bing_ads", "facebook_ads"]
+        total = _ok(run_recipe(ctx, _recipe(metrics=["cost"])))
+        assert total.rows == [{"cost": 220.0}]
+        assert next(c for c in total.columns if c.name == "cost").currency == "EUR"
+
+    def test_joins_the_discriminated_dimensions_and_serialises_dates(self, ctx: ToolkitContext, seeded: Warehouse):
+        result = _ok(
+            run_recipe(ctx, _recipe(platforms=["facebook_ads"], metrics=["cost"], dimensions=["date", "campaign_name"]))
+        )
+
+        assert result.rows == [
+            {"date": BEFORE.isoformat(), "campaign_name": "Summer 111", "cost": 100.0},
+            {"date": YESTERDAY.isoformat(), "campaign_name": "Summer 111", "cost": 100.0},
+        ]
+        json.dumps(result.model_dump(mode="json"))
+
+    def test_unions_every_instance_of_a_platform(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("facebook_ads_star_schema", {"account_id": "222"})
+        _seed_facebook(seeded, "222", 50.0)
+
+        result = _ok(run_recipe(ctx, _recipe(platforms=["facebook_ads"], metrics=["cost"])))
+
+        assert result.rows == [{"cost": 300.0}]
+
+    def test_refuses_instances_that_count_one_account_twice(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("facebook_ads_star_schema", children=["fact_campaign_performance"])
+        seeded.seed(
+            "facebook_ads",
+            facebook.FacebookAdsStarSchema,
+            "fact_campaign_performance",
+            "fact_campaign_performance",
+            [_fact(YESTERDAY, "111", "fb-111", 100.0, 10)],
+        )
+
+        error = _error(run_recipe(ctx, _recipe(metrics=["cost"], dimensions=["campaign_id"])))
+
+        assert "star schemas overlap" in error and "facebook_ads account 111" in error
+
+    def test_skips_an_instance_without_a_campaign_fact(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("facebook_ads_star_schema", {"account_id": "222"}, children=["fact_ad_performance"])
+
+        assert _ok(run_recipe(ctx, _recipe(metrics=["cost"]))).rows == [{"cost": 220.0}]
+
+    def test_an_instance_without_a_campaign_fact_is_skipped_before_its_dimensions_are_checked(self):
+        dimension = SimpleNamespace(key="dim_campaigns", destinations=[], default_destination_key=None)
+        source = cast(il.Source, SimpleNamespace(assets=[dimension]))
+
+        assert _StarSchemaInstance.from_source("facebook_ads", "dimensions only", source) is None
+
+    def test_an_unexpected_error_is_logged_and_never_forwarded(
+        self, ctx: ToolkitContext, seeded: Warehouse, monkeypatch, caplog
+    ):
+        def unreachable(org_id: UUID) -> Any:
+            raise RuntimeError("could not connect to postgresql://admin:s3cr3t@db.internal")
+
+        monkeypatch.setattr(ctx.store.organisations, "get", unreachable)
+
+        for error in (_error(run_recipe(ctx, _recipe(metrics=["cost"]))), _error(describe_vocabulary(ctx))):
+            assert "s3cr3t" not in error and "db.internal" not in error
+            assert "RuntimeError" in error
+        assert "s3cr3t" in caplog.text
+
+    def test_decimals_come_back_as_floats(self, ctx: ToolkitContext, seeded: Warehouse, monkeypatch):
+        original = duckdb_extension.DuckDBDestination.query
+
+        def numeric(self: Any, sql: str, *, max_bytes_billed: int | None = None) -> list[dict[str, Any]]:
+            rows = original(self, sql, max_bytes_billed=max_bytes_billed)
+            return [{k: Decimal(str(v)) if k == "cost" else v for k, v in row.items()} for row in rows]
+
+        monkeypatch.setattr(duckdb_extension.DuckDBDestination, "query", numeric)
+
+        result = _ok(run_recipe(ctx, _recipe(metrics=["cost"])))
+
+        assert result.rows == [{"cost": 220.0}]
+        assert type(result.rows[0]["cost"]) is float
+        json.dumps(result.rows)
+
+    def test_run_recipe_refuses_invalid_recipe_as_tool_error(self, ctx: ToolkitContext, seeded: Warehouse):
+        misspelt = run_recipe(ctx, {"metrix": ["cost"], "date_range": {"relative": "yesterday"}})  # ty: ignore[invalid-argument-type]
+        unknown = run_recipe(ctx, _recipe(metrics=["spend"]))
+        platform_only = run_recipe(ctx, _recipe(metrics=["conversions"]))
+
+        assert "metrix" in _error(misspelt) and "metrics" in _error(misspelt)
+        assert "unknown metric 'spend'" in _error(unknown) and "cost" in _error(unknown)
+        assert "platform-only" in _error(platform_only)
+
+    def test_run_recipe_other_org_sees_nothing(self, store: Store, seeded: Warehouse, ctx: ToolkitContext):
+        other = dataclasses.replace(ctx, org_id=store.organisations.create("Other").id)
+
+        result = run_recipe(other, _recipe(metrics=["cost"]))
+
+        assert "no star schema" in _error(result)
+
+    def test_run_recipe_without_star_schema(self, ctx: ToolkitContext, warehouse: Warehouse):
+        assert "no star schema" in _error(run_recipe(ctx, _recipe(metrics=["cost"])))
+
+    def test_run_recipe_view_not_materialized(self, ctx: ToolkitContext, warehouse: Warehouse):
+        warehouse.add_star("facebook_ads_star_schema", {"account_id": "111"})
+
+        error = _error(run_recipe(ctx, _recipe(metrics=["cost"])))
+
+        assert "facebook_ads.fact_campaign_performance__111" in error
+        assert "not materialized" in error
+        assert "Catalog Error" not in error
+
+    def test_an_unmaterialized_dimension_blocks_only_the_recipes_that_join_it(
+        self, ctx: ToolkitContext, warehouse: Warehouse
+    ):
+        warehouse.add_star("bing_ads_star_schema")
+        warehouse.seed(
+            "bing_ads",
+            bing.BingAdsStarSchema,
+            "fact_campaign_performance",
+            "fact_campaign_performance",
+            [_fact(YESTERDAY, "C", "bing-1", 20.0, 5)],
+        )
+
+        by_date = run_recipe(ctx, _recipe(metrics=["cost"], dimensions=["date", "platform"]))
+        by_campaign = run_recipe(ctx, _recipe(metrics=["cost"], dimensions=["campaign_name"]))
+        by_account = run_recipe(
+            ctx, _recipe(metrics=["cost"], filters=[{"dimension": "account_name", "op": "eq", "value": "Bing C"}])
+        )
+
+        assert _ok(by_date).rows == [{"date": YESTERDAY.isoformat(), "platform": "bing_ads", "cost": 20.0}]
+        assert "bing_ads.dim_campaigns not materialized" in _error(by_campaign)
+        assert "dim_accounts" not in _error(by_campaign)
+        assert "bing_ads.dim_accounts not materialized" in _error(by_account)
+
+    def test_an_instance_without_a_dimension_view_contributes_null(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star(
+            "facebook_ads_star_schema",
+            {"account_id": "222"},
+            children=["fact_campaign_performance", "dim_accounts"],
+        )
+        _seed_facebook(seeded, "222", 50.0)
+
+        result = _ok(
+            run_recipe(ctx, _recipe(platforms=["facebook_ads"], metrics=["cost"], dimensions=["campaign_name"]))
+        )
+
+        assert sorted(result.rows, key=lambda row: str(row["campaign_name"])) == [
+            {"campaign_name": None, "cost": 100.0},
+            {"campaign_name": "Summer 111", "cost": 200.0},
+        ]
+
+    def test_a_failing_existence_check_never_forwards_the_backend_message(
+        self, ctx: ToolkitContext, seeded: Warehouse, monkeypatch
+    ):
+        def unreachable(self: Any, table: str, dataset: str | None) -> bool:
+            raise ConnectionError("login failed for user admin:s3cr3t@warehouse.internal")
+
+        monkeypatch.setattr(duckdb_extension.DuckDBDestination, "has_table", unreachable)
+
+        error = _error(run_recipe(ctx, _recipe(metrics=["cost"])))
+
+        assert "s3cr3t" not in error and "warehouse.internal" not in error
+        assert "duckdb_destination" in error and "ConnectionError" in error
+        assert "fact_campaign_performance" in error
+
+    def test_refuses_views_its_destination_cannot_reach(self, ctx: ToolkitContext, seeded: Warehouse, tmp_path: Path):
+        elsewhere = seeded.add_destination(tmp_path / "elsewhere.duckdb")
+        seeded.add_star("facebook_ads_star_schema", {"account_id": "333"}, destination=elsewhere)
+
+        assert "cannot be queried together" in _error(run_recipe(ctx, _recipe(metrics=["cost"])))
+
+    def test_viewer_role_can_run_recipes(self, ctx: ToolkitContext, seeded: Warehouse):
+        viewer = dataclasses.replace(ctx, role="viewer")
+
+        assert _ok(run_recipe(viewer, _recipe(metrics=["cost"]))).rows == [{"cost": 220.0}]
+        assert isinstance(describe_vocabulary(viewer), VocabularyDescription)
+
+    def test_query_limit_becomes_a_tool_error(self, ctx: ToolkitContext, seeded: Warehouse, monkeypatch):
+        limits: list[int | None] = []
+
+        def refuse(self: Any, sql: str, *, max_bytes_billed: int | None = None) -> list[dict[str, Any]]:
+            limits.append(max_bytes_billed)
+            raise QueryLimitError("the query would scan more than 10 GB")
+
+        monkeypatch.setattr(duckdb_extension.DuckDBDestination, "query", refuse)
+
+        error = _error(run_recipe(ctx, _recipe(metrics=["cost"])))
+
+        assert "10 GB" in error
+        assert limits == [10_000_000_000]
+
+    def test_hydration_errors_never_forward_the_stored_values(
+        self, ctx: ToolkitContext, seeded: Warehouse, monkeypatch
+    ):
+        def broken(component_id: UUID) -> il.Component:
+            try:
+                Recipe.model_validate({"metrics": "s3cr3t", "date_range": {"relative": "yesterday"}})
+            except ValidationError as cause:
+                raise HydrationError("could not rebuild: s3cr3t") from cause
+            raise AssertionError
+
+        monkeypatch.setattr(ctx.store.components, "load", broken)
+
+        error = _error(run_recipe(ctx, _recipe(metrics=["cost"])))
+
+        assert "s3cr3t" not in error
+        assert "invalid fields: metrics" in error

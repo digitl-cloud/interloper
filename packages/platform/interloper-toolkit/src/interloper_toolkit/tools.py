@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
-from interloper_toolkit import analytics, catalog, collection, jobs, lineage, scheduling, sources
+from interloper_toolkit import analytics, catalog, collection, data, jobs, lineage, scheduling, sources
 from interloper_toolkit.context import ToolkitContext
 from interloper_toolkit.models import ToolError
 
@@ -207,5 +207,8 @@ TOOLS: tuple[Tool, ...] = (
     Tool(analytics.job_health, Effect.READ, "Check job health"),
     Tool(analytics.run_stats, Effect.READ, "Compute run statistics"),
     Tool(analytics.asset_coverage, Effect.READ, "Check asset coverage"),
+    # Data
+    Tool(data.describe_vocabulary, Effect.READ, "Describe the data"),
+    Tool(data.run_recipe, Effect.READ, "Query the data"),
 )
 """Every tool the surfaces expose."""

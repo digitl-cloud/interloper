@@ -35,4 +35,4 @@ extend = "../../../pyproject.toml"
 extend-select = ["TID251"]
 
 [tool.ruff.lint.extend-per-file-ignores]
-"src/interloper_toolkit/{analytics,catalog,collection,jobs,lineage,scheduling,sources}.py" = ["D417", "DOC201", "BLE001"]
+"src/interloper_toolkit/{analytics,catalog,collection,data,jobs,lineage,scheduling,sources}.py" = ["D417", "DOC201", "BLE001"]

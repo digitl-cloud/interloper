@@ -121,6 +121,7 @@ class ColumnMeta(BaseModel):
 class RecipeResult(BaseModel):
     """The rows a recipe returned, its columns, the days and platforms it covered, and the recipe itself."""
 
+    status: Literal["success"] = "success"
     columns: list[ColumnMeta]
     rows: list[dict[str, Any]]
     start: date

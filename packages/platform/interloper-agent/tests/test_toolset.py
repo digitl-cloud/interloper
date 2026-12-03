@@ -47,6 +47,15 @@ class TestRegistry:
         assert set(schema["properties"]) == {"component_id", "status", "limit", "offset"}
         assert "Filter by job UUID" in schema["properties"]["component_id"]["description"]
 
+    async def test_run_recipe_exposes_the_recipe_fields_as_its_parameters(self, ctx: ToolkitContext):
+        run_context = RunContext(deps=ctx, model=TestModel(), usage=RunUsage())
+
+        tools = await toolset().get_tools(run_context)
+
+        schema = tools["run_recipe"].tool_def.parameters_json_schema
+        assert {"metrics", "dimensions", "filters", "date_range"} <= set(schema["properties"])
+        assert schema["additionalProperties"] is False
+
 
 class TestApproval:
     def test_a_create_stops_the_run_until_approved(self, ctx: ToolkitContext, store: Store):
@@ -92,3 +101,13 @@ class TestResults:
                 "valid_values": ["demo_connection"],
             }
         ]
+
+    def test_a_misspelt_recipe_key_goes_back_to_the_model_to_correct(self, ctx: ToolkitContext):
+        agent = agent_calling("run_recipe", {"metrix": ["cost"], "date_range": {"relative": "yesterday"}})
+
+        result = agent.run_sync("how much did we spend?", deps=ctx)
+
+        returned = [p for m in result.all_messages() for p in m.parts if isinstance(p, ToolReturnPart)]
+        assert result.output == "done"
+        assert [p.outcome for p in returned] == ["retried"]
+        assert "metrix" in str(returned[0].content)
