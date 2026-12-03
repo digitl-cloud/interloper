@@ -21,6 +21,7 @@ from interloper_db.models import (
     Component,
     ComponentRelation,
     Conversation,
+    Dashboard,
     Event,
     Identity,
     Invitation,
@@ -74,7 +75,7 @@ def auth_db() -> Iterator[Engine]:
 
     auth_models = (Profile, Identity, Organisation, UserOrganisation, Invitation, Token)
     oauth_models = (OAuthClient, AuthorizationCode)
-    org_data_models = (Component, ComponentRelation, Backfill, Run, Event, Quota, Usage, Conversation)
+    org_data_models = (Component, ComponentRelation, Backfill, Run, Event, Quota, Usage, Conversation, Dashboard)
     for model in auth_models + oauth_models + org_data_models:
         table_of(model).create(eng)
     try:

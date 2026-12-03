@@ -17,6 +17,7 @@ from interloper_db.settings import QuotaSettings
 from interloper_db.store.backfills import BackfillStore
 from interloper_db.store.components import ComponentStore, Hydrator
 from interloper_db.store.conversations import ConversationStore
+from interloper_db.store.dashboards import DashboardStore
 from interloper_db.store.events import EventStore
 from interloper_db.store.executions import ExecutionStore
 from interloper_db.store.insights import InsightStore
@@ -51,6 +52,7 @@ class Store:
         tokens: The secrets a user authenticates with: login sessions, personal and OAuth access tokens.
         oauth: The OAuth clients and the codes and refresh tokens they are granted.
         conversations: A member's conversations with the agent.
+        dashboards: An organisation's dashboards and their widgets.
         components: Component CRUD, hydration and catalog status, for every kind.
         relations: The vocabulary-checked edges between components.
         runs: Runs, their attempts and their completion.
@@ -110,6 +112,7 @@ class Store:
         self.tokens = TokenStore(self._engine, session_expiry=session_expiry, access_token_expiry=access_token_expiry)
         self.oauth = OAuthStore(self._engine, self.tokens, refresh_token_expiry=refresh_token_expiry)
         self.conversations = ConversationStore(self._engine)
+        self.dashboards = DashboardStore(self._engine)
         self.relations = RelationStore(self._engine, catalog, served_from=served_from)
         self.quotas = QuotaStore(self._engine, lambda: self._quota_defaults)
         self.usage = UsageStore(self._engine)
