@@ -16,6 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -28,6 +29,7 @@ from interloper_api import DevServerUI
 from interloper_api.routes.extensions import UI_BUNDLES
 from interloper_api.settings import ApiSettings, AuthSettings
 from interloper_db import Store
+from interloper_db.store import ComponentQuery
 from interloper_db.store.components.declaration import Declarations
 from interloper_scheduler.settings import SchedulerSettings
 from pydantic import BaseModel, Field
@@ -64,6 +66,9 @@ class PlatformSpec(BaseModel):
         started: When ``dev`` started this process (``time.time()``), which
             the ready line counts from: a restart counts from the edit.
         verbose: Whether the console shows debug lines (``dev -v``).
+        run: Whether each job the files declare is made due on start, so the
+            scheduler fires it once as its schedule would (``dev --run``);
+            set until a start answers, so a restart fires nothing.
     """
 
     port: int
@@ -77,6 +82,7 @@ class PlatformSpec(BaseModel):
     public_url: str
     started: float = Field(default_factory=time.time)
     verbose: bool = False
+    run: bool = False
 
     @property
     def dev_origins(self) -> list[str]:
@@ -136,6 +142,8 @@ class PlatformSpec(BaseModel):
         )
         if served_from is not None:
             self._apply(store, organisation.id, declared, served_from)
+        if self.run:
+            self._fire(store, organisation.id, served_from)
         app = App.from_settings(
             api_settings,
             scheduler_settings,
@@ -178,6 +186,30 @@ class PlatformSpec(BaseModel):
         summary = "".join(f", {len(ids)} {verb}" for verb, ids in changes.items() if ids)
         logger.info("%s: %d components%s", served_from, applied.written, summary)
 
+    @staticmethod
+    def _fire(store: Store, org_id: UUID, served_from: str | None) -> None:
+        """Make each enabled job the files declare due now, which the scheduler then fires as its schedule would.
+
+        A job over partitioned assets fires a backfill of its trailing window,
+        any other job one run, as on its cron.
+
+        Args:
+            store: The store the jobs are read and stamped through.
+            org_id: The dev organisation, holding only what the files declare.
+            served_from: The files, as the log names them; ``None`` when no
+                file or instance declares the collection.
+        """
+        if served_from is None:
+            logger.warning("--run fires the jobs files or instances declare, and none declares the collection")
+            return
+        declared = store.components.list(org_id, ComponentQuery(kind=["job"], limit=None)).items
+        jobs = [job for job in declared if job.enabled]
+        now = datetime.now(UTC)
+        for job in jobs:
+            store.components.stamp_state(job.id, next_run_at=now)
+        due = ", ".join(job.name or job.key for job in jobs) or "no enabled job"
+        logger.info("%s: %s due now", served_from, due)
+
 
 class Platform:
     """The platform process, as the ``dev`` process starts, watches and restarts it."""
@@ -219,6 +251,9 @@ class Platform:
     def wait_ready(self, timeout: float = 120.0) -> bool:
         """Wait until the platform answers its health check, asked directly rather than through a proxy.
 
+        Once it answers, the jobs a ``run`` start makes due are due, so the
+        later starts leave them be.
+
         Args:
             timeout: Seconds to wait.
 
@@ -232,6 +267,7 @@ class Platform:
             try:
                 with self._LOOPBACK.open(url, timeout=1) as response:
                     if response.status == 200:
+                        self.spec.run = False
                         return True
             except (urllib.error.URLError, OSError):
                 pass

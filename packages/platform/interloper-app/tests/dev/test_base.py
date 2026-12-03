@@ -26,9 +26,10 @@ def _args(
     no_browser: bool = False,
     files: list[str] | None = None,
     verbose: bool = False,
+    run: bool = False,
 ) -> argparse.Namespace:
     return argparse.Namespace(
-        targets=list(targets), port=port, no_browser=no_browser, files=files or [], verbose=verbose
+        targets=list(targets), port=port, no_browser=no_browser, files=files or [], verbose=verbose, run=run
     )
 
 
@@ -216,6 +217,30 @@ def test_an_edit_is_a_line_naming_the_files_and_a_failed_start_an_error(
     lines = [(record.levelno, record.getMessage()) for record in caplog.records]
     assert (logging.INFO, "weather.py changed: restarting") in lines
     assert (logging.ERROR, "The platform did not start: fix the error above and save to restart.") in lines
+
+
+def test_the_command_takes_run():
+    parser = argparse.ArgumentParser()
+    DevCommand().add_arguments(parser)
+
+    assert parser.parse_args(["-f", "collection.yaml", "--run"]).run is True
+    assert parser.parse_args(["-f", "collection.yaml"]).run is False
+
+
+def test_run_without_files_or_targets_is_refused():
+    with pytest.raises(SystemExit, match="--run fires the jobs that spec files or instances declare"):
+        DevCommand().run(_args(run=True))
+
+
+def test_run_reaches_the_platform(project: DevProject, served, monkeypatch: pytest.MonkeyPatch):
+    built, _, _ = served
+    monkeypatch.setattr(DevProject, "extensions", lambda self: [])
+    (project.root / "collection.yaml").write_text("key: demo_source\n")
+    monkeypatch.chdir(project.root)
+
+    DevCommand().run(_args(files=["collection.yaml"], run=True))
+
+    assert built[0].run is True
 
 
 def test_a_missing_spec_file_is_refused_by_name(tmp_path: Path):
