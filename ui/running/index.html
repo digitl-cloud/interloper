@@ -2671,11 +2671,11 @@ serve one ahead of it, as after a rollback. A single container runs
 included, on <code>127.0.0.1</code> with a printed sign-in link, and restarts the platform when one of its
 Python files changes; <a href="../../extending/extensions/#building-it-with-the-sdk">Extensions</a> walks
 through it.</p>
-<p>The repository ships a dev harness: <code>make dev</code> provisions a local Postgres database, seeds a
-super-admin and an organisation, and runs <code>interloper dev -f collection.yaml</code>, which serves the
-repository with the Nuxt dev server on port 3000 and declares the demo source and a daily job.
-<code>make compose-up</code> runs the roles' images in Docker instead, the seed putting the demo source and
-its job in, and nginx serving the built app. The screenshots on the <a href="../">Tour</a> come from a
+<p>The repository runs the same way, from its root: <code>uv run interloper dev -f dev/collection.yaml</code>
+serves it with the Nuxt dev server on port 3000 and declares the demo source and a daily job, its
+state in SQLite under <code>.interloper/</code> unless a Postgres is configured. <code>make compose-up</code> runs the
+roles' images in Docker instead, a seed putting the demo source and its job in, and nginx serving
+the built app. The screenshots on the <a href="../">Tour</a> come from a
 seeded instance with a few more demo components added.</p>
 
 

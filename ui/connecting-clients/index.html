@@ -2645,8 +2645,8 @@ you revoke it on the same page. Treat it like a password.</p>
 the MCP service when <code>mcp.enabled</code>, and <code>/.well-known/oauth-authorization-server</code> to the API, all
 on the app hostnames.</p>
 <p>Outside the chart, <code>interloper app</code>, the compose stack's nginx and the Nuxt dev server route
-<code>/.well-known/oauth-authorization-server</code> to the API too, and <code>make dev-up</code> and the compose stack
-set <code>server.external_url</code> to the address the browser opens.</p>
+<code>/.well-known/oauth-authorization-server</code> to the API too, and <code>interloper dev</code> and the compose
+stack set <code>server.external_url</code> to the address the browser opens.</p>
 <p>Without <code>server.external_url</code>, the issuer falls back to <code>http://localhost:&lt;port&gt;</code>, which serves a
 local development instance and nothing else. The API and the MCP server derive it, and the MCP
 resource under it, the same way, so the issuer the MCP server names is the one the API serves.</p>

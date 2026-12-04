@@ -3131,7 +3131,7 @@ a file is at, <code>dev</code> names the file and both revisions and offers to d
 losing the components made in the app and the run history; what the files or targets declare is
 written again on start. Declined, or with no terminal to ask on, <code>dev</code> stops and says to delete
 the file, with its <code>-wal</code> and <code>-shm</code> files. A configured Postgres is migrated instead.</p>
-<p>To work on a UI with hot reload, install its Python package editable and run <code>make dev-up</code>:
+<p>To work on a UI with hot reload, install its Python package editable and run <code>interloper dev</code>:
 <code>interloper dev</code> serves every extension UI the project holds from its own Vite dev server
 (<code>uv pip install -e examples/extension</code> for the example, which is not a workspace package and is
 never published). The app then imports the extension's entry from that server instead of its

@@ -2547,8 +2547,9 @@ components, everything they depend on, and the framework's own components. An em
 everything installed.</p>
 <p><strong>Dependencies come along.</strong> Enabling a source pulls in the target class of every relation it
 declares and, through its assets, theirs, transitively. A catalog therefore never carries a
-relation whose target class it cannot resolve. Framework components (<code>cron_job</code>, <code>trigger_hook</code>,
-<code>webhook_hook</code>) are present in every catalog.</p>
+relation whose target class it cannot resolve. The framework's jobs and hooks (<code>cron_job</code>,
+<code>trigger_hook</code>, <code>webhook_hook</code>) are present in every catalog; its <code>csv_destination</code> is enabled like
+any other component.</p>
 <p>Paths that fail to import are skipped with a warning. A component whose kind has no registered
 anchor raises <code>ConfigError</code>; see <a href="../../extending/extensions/">Extensions &amp; registries</a>.</p>
 <h2 id="registering-components">Registering components<a class="headerlink" href="#registering-components" title="Permanent link">&para;</a></h2>
