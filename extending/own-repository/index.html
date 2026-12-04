@@ -2579,8 +2579,8 @@ weather.paris</code>), or the documents of a spec file (<code>uv run interloper 
 Either serves the collection from those files alone, read-only in the app, from a database of its
 own, and <code>--run</code> fires each job they declare once at start; without them, <code>dev</code> serves the
 collection you build in the app. To run against a checkout of the platform instead of its
-release, add it editable: <code>uv run --with-editable &lt;checkout&gt;/packages/platform/interloper-app
-interloper dev</code>.
+release, its app and its <code>@interloper/ui</code> included, add it editable:
+<code>uv run --with-editable &lt;checkout&gt;/packages/platform/interloper-app interloper dev</code>.
 <a href="../extensions/#building-it-with-the-sdk">Extensions &amp; registries</a> says more about all three.</p>
 <h2 id="build-and-ship-it">Build and ship it<a class="headerlink" href="#build-and-ship-it" title="Permanent link">&para;</a></h2>
 <div class="language-sh highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>interloper<span class="w"> </span>extension<span class="w"> </span>build
