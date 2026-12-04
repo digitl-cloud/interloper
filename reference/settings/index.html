@@ -2007,17 +2007,6 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#auth" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code>auth</code>
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#smtp" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2044,6 +2033,17 @@
   
     <nav class="md-nav" aria-label="interloper-db">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#auth" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>auth</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#encryption" class="md-nav__link">
@@ -2982,8 +2982,8 @@
 </tbody>
 </table>
 <h2 id="interloper-api"><code>interloper-api</code><a class="headerlink" href="#interloper-api" title="Permanent link">&para;</a></h2>
-<h3 id="auth"><code>auth</code><a class="headerlink" href="#auth" title="Permanent link">&para;</a></h3>
-<p>Authentication settings: the sign-in providers and the session cookie. Prefix <code>INTERLOPER_AUTH_</code>.</p>
+<h3 id="smtp"><code>smtp</code><a class="headerlink" href="#smtp" title="Permanent link">&para;</a></h3>
+<p>SMTP settings for sending invitation emails. Prefix <code>INTERLOPER_SMTP_</code>.</p>
 <table>
 <thead>
 <tr>
@@ -2994,6 +2994,57 @@
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>host</code></td>
+<td><code>str</code></td>
+<td><code>''</code></td>
+<td>SMTP host; sending is enabled once host, user and password are set.</td>
+</tr>
+<tr>
+<td><code>port</code></td>
+<td><code>int</code></td>
+<td><code>587</code></td>
+<td>SMTP port.</td>
+</tr>
+<tr>
+<td><code>user</code></td>
+<td><code>str</code></td>
+<td><code>''</code></td>
+<td>SMTP user.</td>
+</tr>
+<tr>
+<td><code>password</code></td>
+<td><code>str</code></td>
+<td><code>''</code></td>
+<td>SMTP password.</td>
+</tr>
+<tr>
+<td><code>from_addr</code></td>
+<td><code>str</code></td>
+<td><code>'noreply@interloper.dev'</code></td>
+<td>Sender address of invitation emails.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="interloper-db"><code>interloper-db</code><a class="headerlink" href="#interloper-db" title="Permanent link">&para;</a></h2>
+<h3 id="auth"><code>auth</code><a class="headerlink" href="#auth" title="Permanent link">&para;</a></h3>
+<p>Login: whether people sign in, the providers they sign in with, and the session they keep. Prefix <code>INTERLOPER_AUTH_</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Type</th>
+<th>Default</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>enabled</code></td>
+<td><code>bool</code></td>
+<td><code>True</code></td>
+<td>Make people sign in, which needs <code>encryption.key</code>. Off, nobody signs in and every caller acts as the local developer, a super-admin, so the platform answers only the hosts <code>server</code> names and the loopback, and refuses a write or a realtime socket from another origin.</td>
+</tr>
 <tr>
 <td><code>google_client_id</code></td>
 <td><code>str</code></td>
@@ -3056,53 +3107,8 @@
 </tr>
 </tbody>
 </table>
-<h3 id="smtp"><code>smtp</code><a class="headerlink" href="#smtp" title="Permanent link">&para;</a></h3>
-<p>SMTP settings for sending invitation emails. Prefix <code>INTERLOPER_SMTP_</code>.</p>
-<table>
-<thead>
-<tr>
-<th>Field</th>
-<th>Type</th>
-<th>Default</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td><code>host</code></td>
-<td><code>str</code></td>
-<td><code>''</code></td>
-<td>SMTP host; sending is enabled once host, user and password are set.</td>
-</tr>
-<tr>
-<td><code>port</code></td>
-<td><code>int</code></td>
-<td><code>587</code></td>
-<td>SMTP port.</td>
-</tr>
-<tr>
-<td><code>user</code></td>
-<td><code>str</code></td>
-<td><code>''</code></td>
-<td>SMTP user.</td>
-</tr>
-<tr>
-<td><code>password</code></td>
-<td><code>str</code></td>
-<td><code>''</code></td>
-<td>SMTP password.</td>
-</tr>
-<tr>
-<td><code>from_addr</code></td>
-<td><code>str</code></td>
-<td><code>'noreply@interloper.dev'</code></td>
-<td>Sender address of invitation emails.</td>
-</tr>
-</tbody>
-</table>
-<h2 id="interloper-db"><code>interloper-db</code><a class="headerlink" href="#interloper-db" title="Permanent link">&para;</a></h2>
 <h3 id="encryption"><code>encryption</code><a class="headerlink" href="#encryption" title="Permanent link">&para;</a></h3>
-<p>The key the platform encrypts and signs with. Prefix <code>INTERLOPER_ENCRYPTION_</code>.</p>
+<p>Whether sensitive resources are encrypted at rest, and the key the platform encrypts and signs with. Prefix <code>INTERLOPER_ENCRYPTION_</code>.</p>
 <table>
 <thead>
 <tr>
@@ -3113,11 +3119,17 @@
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>enabled</code></td>
+<td><code>bool</code></td>
+<td><code>True</code></td>
+<td>Encrypt the payloads of sensitive resources (connections) at rest, which needs <code>key</code>; off stores them in plaintext.</td>
+</tr>
 <tr>
 <td><code>key</code></td>
 <td><code>str</code></td>
 <td><code>''</code></td>
-<td>Fernet key encrypting stored resource payloads and run tokens, and signing the Google login's state; required by the platform to persist resources, to dispatch runs and for Google login.</td>
+<td>Secret the platform encrypts sensitive resources with, and signs the login's state, emailed links and OAuth authorization requests with; required while encryption or login (<code>auth.enabled</code>) is on.</td>
 </tr>
 </tbody>
 </table>

@@ -2500,9 +2500,10 @@ dependency: it carries the platform you run locally and the <code>interloper ext
   <code>interloper-core</code> as a dependency;</li>
 <li><code>src/interloper_acme/extension.yaml</code> is the manifest: the extension's key (<code>acme</code>), its name and
   description, and later every part it declares;</li>
-<li><code>interloper.yaml</code> is the configuration every <code>interloper</code> command run in this directory reads,
-  with a key that encrypts what the local instance stores. It holds that key, so <code>init</code> adds it
-  to <code>.gitignore</code>. The local instance keeps its state in SQLite files in <code>.interloper/</code>, which
+<li><code>interloper.yaml</code> is the configuration every <code>interloper</code> command run in this directory reads.
+  It turns login and encryption off, so the local instance needs no login provider and no key:
+  every request acts as its local developer, and what it stores is plaintext. It holds no secret:
+  commit it with the project. The local instance keeps its state in SQLite files in <code>.interloper/</code>, which
   ignores itself and which <code>interloper dev</code> offers to start afresh when a release changes the
   database (<a href="../extensions/#building-it-with-the-sdk">Extensions</a>); add a <code>postgres</code> section to
   keep it in a Postgres you run instead.</li>
@@ -2563,16 +2564,16 @@ as you like: the manifest names them, nothing else does.</p>
 <h2 id="run-it-in-the-app">Run it in the app<a class="headerlink" href="#run-it-in-the-app" title="Permanent link">&para;</a></h2>
 <div class="language-sh highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>run<span class="w"> </span>interloper<span class="w"> </span>dev
 </span></code></pre></div>
-<p><code>dev</code> serves the project with the real app on <code>http://127.0.0.1:3000</code>, and prints a sign-in link
-it opens in your browser: it needs no login provider, signs in a local developer and lands on
-an organisation named after the project, where your extension's pages are in the sidebar. Keep
+<p><code>dev</code> serves the project with the real app on <code>http://127.0.0.1:3000</code>, and opens it in your
+browser on an organisation named after the project, where your extension's pages are in the
+sidebar; with login off, you are its local developer. Keep
 it running while you work:</p>
 <ul>
 <li>an edit to a Python file, the manifest or <code>interloper.yaml</code> restarts the platform;</li>
 <li>the UI comes from its own Vite dev server, built or not: a stylesheet edit applies in place and
   a <code>.vue</code> edit reloads the page.</li>
 </ul>
-<p><code>--port</code> serves on another port, and <code>--no-browser</code> only prints the link. A source class
+<p><code>--port</code> serves on another port, and <code>--no-browser</code> only prints the address. A source class
 can join the catalog without an extension, from any module: <code>uv run interloper dev weather.OpenMeteo</code>.
 The collection can also come from files: an instance in a module (<code>uv run interloper dev
 weather.paris</code>), or the documents of a spec file (<code>uv run interloper dev -f collection.yaml</code>).

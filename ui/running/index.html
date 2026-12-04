@@ -2634,9 +2634,15 @@ through <code>interloper dev</code> instead (below).</p>
 </span><span id="__span-3-16"><a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a><span class="w">    </span><span class="p p-Indicator">-</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">interloper_assets.facebook_ads.connector.source.FacebookAds</span>
 </span></code></pre></div>
 <p>The file is not interpolated: a field left out of a block is read from its <code>INTERLOPER_&lt;SECTION&gt;_&lt;FIELD&gt;</code>
-variable, which is where secrets go. <code>INTERLOPER_ENCRYPTION_KEY</code> is required: resource configs are
-encrypted at rest, and a login signs the cookie it keeps between the provider's two legs with a key
-derived from it, so every replica can finish a login another one started. People sign in with a
+variable, which is where secrets go. <code>INTERLOPER_ENCRYPTION_KEY</code> is required while login or
+encryption is on, as both are by default, and the api, scheduler and MCP server refuse to start
+without it, naming the setting: resource configs are encrypted at rest with it, and a login signs the
+cookie it keeps between the provider's two legs with a key derived from it, so every replica can
+finish a login another one started. <code>auth.enabled: false</code> and <code>encryption.enabled: false</code> turn them
+off for an instance only its developer reaches, as <code>interloper dev</code>'s projects do: every caller acts
+as the local developer, a super-admin, the platform answers only the hosts <code>server</code> names and the
+loopback and refuses a write or a realtime socket another site's page starts, and resources are
+stored in plaintext. A resource stored encrypted stays unreadable while encryption is off. People sign in with a
 Google account or a Microsoft work or school account, whichever providers have a client configured.
 The Microsoft app registration is multi-tenant and emits the optional ID token claims <code>email</code> and
 <code>xms_edov</code>: a login whose address does not belong to a verified domain is refused. The address is
@@ -2668,14 +2674,16 @@ serve one ahead of it, as after a rollback. A single container runs
 <code>interloper db init &amp;&amp; interloper app</code>.</p>
 <h2 id="local-development">Local development<a class="headerlink" href="#local-development" title="Permanent link">&para;</a></h2>
 <p><code>interloper dev</code> serves the project in the current directory, its own sources and extensions
-included, on <code>127.0.0.1</code> with a printed sign-in link, and restarts the platform when one of its
-Python files changes; <a href="../../extending/extensions/#building-it-with-the-sdk">Extensions</a> walks
+included, on <code>127.0.0.1</code>, opening the app on an organisation named after the project, and
+restarts the platform when one of its Python files changes; <a href="../../extending/extensions/#building-it-with-the-sdk">Extensions</a> walks
 through it.</p>
 <p>The repository runs the same way, from its root: <code>uv run interloper dev -f dev/collection.yaml --run</code>
 serves it with the Nuxt dev server on port 3000, declares the demo source and a daily job, and
-fires the job once, its state in SQLite under <code>.interloper/</code> unless a Postgres is configured.
+fires the job once, its state in SQLite under <code>.interloper/</code> unless a Postgres is configured; its
+<code>interloper.yaml</code> turns login and encryption off, so it needs no key and no login provider.
 <code>make compose-up</code> runs the roles' images in Docker instead, a seed putting the demo source and its
-job in, and nginx serving the built app. The screenshots on the <a href="../">Tour</a> come from a
+job in, and nginx serving the built app, encryption on and login off unless
+<code>INTERLOPER_AUTH_ENABLED=true</code>. The screenshots on the <a href="../">Tour</a> come from a
 seeded instance with a few more demo components added.</p>
 
 
