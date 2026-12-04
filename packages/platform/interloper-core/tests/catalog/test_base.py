@@ -125,6 +125,10 @@ class TestEnablement:
         # Content is opt-in, and the kind anchors are framework, not content.
         assert set(Catalog.from_paths([]).components) == _FRAMEWORK
 
+    def test_the_framework_s_csv_destination_is_content(self):
+        assert "csv_destination" in Catalog.discover().components
+        assert "csv_destination" not in Catalog.from_paths([DemoSource.definition().path]).components
+
     def test_dependencies_come_along(self):
         # DemoDestination declares `connection: DemoConnection`, so the
         # closure imports that class from the relation's target.

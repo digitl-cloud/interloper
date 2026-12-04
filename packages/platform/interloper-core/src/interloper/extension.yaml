@@ -1,7 +1,7 @@
 manifest_version: 1
 key: core
 name: Interloper
-description: "The framework: component kinds, the built-in jobs and hooks, runners, representations, OAuth providers and the run commands."
+description: "The framework: component kinds, the built-in jobs, hooks and CSV destination, runners, representations, OAuth providers and the run commands."
 kinds:
   - interloper.source.base:Source
   - interloper.asset.base:Asset
@@ -12,6 +12,7 @@ kinds:
   - interloper.job.base:Job
   - interloper.hook.base:Hook
 components:
+  - interloper.destination.csv:CSVDestination
   - interloper.job.cron:CronJob
   - interloper.hook.trigger:TriggerHook
   - interloper.hook.webhook:WebhookHook
