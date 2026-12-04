@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import timedelta
@@ -29,8 +28,6 @@ from interloper_db.store.quotas import QuotaStore, UsageStore
 from interloper_db.store.relations import RelationStore
 from interloper_db.store.runs import RunStore
 from interloper_db.store.tokens import TokenStore
-
-logger = logging.getLogger(__name__)
 
 
 class Store:
@@ -80,9 +77,10 @@ class Store:
             catalog: Catalog instance. Required for hydration.
             engine: Database engine the store operates on. Defaults to the
                 already-initialized process engine.
-            encrypt: Encrypts a serialised resource payload; ``None`` for no
-                cipher, which makes resource persistence fail closed.
-            decrypt: Decrypts a stored resource payload; ``None`` for no cipher.
+            encrypt: Encrypts a serialised resource payload; ``None`` when
+                encryption is off, which stores sensitive payloads in plaintext.
+            decrypt: Decrypts a stored resource payload; ``None`` when
+                encryption is off.
             quota_defaults: The default limits enforced when an organisation
                 has no override; ``None`` leaves everything unlimited.
             session_expiry: How long a login session stays valid, 30 days by default.
@@ -123,8 +121,6 @@ class Store:
             self.events,
             self.executions,
             lambda: self.components,
-            encrypt,
-            decrypt,
         )
         self.components = ComponentStore(
             self._engine,
@@ -152,11 +148,11 @@ class Store:
 
         The engine is the process engine, initialized from
         the ``postgres`` settings on first use — no prior ``init_engine``
-        call is needed. Encryption reads ``INTERLOPER_ENCRYPTION_KEY``:
-        when set, the derived cipher is attached so resources are encrypted
-        at rest; when unset, the store has no cipher and resource
-        persistence fails closed (raising rather than writing secrets in
-        plaintext).
+        call is needed. The cipher is the ``encryption`` settings': sensitive
+        resources are encrypted at rest while encryption is on, and stored in
+        plaintext while it is off. Encryption on needs the key: without one
+        this refuses with the :class:`~interloper.errors.ConfigError` naming
+        it, so a process holding the store does not start.
 
         This is the canonical constructor for every long-lived process (API,
         scheduler, runner, agent) — prefer it over ``Store(catalog)`` so the
@@ -182,35 +178,13 @@ class Store:
         """
         from interloper_db.settings import EncryptionSettings, QuotaSettings
 
-        catalog = catalog if catalog is not None else Catalog.from_settings()
-        engine = engine_from_settings()
-        quota_defaults = QuotaSettings.get()
-        key = EncryptionSettings.get().key
-        if not key:
-            logger.warning(
-                "INTERLOPER_ENCRYPTION_KEY is not configured; resource persistence will "
-                "fail closed (writes are rejected rather than stored in plaintext). Set it "
-                "to enable encrypted resources at rest."
-            )
-            return cls(
-                catalog=catalog,
-                engine=engine,
-                quota_defaults=quota_defaults,
-                session_expiry=session_expiry,
-                access_token_expiry=access_token_expiry,
-                refresh_token_expiry=refresh_token_expiry,
-                served_from=served_from,
-            )
-
-        from interloper_db.crypto import make_cipher
-
-        encrypt, decrypt = make_cipher(key)
+        encrypt, decrypt = EncryptionSettings.get().cipher() or (None, None)
         return cls(
-            catalog=catalog,
-            engine=engine,
+            catalog=catalog if catalog is not None else Catalog.from_settings(),
+            engine=engine_from_settings(),
             encrypt=encrypt,
             decrypt=decrypt,
-            quota_defaults=quota_defaults,
+            quota_defaults=QuotaSettings.get(),
             session_expiry=session_expiry,
             access_token_expiry=access_token_expiry,
             refresh_token_expiry=refresh_token_expiry,

@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 from importlib.metadata import version
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from interloper_db import Audience, Store
 from mcp.server.auth.settings import AuthSettings as McpAuthSettings
 from mcp.server.mcpserver import MCPServer
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Icon
 
 from interloper_mcp.auth import PatVerifier
 from interloper_mcp.settings import McpSettings
 from interloper_mcp.tools import register_tools
+
+if TYPE_CHECKING:
+    from interloper.settings import ServerSettings
 
 SERVER_NAME = "interloper"
 SERVER_TITLE = "Interloper"
@@ -32,7 +36,7 @@ INSTRUCTIONS = (
 )
 
 
-def http_options(settings: McpSettings) -> dict[str, Any]:
+def http_options(settings: McpSettings, *, boundary: ServerSettings | None = None) -> dict[str, Any]:
     """Options the streamable HTTP transport is served with.
 
     Passed to ``streamable_http_app()`` by the entry point and the tests alike,
@@ -40,11 +44,22 @@ def http_options(settings: McpSettings) -> dict[str, Any]:
 
     Args:
         settings: The MCP settings (host).
+        boundary: While login is off, the server settings naming the hosts the
+            platform is reached at and its own origin: a request to another
+            host, or from another site's page, is refused, as the API refuses
+            it. ``None`` while login is on, when every request authenticates.
 
     Returns:
         The keyword arguments for the SDK's streamable HTTP entry points.
     """
-    return {"host": settings.host, "stateless_http": True}
+    options: dict[str, Any] = {"host": settings.host, "stateless_http": True}
+    if boundary is not None:
+        hosts = [f"[{host}]" if ":" in host else host for host in sorted(boundary.hosts)]
+        options["transport_security"] = TransportSecuritySettings(
+            allowed_hosts=[pattern for host in hosts for pattern in (host, f"{host}:*")],
+            allowed_origins=[boundary.origin],
+        )
+    return options
 
 
 def create_mcp_server(public_url: str, store: Store | None = None) -> MCPServer:
@@ -61,8 +76,9 @@ def create_mcp_server(public_url: str, store: Store | None = None) -> MCPServer:
         public_url: The app's public base URL (``server.public_url``).
         store: When provided, requests authenticate with bearer tokens
             against this store (the streamable HTTP mode). ``None`` builds an
-            unauthenticated server for the stdio transport, whose user is
-            seeded once at startup instead.
+            unauthenticated server, whose user is seeded once at startup
+            instead: the stdio token's holder, or the local developer while
+            login is off.
 
     Returns:
         The configured server with the tools registered.

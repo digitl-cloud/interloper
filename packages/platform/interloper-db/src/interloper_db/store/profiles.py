@@ -192,11 +192,11 @@ class ProfileStore:
             return db_profile
 
     def local_developer(self) -> Profile:
-        """Get the local developer, the super-admin ``interloper dev`` signs in, creating it on first use.
+        """Get the local developer, the super-admin every caller acts as while login is off, creating it on first use.
 
         It holds :data:`LOCAL_DEVELOPER_EMAIL`, an address under the reserved
         ``.invalid`` domain that no login provider verifies, so no login can
-        claim it: only the sign-in link ``interloper dev`` prints reaches it.
+        claim it: only a platform with login off acts as it.
 
         Returns:
             The oldest profile holding the address, a super-admin.

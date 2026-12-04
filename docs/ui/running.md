@@ -124,9 +124,15 @@ catalog:
 ```
 
 The file is not interpolated: a field left out of a block is read from its `INTERLOPER_<SECTION>_<FIELD>`
-variable, which is where secrets go. `INTERLOPER_ENCRYPTION_KEY` is required: resource configs are
-encrypted at rest, and a login signs the cookie it keeps between the provider's two legs with a key
-derived from it, so every replica can finish a login another one started. People sign in with a
+variable, which is where secrets go. `INTERLOPER_ENCRYPTION_KEY` is required while login or
+encryption is on, as both are by default, and the api, scheduler and MCP server refuse to start
+without it, naming the setting: resource configs are encrypted at rest with it, and a login signs the
+cookie it keeps between the provider's two legs with a key derived from it, so every replica can
+finish a login another one started. `auth.enabled: false` and `encryption.enabled: false` turn them
+off for an instance only its developer reaches, as `interloper dev`'s projects do: every caller acts
+as the local developer, a super-admin, the platform answers only the hosts `server` names and the
+loopback and refuses a write or a realtime socket another site's page starts, and resources are
+stored in plaintext. A resource stored encrypted stays unreadable while encryption is off. People sign in with a
 Google account or a Microsoft work or school account, whichever providers have a client configured.
 The Microsoft app registration is multi-tenant and emits the optional ID token claims `email` and
 `xms_edov`: a login whose address does not belong to a verified domain is refused. The address is
@@ -164,13 +170,15 @@ serve one ahead of it, as after a rollback. A single container runs
 ## Local development
 
 `interloper dev` serves the project in the current directory, its own sources and extensions
-included, on `127.0.0.1` with a printed sign-in link, and restarts the platform when one of its
-Python files changes; [Extensions](../extending/extensions.md#building-it-with-the-sdk) walks
+included, on `127.0.0.1`, opening the app on an organisation named after the project, and
+restarts the platform when one of its Python files changes; [Extensions](../extending/extensions.md#building-it-with-the-sdk) walks
 through it.
 
 The repository runs the same way, from its root: `uv run interloper dev -f dev/collection.yaml --run`
 serves it with the Nuxt dev server on port 3000, declares the demo source and a daily job, and
-fires the job once, its state in SQLite under `.interloper/` unless a Postgres is configured.
+fires the job once, its state in SQLite under `.interloper/` unless a Postgres is configured; its
+`interloper.yaml` turns login and encryption off, so it needs no key and no login provider.
 `make compose-up` runs the roles' images in Docker instead, a seed putting the demo source and its
-job in, and nginx serving the built app. The screenshots on the [Tour](index.md) come from a
+job in, and nginx serving the built app, encryption on and login off unless
+`INTERLOPER_AUTH_ENABLED=true`. The screenshots on the [Tour](index.md) come from a
 seeded instance with a few more demo components added.

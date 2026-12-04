@@ -7,11 +7,14 @@ the address of the deployment, which every role reads.
 from __future__ import annotations
 
 from typing import Annotated, Any, ClassVar, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator
 from pydantic_settings import NoDecode
 
 from interloper.settings.base import Settings
+
+LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 
 class RunnerSettings(Settings):
@@ -147,6 +150,26 @@ class ServerSettings(Settings):
             The URL, ``http://localhost:<port>`` when ``external_url`` is empty.
         """
         return self.external_url.rstrip("/") or f"http://localhost:{self.port}"
+
+    @property
+    def hosts(self) -> frozenset[str]:
+        """The hosts the platform is reached at: ``external_url``'s, ``internal_url``'s and the loopback.
+
+        Returns:
+            The host names, lowercase, without port or brackets.
+        """
+        named = (urlsplit(url).hostname for url in (self.external_url, self.internal_url))
+        return LOOPBACK_HOSTS | {host for host in named if host}
+
+    @property
+    def origin(self) -> str:
+        """The app's own origin, the scheme, host and port of ``public_url``.
+
+        Returns:
+            The origin, ``https://app.example.com`` for ``https://app.example.com/``.
+        """
+        parts = urlsplit(self.public_url)
+        return f"{parts.scheme}://{parts.netloc}"
 
 
 class RunSettings(Settings):

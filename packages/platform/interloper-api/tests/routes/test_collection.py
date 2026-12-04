@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from uuid import uuid4
 
 import interloper as il
@@ -12,8 +13,11 @@ from fastapi.testclient import TestClient
 from interloper_db import ReadOnlyError, Store
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
-from interloper_api.dependencies import get_store, require_viewer
+from interloper_api.auth import Login
+from interloper_api.dependencies import get_login, get_store, require_viewer
 from interloper_api.routes import collection as collection_module
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 _BASE_URL = f"http://testserver/organisations/{uuid4()}"
 
@@ -24,6 +28,7 @@ def _app(served_from: str | None, *, signed_in: bool = True) -> FastAPI:
     app.include_router(collection_module.org_router, prefix=ORG_PREFIX)
     store = Store(il.Catalog(components={}), engine=sqlalchemy.create_engine("sqlite://"), served_from=served_from)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     if signed_in:
         app.dependency_overrides[require_viewer] = lambda: None
     return app

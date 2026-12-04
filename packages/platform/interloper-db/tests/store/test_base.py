@@ -9,11 +9,13 @@ from uuid import uuid4
 import interloper as il
 import pytest
 from cryptography.fernet import Fernet
+from interloper.errors import ConfigError
 from sqlalchemy import Engine, event
 from sqlmodel import Session, select
 
 from interloper_db import NotFoundError
 from interloper_db.models import Component
+from interloper_db.settings import EncryptionSettings
 from interloper_db.store import Store
 from interloper_db.store import base as base_module
 
@@ -135,16 +137,14 @@ class TestFromSettings:
             component_db: The in-memory engine ``from_settings`` should find.
 
         Returns:
-            A callable taking the encryption key and returning the quota
-            settings object it installed.
+            A callable taking the encryption key, ``None`` turning encryption
+            off, and returning the quota settings object it installed.
         """
 
         def install(encryption_key: str | None):
             quota = SimpleNamespace(max_sources=7)
-            monkeypatch.setattr(
-                "interloper_db.settings.EncryptionSettings.get",
-                classmethod(lambda cls: SimpleNamespace(key=encryption_key)),
-            )
+            encryption = EncryptionSettings(enabled=encryption_key is not None, key=encryption_key or "")
+            monkeypatch.setattr("interloper_db.settings.EncryptionSettings.get", classmethod(lambda cls: encryption))
             monkeypatch.setattr("interloper_db.settings.QuotaSettings.get", classmethod(lambda cls: quota))
             monkeypatch.setattr(base_module, "engine_from_settings", lambda: component_db)
             monkeypatch.setattr(il.Catalog, "from_settings", classmethod(lambda cls: il.Catalog(components={})))
@@ -170,24 +170,26 @@ class TestFromSettings:
         assert decrypt is not None
         assert decrypt(encrypt(b"secret")) == b"secret"
 
-    def test_no_key_leaves_the_store_without_a_cipher(self, settings, caplog: pytest.LogCaptureFixture) -> None:
-        # Resource persistence then fails closed rather than writing plaintext.
+    def test_encryption_off_leaves_the_store_without_a_cipher(self, settings) -> None:
         settings(None)
 
-        with caplog.at_level("WARNING", logger="interloper_db.store.base"):
-            store = Store.from_settings()
+        store = Store.from_settings()
 
         assert store._encrypt is None
         assert store._decrypt is None
-        assert "INTERLOPER_ENCRYPTION_KEY is not configured" in caplog.text
-        assert "fail closed" in caplog.text
+
+    def test_encryption_on_without_a_key_refuses(self, settings) -> None:
+        settings("")
+
+        with pytest.raises(ConfigError, match=r"encryption\.enabled is on, which needs encryption\.key"):
+            Store.from_settings()
 
     def test_the_quota_defaults_are_carried_through(self, settings) -> None:
         quota = settings(Fernet.generate_key().decode())
 
         assert Store.from_settings()._quota_defaults is quota
 
-    def test_the_quota_defaults_are_carried_through_without_a_key(self, settings) -> None:
+    def test_the_quota_defaults_are_carried_through_with_encryption_off(self, settings) -> None:
         quota = settings(None)
 
         assert Store.from_settings()._quota_defaults is quota

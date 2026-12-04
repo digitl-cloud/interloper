@@ -37,8 +37,8 @@ class State:
         features: Optional-feature availability, by feature name.
         authorization_server: The OAuth authorization server, or ``None`` on
             a deployment that cannot run one.
-        login: The sign-in providers offered, or ``None`` on a deployment
-            that offers none.
+        login: The sign-in providers offered, or ``None`` while login is
+            off, when every caller is the local developer.
     """
 
     store: Store
@@ -141,7 +141,8 @@ def get_authorization_server(state: StateDep) -> AuthorizationServer:
         The server.
 
     Raises:
-        HTTPException: 503 when the deployment runs none (no encryption key).
+        HTTPException: 503 when the deployment runs none (login off, or an
+            issuer refused).
     """
     if state.authorization_server is None:
         raise HTTPException(status_code=503, detail="OAuth authorization server not configured")
@@ -155,7 +156,7 @@ def get_login(state: StateDep) -> Login | None:
         state: The application's state.
 
     Returns:
-        The login, or ``None`` on a deployment that offers none.
+        The login, or ``None`` while login is off.
     """
     return state.login
 
@@ -164,17 +165,16 @@ def get_offered_login(login: Annotated[Login | None, Depends(get_login)]) -> Log
     """The sign-in providers the deployment offers, for routes that need a login session.
 
     Args:
-        login: The sign-in providers, or ``None`` on a deployment that offers
-            none.
+        login: The sign-in providers, or ``None`` while login is off.
 
     Returns:
         The login.
 
     Raises:
-        HTTPException: 404 when the deployment offers no sign-in.
+        HTTPException: 404 while login is off.
     """
     if login is None:
-        raise HTTPException(status_code=404, detail="This deployment offers no sign-in")
+        raise HTTPException(status_code=404, detail="Login is off on this deployment")
     return login
 
 
@@ -190,7 +190,7 @@ def get_login_provider(provider: str, state: StateDep) -> LoginProvider:
 
     Raises:
         HTTPException: 404 when the deployment does not offer it (no client
-            configured for it, or no encryption key).
+            configured for it, or login off).
     """
     if state.login is None or provider not in state.login.providers:
         raise HTTPException(status_code=404, detail=f"Unknown sign-in provider {provider!r}")

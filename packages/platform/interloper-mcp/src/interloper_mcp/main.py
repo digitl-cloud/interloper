@@ -10,6 +10,7 @@ from interloper.catalog import Catalog
 from interloper.cli.console import configure_console_logging
 from interloper.settings import LogSettings, ServerSettings
 from interloper_db import Audience, Profile, Store
+from interloper_db.settings import AuthSettings
 
 from interloper_mcp.context import init_context, set_static_user
 from interloper_mcp.server import create_mcp_server, http_options
@@ -25,7 +26,8 @@ def main() -> None:
         "--transport",
         choices=["streamable-http", "stdio"],
         default="streamable-http",
-        help="streamable-http serves bearer-authenticated HTTP (default); stdio authenticates once at startup",
+        help="streamable-http serves bearer-authenticated HTTP (default); stdio authenticates once at startup; "
+        "with login off (auth.enabled), both act as the local developer",
     )
     parser.add_argument("--host", default=None, help="Bind host (overrides INTERLOPER_MCP_HOST)")
     parser.add_argument("--port", type=int, default=None, help="Bind port (overrides INTERLOPER_MCP_PORT)")
@@ -38,28 +40,52 @@ def main() -> None:
         mcp_settings.host = args.host
     if args.port is not None:
         mcp_settings.port = args.port
-    public_url = ServerSettings.get().public_url
+    server = ServerSettings.get()
+    login_enabled = AuthSettings.get().enabled
 
     catalog = Catalog.from_settings()
     store = Store.from_settings(catalog=catalog)
     init_context(store, catalog)
+    user = _static_user(store, args.transport, mcp_settings.token, login_enabled=login_enabled)
+    if user is not None:
+        set_static_user(user)
+    mcp = create_mcp_server(server.public_url, store=None if user else store)
 
     if args.transport == "stdio":
-        set_static_user(_resolve_stdio_user(store, mcp_settings.token))
-        mcp = create_mcp_server(public_url, store=None)
         mcp.run(transport="stdio")
     else:
-        mcp = create_mcp_server(public_url, store=store)
         logger.info("Serving streamable HTTP on %s:%s/mcp", mcp_settings.host, mcp_settings.port)
         # Served here rather than by the SDK's runner, whose uvicorn logs in its own format beside the console's.
         uvicorn.run(
-            mcp.streamable_http_app(**http_options(mcp_settings)),
+            mcp.streamable_http_app(**http_options(mcp_settings, boundary=None if login_enabled else server)),
             host=mcp_settings.host,
             port=mcp_settings.port,
             log_config=None,
             log_level=None,
             access_log=False,
         )
+
+
+def _static_user(store: Store, transport: str, token: str, *, login_enabled: bool) -> Profile | None:
+    """The user every tool call runs as, when one is fixed at startup.
+
+    Args:
+        store: The Store the user is read from.
+        transport: ``stdio`` or ``streamable-http``.
+        token: Raw personal access token the stdio transport authenticates
+            with (``INTERLOPER_MCP_TOKEN``), or empty.
+        login_enabled: Whether login is on (``auth.enabled``).
+
+    Returns:
+        The local developer while login is off; the stdio token's holder; or
+        ``None`` over HTTP with login on, where each request's bearer token
+        names its user.
+    """
+    if not login_enabled:
+        return store.profiles.local_developer()
+    if transport == "stdio":
+        return _resolve_stdio_user(store, token)
+    return None
 
 
 def _resolve_stdio_user(store: Store, token: str) -> Profile:

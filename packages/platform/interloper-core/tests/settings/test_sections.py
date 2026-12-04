@@ -136,3 +136,23 @@ def test_server_internal_url_env_override(monkeypatch: pytest.MonkeyPatch):
 def test_server_public_url_is_the_external_url_else_the_local_server(external_url: str, public_url: str):
     """The OAuth issuer the API and the MCP server both name."""
     assert ServerSettings(external_url=external_url, port=3100).public_url == public_url
+
+
+def test_server_hosts_are_the_urls_hosts_and_the_loopback():
+    server = ServerSettings(external_url="https://App.Example.com/", internal_url="http://interloper-api:3000")
+
+    assert server.hosts == {"localhost", "127.0.0.1", "::1", "app.example.com", "interloper-api"}
+
+
+def test_server_hosts_without_an_external_url_are_the_loopback_and_the_internal_url():
+    server = ServerSettings(external_url="", internal_url="http://localhost:3000")
+
+    assert server.hosts == {"localhost", "127.0.0.1", "::1"}
+
+
+@pytest.mark.parametrize(
+    ("external_url", "origin"),
+    [("https://app.example.com/", "https://app.example.com"), ("", "http://localhost:3100")],
+)
+def test_server_origin_is_the_public_urls_scheme_host_and_port(external_url: str, origin: str):
+    assert ServerSettings(external_url=external_url, port=3100).origin == origin

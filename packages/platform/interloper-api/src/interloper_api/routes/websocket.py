@@ -31,7 +31,8 @@ from fastapi import APIRouter, Cookie, FastAPI, HTTPException, WebSocket, WebSoc
 from interloper_db import Store
 from starlette.concurrency import run_in_threadpool
 
-from interloper_api.dependencies import StoreDep, get_org_scope
+from interloper_api.auth import Login
+from interloper_api.dependencies import LoginDep, StoreDep, get_org_scope
 
 logger = logging.getLogger(__name__)
 org_router = APIRouter(tags=["websocket"])
@@ -182,6 +183,7 @@ class Subscription:
         websocket: WebSocket,
         org_id: UUID,
         store: Store,
+        login: Login | None,
         session_token: str | None,
         authorization: str | None,
     ) -> None:
@@ -191,6 +193,7 @@ class Subscription:
             websocket: The incoming WebSocket connection.
             org_id: The organisation whose changes are streamed.
             store: The Store the credential and membership are read from.
+            login: The deployment's login, ``None`` while it is off.
             session_token: The session cookie value, if any.
             authorization: The ``Authorization`` header value, if any.
         """
@@ -198,6 +201,7 @@ class Subscription:
         self._org_id = org_id
         self._channel = str(org_id)
         self._store = store
+        self._login = login
         self._session_token = session_token
         self._authorization = authorization
 
@@ -228,7 +232,7 @@ class Subscription:
 
     def _authorize(self) -> None:
         """Resolve the caller's credential and their role in the organisation, raising when either fails."""
-        get_org_scope(self._org_id, self._store, self._session_token, self._authorization)
+        get_org_scope(self._org_id, self._store, self._login, self._session_token, self._authorization)
 
     async def _stream(self) -> HTTPException | None:
         """Broadcast to the socket, checking the caller again every ``RECHECK_SECONDS``.
@@ -267,6 +271,7 @@ async def websocket_endpoint(
     websocket: WebSocket,
     org_id: UUID,
     store: StoreDep,
+    login: LoginDep,
     session_token: str | None = Cookie(default=None),
 ) -> None:
     """Authenticate and authorise the caller in the path's organisation, then stream its table changes.
@@ -282,6 +287,7 @@ async def websocket_endpoint(
         websocket: The incoming WebSocket connection.
         org_id: The organisation whose changes are streamed, from the path.
         store: The store the caller is authenticated and authorised against.
+        login: The deployment's login, ``None`` while it is off.
         session_token: The session cookie value.
     """
-    await Subscription(websocket, org_id, store, session_token, websocket.headers.get("authorization")).serve()
+    await Subscription(websocket, org_id, store, login, session_token, websocket.headers.get("authorization")).serve()

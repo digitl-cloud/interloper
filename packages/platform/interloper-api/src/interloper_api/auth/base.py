@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from fastapi import FastAPI
 from interloper_db.crypto import derive_fernet_key
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.responses import Response
 
 from interloper_api.auth.google import GoogleProvider
 from interloper_api.auth.link import LINK_EXPIRY, LinkProposal
@@ -38,45 +39,81 @@ class Login:
     signed session cookie scoped to the login routes, alive for the ten
     minutes a login may take. Every API replica must be able to read a cookie
     another one wrote, so it is signed with a key derived from the instance's
-    encryption secret; a deployment without one offers no login. The links
-    emailed to confirm a :class:`LinkProposal` carry it encrypted, under a key
-    derived from the same secret for links alone.
+    encryption secret, which login therefore requires. The links emailed to
+    confirm a :class:`LinkProposal` carry it encrypted, under a key derived
+    from the same secret for links alone.
 
     Attributes:
         providers: The providers offered, by name.
     """
 
-    def __init__(self, providers: Iterable[LoginProvider], *, encryption_key: str, cookie_secure: bool) -> None:
+    def __init__(
+        self,
+        providers: Iterable[LoginProvider],
+        *,
+        encryption_key: str,
+        cookie_secure: bool,
+        session_expiry: timedelta,
+    ) -> None:
         """Offer the providers, and derive the keys of the session cookie and the links.
 
         Args:
             providers: The providers offered.
             encryption_key: The instance's encryption secret, from which both
                 keys are derived.
-            cookie_secure: Whether the session cookie is sent over HTTPS only.
+            cookie_secure: Whether the login's cookies are sent over HTTPS only.
+            session_expiry: How long the login session a login opens stays valid.
         """
         self.providers = {provider.name: provider for provider in providers}
         self._cookie_secure = cookie_secure
+        self._session_expiry = session_expiry
         self._session_secret = hmac.new(encryption_key.encode(), _SESSION_KEY_LABEL, hashlib.sha256).hexdigest()
         link_secret = hmac.new(encryption_key.encode(), _LINK_KEY_LABEL, hashlib.sha256).hexdigest()
         self._links = Fernet(derive_fernet_key(link_secret))
 
     @classmethod
     def from_settings(cls, settings: ApiSettings) -> Login | None:
-        """Offer every provider the settings configure a client for.
+        """Offer every provider the settings configure a client for, while login is on.
+
+        Login on needs the encryption key: without one this refuses with the
+        :class:`~interloper.errors.ConfigError` naming it, so the API does
+        not start.
 
         Args:
             settings: The API's settings.
 
         Returns:
-            The login, or ``None`` when no provider is configured or no
-            encryption key is.
+            The login, offering no provider when none is configured; ``None``
+            while login is off.
         """
+        if not settings.auth.enabled:
+            return None
+        key = settings.encryption.require_key("auth.enabled")
         providers = [provider_type.from_settings(settings) for provider_type in PROVIDERS]
         configured = [provider for provider in providers if provider is not None]
-        if not configured or not settings.encryption.key:
-            return None
-        return cls(configured, encryption_key=settings.encryption.key, cookie_secure=settings.auth.cookie_secure)
+        return cls(
+            configured,
+            encryption_key=key,
+            cookie_secure=settings.auth.cookie_secure,
+            session_expiry=settings.auth.session_expiry,
+        )
+
+    def set_session_cookie(self, response: Response, token: str) -> None:
+        """Hand a browser its login session: the cookie every authenticated app request carries.
+
+        Args:
+            response: The response that signs the browser in.
+            token: The session token, from ``store.tokens.create_session``.
+        """
+        response.set_cookie(
+            key="session_token",
+            value=token,
+            httponly=True,
+            samesite="lax",
+            secure=self._cookie_secure,
+            max_age=int(self._session_expiry.total_seconds()),
+            path="/",
+        )
 
     def seal_link(self, proposal: LinkProposal) -> str:
         """Encrypt a proposal into the token a link emailed to confirm it carries.

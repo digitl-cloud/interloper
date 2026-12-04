@@ -11,6 +11,7 @@ request shapes are the providers' own behavior, tested in core.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -22,8 +23,11 @@ from interloper.oauth import PROVIDERS
 from interloper.settings import ServerSettings
 
 from interloper_api.app import install_error_handlers
-from interloper_api.dependencies import get_caller, get_settings, get_store
+from interloper_api.auth import Login
+from interloper_api.dependencies import get_caller, get_login, get_settings, get_store
 from interloper_api.routes import providers as providers_module
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 _SUFFIXES = ("CLIENT_ID", "CLIENT_SECRET", "REDIRECT_URI")
 _SETTINGS = SimpleNamespace(server=ServerSettings(external_url="https://app.example.com"))
@@ -117,6 +121,7 @@ def test_exchange_requires_authentication(monkeypatch: pytest.MonkeyPatch) -> No
     install_error_handlers(app)
     app.include_router(providers_module.router)
     app.dependency_overrides[get_store] = lambda: SimpleNamespace()
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     resp = TestClient(app).post("/oauth/providers/amazon", json={"code": "x"})
     assert resp.status_code == 401
 

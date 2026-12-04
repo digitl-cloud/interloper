@@ -129,6 +129,6 @@ package is installed:
 | `interloper scheduler` | `interloper-scheduler` | Run cron (with hooks and credential renewal), the queue worker and the reaper: the scheduler role's command. |
 | `interloper db init\|reset\|upgrade\|downgrade` | `interloper-db` | Database provisioning and migrations. |
 | `interloper app` | `interloper-app` | The API, the scheduler's services and the frontend in one process, for single-process deployments. |
-| `interloper dev` | `interloper-app` | Serve the project in the current directory with the real app on `127.0.0.1`, signed in through a printed link, restarting on edits. |
+| `interloper dev` | `interloper-app` | Serve the project in the current directory with the real app on `127.0.0.1`, opening it in the browser, restarting on edits. |
 
 Every flag is listed in [CLI](../reference/cli.md).

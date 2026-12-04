@@ -8,7 +8,7 @@ owner revokes, anyone else getting a 404 that doesn't leak token existence.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -17,8 +17,11 @@ from fastapi.testclient import TestClient
 from interloper_db import Audience, NotFoundError, Page, PageQuery, TokenKind
 
 from interloper_api.app import install_error_handlers
-from interloper_api.dependencies import get_session_caller, get_store
+from interloper_api.auth import Login
+from interloper_api.dependencies import get_login, get_session_caller, get_store
 from interloper_api.routes import tokens as tokens_module
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 USER_ID = uuid4()
 
@@ -90,6 +93,7 @@ def _client(store: FakeStore, user_id: UUID = USER_ID) -> TestClient:
     app.include_router(tokens_module.router)
     user = SimpleNamespace(id=user_id, is_super_admin=False)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     app.dependency_overrides[get_session_caller] = lambda: user
     return TestClient(app)
 
@@ -103,6 +107,7 @@ class TestCookieOnly:
         install_error_handlers(app)
         app.include_router(tokens_module.router)
         app.dependency_overrides[get_store] = lambda: store
+        app.dependency_overrides[get_login] = lambda: _LOGIN
         return TestClient(app)
 
     def test_a_bearer_pat_cannot_mint_a_token(self) -> None:

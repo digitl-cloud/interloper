@@ -1,7 +1,7 @@
 """The platform ``interloper dev`` runs, in a process of its own that it restarts on every watched edit.
 
 Python cannot unload what it imported, so a restart is a new process: the
-parent keeps the sign-in code and the Vite servers, and hands each new
+parent keeps the Vite servers, and hands each new
 platform process its `PlatformSpec` as JSON on its standard input. That is
 the only channel the dev-server URLs travel: no setting, environment variable
 or request can carry one.
@@ -27,8 +27,10 @@ from interloper.settings import LogSettings, ServerSettings
 from interloper.utils import ReadyLine
 from interloper_api import DevServerUI
 from interloper_api.routes.extensions import UI_BUNDLES
-from interloper_api.settings import ApiSettings, AuthSettings
+from interloper_api.settings import ApiSettings
 from interloper_db import Store
+from interloper_db.organisation_keys import derive_key
+from interloper_db.settings import AuthSettings
 from interloper_db.store import ComponentQuery
 from interloper_db.store.components.declaration import Declarations
 from interloper_scheduler.settings import SchedulerSettings
@@ -37,7 +39,6 @@ from pydantic import BaseModel, Field
 from interloper_app.dev.database import DevDatabase
 from interloper_app.dev.port import Port
 from interloper_app.dev.process import ProcessGroup
-from interloper_app.dev.signin import SignIn
 from interloper_app.dev.targets import Targets
 from interloper_app.services import App, ParentWatchdog
 
@@ -55,7 +56,7 @@ class PlatformSpec(BaseModel):
         targets: Import paths of the component classes added to the catalog
             and of the component instances applied to the dev organisation.
         files: The spec files applied to the dev organisation, absolute.
-        sign_in: The sign-in link's route.
+        organisation: The dev organisation's name, the project's.
         ui_entries: Each held extension UI's entry on its Vite dev server, by
             extension key.
         spa: Whether the API serves the built SPA; off when the Nuxt dev
@@ -76,7 +77,7 @@ class PlatformSpec(BaseModel):
     root: str
     targets: list[str] = []
     files: list[str] = []
-    sign_in: SignIn
+    organisation: str
     ui_entries: dict[str, str] = {}
     spa: bool = True
     public_url: str
@@ -94,14 +95,24 @@ class PlatformSpec(BaseModel):
         origins = (urlsplit(entry) for entry in self.ui_entries.values())
         return list(dict.fromkeys(f"{origin.scheme}://{origin.netloc}" for origin in origins))
 
+    @property
+    def app_url(self) -> str:
+        """Where the app opens on the dev organisation.
+
+        Returns:
+            The organisation's page under `public_url`.
+        """
+        return f"{self.public_url}/{derive_key(self.organisation)}"
+
     def serve(self) -> None:
         """Run the platform this spec describes, in this process, until a signal, a service's death or dev's.
 
-        In file mode (an instance target or a spec file), the platform uses a
-        database of its own (`DevDatabase`), and before anything is served the
-        files' components are written to its dev organisation, which they then
-        fill alone, read-only in the app. A target that does not import or
-        build exits the process with its error.
+        The local developer and the dev organisation it administers are
+        created on first use. In file mode (an instance target or a spec
+        file), the platform uses a database of its own (`DevDatabase`), and
+        before anything is served the files' components are written to its dev
+        organisation, which they then fill alone, read-only in the app. A
+        target that does not import or build exits the process with its error.
         """
         watchdog = ParentWatchdog(parent=self.parent)
         root = Path(self.root)
@@ -127,7 +138,12 @@ class PlatformSpec(BaseModel):
             database.connect()
         api_settings = ApiSettings.get()
         scheduler_settings = SchedulerSettings.get()
-        _, organisation = self.sign_in.ensure(Store.from_settings())
+        # The catalog the platform serves depends on the organisation the files are declared for.
+        bootstrap = Store.from_settings()
+        developer = bootstrap.profiles.local_developer()
+        organisation = bootstrap.organisations.ensure(
+            self.organisation, key=derive_key(self.organisation), admin_id=developer.id
+        )
         declared = targets.declarations(organisation.id, Catalog.from_settings().including(targets.classes))
         catalog = Catalog.from_settings().including(
             [*targets.classes, *(cls for declarations in declared for cls in declarations.classes)]
@@ -155,11 +171,9 @@ class PlatformSpec(BaseModel):
             reaper=scheduler_settings.reaper.enabled,
             port=self.port,
             spa=self.spa,
-            routers=[self.sign_in.router()],
             dev_origins=self.dev_origins,
         )
-        link = self.sign_in.link(urlsplit(self.public_url).port or self.port)
-        ready = ReadyLine(logger, self.started, list(app.services), len(catalog.components), link)
+        ready = ReadyLine(logger, self.started, list(app.services), len(catalog.components), self.app_url)
         app.services["parent-watchdog"] = watchdog
         app.run(ready)
 

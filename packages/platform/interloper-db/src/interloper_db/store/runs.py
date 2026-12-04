@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import builtins
 import logging
+import secrets
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from datetime import UTC, date, datetime, time, timedelta
@@ -44,8 +45,18 @@ from sqlalchemy import Engine, and_, func, or_
 from sqlalchemy.orm import aliased, joinedload
 from sqlmodel import col, select
 
+from interloper_db.crypto import hash_token
 from interloper_db.errors import ConflictError, NotFoundError
-from interloper_db.models import OPEN_RUN_STATUSES, TERMINAL_RUN_STATUSES, Component, Event, Overdue, Run, RunStatus
+from interloper_db.models import (
+    OPEN_RUN_STATUSES,
+    TERMINAL_RUN_STATUSES,
+    Component,
+    Event,
+    Overdue,
+    Run,
+    RunStatus,
+    RunToken,
+)
 from interloper_db.session import commit, database_now, save, session_scope
 from interloper_db.store.page import Page, PageQuery
 from interloper_db.store.quotas import QuotaStore, UsageLedger
@@ -68,11 +79,6 @@ RUN_LOAD_OPTIONS = (joinedload(Run.target),)  # ty: ignore[invalid-argument-type
 
 RUN_TOKEN_PREFIX = "ilr_"
 """Prefix of a run token, next to ``ilp_`` for a personal access token."""
-
-_RUN_TOKEN_SUBJECT = "run-token:"
-
-# The grace of a token minted before tokens carried theirs: the reaper's default heartbeat timeout.
-_UNSTATED_GRACE = timedelta(seconds=90)
 
 RunSort = Literal[
     "id",
@@ -205,8 +211,6 @@ class RunStore:
         events: EventStore,
         executions: ExecutionStore,
         components: Callable[[], ComponentStore],
-        encrypt: Callable[[bytes], bytes] | None = None,
-        decrypt: Callable[[bytes], bytes] | None = None,
     ) -> None:
         """Bind the facet to what it works through.
 
@@ -218,8 +222,6 @@ class RunStore:
             executions: Execution facet a failed-scope retry reads its stack's prior successes from.
             components: The component facet a run's effects are applied through, resolved
                 late since it is built after this one.
-            encrypt: The platform's cipher, which makes run tokens; ``None`` mints none.
-            decrypt: Its inverse, which opens them; ``None`` resolves none.
         """
         self._engine = engine
         self._quotas = quotas
@@ -227,8 +229,6 @@ class RunStore:
         self._events = events
         self._executions = executions
         self._components = components
-        self._encrypt = encrypt
-        self._decrypt = decrypt
 
     def create(
         self,
@@ -616,11 +616,11 @@ class RunStore:
         return spec
 
     def token(self, run_id: UUID, *, grace: timedelta) -> str:
-        """The token a run's pod reports with: the run's id and its grace, encrypted with the platform's key.
+        """Mint the token a run's pod reports with, replacing any the run had.
 
-        Nothing is stored. The cipher is authenticated, so only a holder of
-        the key can make one, and the run's status says how long it lives:
-        while the run is dispatched or running, and for *grace* after it ended.
+        Only its hash is stored, as a login session's is, and the run's
+        status says how long it lives: while the run is dispatched or
+        running, and for *grace* after it ended.
 
         Args:
             run_id: The run UUID.
@@ -630,48 +630,45 @@ class RunStore:
                 of the run's own ending is answered as the first time.
 
         Returns:
-            The token.
-
-        Raises:
-            ConfigError: If the store has no encryption key to mint it with.
+            The raw token; only its hash is stored.
         """
-        if self._encrypt is None:
-            raise ConfigError("Run tokens need INTERLOPER_ENCRYPTION_KEY")
-        subject = f"{_RUN_TOKEN_SUBJECT}{run_id}:{int(grace.total_seconds())}"
-        return RUN_TOKEN_PREFIX + self._encrypt(subject.encode()).decode()
+        raw = RUN_TOKEN_PREFIX + secrets.token_urlsafe(36)
+        with session_scope(self._engine) as session:
+            session.merge(RunToken(run_id=run_id, token_hash=hash_token(raw), grace=int(grace.total_seconds())))
+            commit(session)
+        return raw
 
     def resolve_token(self, raw: str) -> Run | None:
         """Resolve a run token, while its run can still report.
 
         A token lives as long as its run is dispatched or running, and for
-        the grace it carries after the run ended. Absence is an ordinary answer.
+        the grace it was minted with after the run ended. Absence is an
+        ordinary answer.
 
         Args:
             raw: The bearer token the pod presents.
 
         Returns:
             The run, its target loaded, or ``None`` when the token is not one
-            this platform made, or its run is gone or dead.
+            this platform minted, or its run is gone or dead.
         """
-        if self._decrypt is None or not raw.startswith(RUN_TOKEN_PREFIX):
+        if not raw.startswith(RUN_TOKEN_PREFIX):
             return None
-        try:
-            subject = self._decrypt(raw.removeprefix(RUN_TOKEN_PREFIX).encode()).decode()
-        except Exception:  # noqa: BLE001 - a token the key cannot open is not one of ours
-            return None
-        if not subject.startswith(_RUN_TOKEN_SUBJECT):
-            return None
-        run_id, _, seconds = subject.removeprefix(_RUN_TOKEN_SUBJECT).partition(":")
-        grace = timedelta(seconds=int(seconds)) if seconds else _UNSTATED_GRACE
-        statement = select(Run).where(Run.id == UUID(run_id))
+        statement = (
+            select(Run, RunToken.grace)
+            .join(RunToken, col(RunToken.run_id) == col(Run.id))
+            .where(RunToken.token_hash == hash_token(raw))
+            .options(*RUN_LOAD_OPTIONS)
+        )
         with session_scope(self._engine) as session:
-            db_run = session.exec(statement.options(*RUN_LOAD_OPTIONS)).first()
-            if db_run is None:
+            row = session.exec(statement).first()
+            if row is None:
                 return None
+            db_run, grace = row
             if db_run.status in (RunStatus.DISPATCHED, RunStatus.RUNNING):
                 return db_run
             ended = db_run.completed_at
-            if ended is not None and ended >= datetime.now(UTC) - grace:
+            if ended is not None and ended >= datetime.now(UTC) - timedelta(seconds=grace):
                 return db_run
             return None
 

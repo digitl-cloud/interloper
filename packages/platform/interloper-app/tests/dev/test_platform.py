@@ -21,13 +21,12 @@ from uuid import uuid4
 import pytest
 from interloper.catalog import Catalog
 from interloper.settings import ServerSettings
-from interloper_api.settings import AuthSettings
+from interloper_db.settings import AuthSettings
 from interloper_db.store.components import Applied
 
 from interloper_app.dev import platform as platform_module
 from interloper_app.dev.database import DevDatabase
 from interloper_app.dev.platform import Platform, PlatformSpec
-from interloper_app.dev.signin import SignIn
 
 ORG = uuid4()
 
@@ -61,7 +60,7 @@ def spec() -> PlatformSpec:
         parent=os.getpid(),
         root="/work/acme",
         public_url="http://127.0.0.1:3100",
-        sign_in=SignIn.generate("acme"),
+        organisation="Acme",
         ui_entries={"acme": "http://127.0.0.1:5173/src/index.ts", "beta": "http://127.0.0.1:5173/other.ts"},
     )
 
@@ -164,7 +163,6 @@ class TestServe:
             "configure_console_logging",
             lambda level, **kwargs: built.update(level=level, project=kwargs["project"]),
         )
-        monkeypatch.setattr(SignIn, "ensure", lambda self, store: (mock.Mock(), mock.Mock()))
         app = SimpleNamespace(services={}, run=mock.Mock())
         composed: dict[str, Any] = {}
 
@@ -190,18 +188,17 @@ class TestServe:
         assert (composed["api"], composed["spa"], composed["port"]) == (True, True, 3100)
         assert ServerSettings.get().external_url == "http://127.0.0.1:3100"
         assert composed["dev_origins"] == ["http://127.0.0.1:5173"]
-        assert len(composed["routers"]) == 1
         assert "parent-watchdog" in app.services
         app.run.assert_called_once()
 
-    def test_the_ready_line_names_the_sign_in_link_and_not_the_watchdog(
+    def test_the_ready_line_names_the_organisation_s_page_and_not_the_watchdog(
         self, spec: PlatformSpec, monkeypatch: pytest.MonkeyPatch
     ):
         spec.started = 1000.0
         _, _, _, app = self._serve(spec, monkeypatch)
 
         (ready,) = app.run.call_args.args
-        assert ready.url == spec.sign_in.link(3100)
+        assert ready.url == spec.app_url == "http://127.0.0.1:3100/acme"
         assert ready.started == 1000.0
         assert "parent-watchdog" not in ready.services
         assert ready.logger.name == "interloper_app.dev.platform"

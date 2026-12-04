@@ -1,13 +1,15 @@
 """Request-scoped identity: who is calling, and in which organisation the request acts, or which run.
 
-The caller proves who they are with the app's session cookie or an
-``Authorization: Bearer`` token, each resolved for its own surface, so a
-secret presented on the wrong one is refused; the routes that manage
-credentials and memberships, and the super-admin ones, take the cookie alone.
-The organisation is named by the path, never remembered between requests, and
-is read with the credential, so an organisation route authenticates and
-authorises in one statement. A run's pod authenticates as its run, with the
-run token, and nothing else.
+While login is on, the caller proves who they are with the app's session
+cookie or an ``Authorization: Bearer`` token, each resolved for its own
+surface, so a secret presented on the wrong one is refused; the routes that
+manage credentials and memberships, and the super-admin ones, take the cookie
+alone. While login is off, nobody presents anything: every caller is the
+local developer, a super-admin, decided here once for every route and the
+realtime socket. The organisation is named by the path, never remembered
+between requests, and is read with the credential, so an organisation route
+authenticates and authorises in one statement. A run's pod authenticates as
+its run, with the run token, and nothing else, whether login is on or off.
 """
 
 from __future__ import annotations
@@ -17,9 +19,10 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Cookie, Depends, Header, HTTPException
-from interloper_db import Audience, Organisation, Profile, Role, Run, Store, Token
+from interloper_db import Audience, NotFoundError, Organisation, Profile, Role, Run, Store
 
-from interloper_api.dependencies.state import StoreDep
+from interloper_api.auth import Login
+from interloper_api.dependencies.state import LoginDep, StoreDep
 
 
 def bearer(authorization: str | None) -> str | None:
@@ -98,43 +101,67 @@ class PresentedCredential:
 
 @dataclass(frozen=True)
 class CallerCredential:
-    """The credential a request presented, and the user it stands for.
+    """The user a request acts as, and the OAuth client acting for them.
 
     Attributes:
-        user: The authenticated user.
-        token: The token row the secret resolved to; its ``client_id`` names
-            the OAuth client for an access token and is ``None`` for a login
-            session or a personal token.
+        user: The authenticated user; the local developer while login is off.
+        client_id: The OAuth client whose access token the request presented;
+            ``None`` for a login session, a personal token, or while login
+            is off.
     """
 
     user: Profile
-    token: Token
+    client_id: str | None = None
+
+    @classmethod
+    def local_developer(cls, login: Login | None, store: Store) -> CallerCredential | None:
+        """The caller every request is while login is off: the local developer.
+
+        Args:
+            login: The deployment's login, ``None`` while it is off.
+            store: The store the local developer is read from.
+
+        Returns:
+            The local developer, or ``None`` while login is on, when the
+            request's own credential says who calls.
+        """
+        if login is not None:
+            return None
+        return cls(user=store.profiles.local_developer())
 
 
 def get_caller_credential(
     store: StoreDep,
+    login: LoginDep,
     session_token: str | None = Cookie(default=None),
     authorization: str | None = Header(default=None),
 ) -> CallerCredential:
     """Resolve the credential from the bearer token, else the session cookie.
 
+    While login is off, the caller is the local developer.
+
     Args:
         store: The Store instance.
+        login: The deployment's login, ``None`` while it is off.
         session_token: The session cookie value.
         authorization: The ``Authorization`` header value.
 
     Returns:
-        The user and the token row that authenticated them.
+        The user and the OAuth client acting for them, if any.
 
     Raises:
         HTTPException: 401 when no credential is presented or the secret does
             not resolve for its surface.
     """
+    local = CallerCredential.local_developer(login, store)
+    if local is not None:
+        return local
     presented = PresentedCredential.from_request(session_token, authorization)
     resolved = store.tokens.resolve(presented.secret, presented.audience)
     if resolved is None:
         raise HTTPException(status_code=401, detail="Invalid or expired credentials")
-    return CallerCredential(user=resolved[0], token=resolved[1])
+    user, token = resolved
+    return CallerCredential(user=user, client_id=token.client_id)
 
 
 CallerCredentialDep = Annotated[CallerCredential, Depends(get_caller_credential)]
@@ -157,6 +184,7 @@ CurrentUserDep = Annotated[Profile, Depends(get_caller)]
 
 def get_session_caller(
     store: StoreDep,
+    login: LoginDep,
     session_token: str | None = Cookie(default=None),
     authorization: str | None = Header(default=None),
 ) -> Profile:
@@ -166,10 +194,11 @@ def get_session_caller(
     last organisation) and the platform-wide super-admin surface answer only
     the browser's login session, so a leaked token can neither mint its
     successors, act on the user's sessions or memberships, nor act across
-    organisations.
+    organisations. While login is off, the caller is the local developer.
 
     Args:
         store: The Store instance.
+        login: The deployment's login, ``None`` while it is off.
         session_token: The session cookie value.
         authorization: The ``Authorization`` header value; a bearer token
             alone refuses the request, any other scheme is ignored.
@@ -181,6 +210,9 @@ def get_session_caller(
         HTTPException: 401 when a bearer token is presented, or the session
             cookie is missing or does not resolve.
     """
+    local = CallerCredential.local_developer(login, store)
+    if local is not None:
+        return local.user
     if bearer(authorization) is not None:
         raise HTTPException(status_code=401, detail="This route accepts only the session cookie")
     if not session_token:
@@ -229,6 +261,7 @@ class OrgScope:
 def get_org_scope(
     org_id: UUID,
     store: StoreDep,
+    login: LoginDep,
     session_token: str | None = Cookie(default=None),
     authorization: str | None = Header(default=None),
 ) -> OrgScope:
@@ -240,6 +273,7 @@ def get_org_scope(
     Args:
         org_id: The organisation id from the path.
         store: The Store instance.
+        login: The deployment's login, ``None`` while it is off.
         session_token: The session cookie value.
         authorization: The ``Authorization`` header value.
 
@@ -251,14 +285,23 @@ def get_org_scope(
             not resolve for its surface; 404 when the organisation is missing,
             deleted, or the caller cannot act in it.
     """
-    presented = PresentedCredential.from_request(session_token, authorization)
-    resolved = store.tokens.resolve_in(presented.secret, presented.audience, org_id)
-    if resolved is None:
-        raise HTTPException(status_code=401, detail="Invalid or expired credentials")
-    user, token, organisation, role = resolved
+    credential = CallerCredential.local_developer(login, store)
+    if credential is None:
+        presented = PresentedCredential.from_request(session_token, authorization)
+        resolved = store.tokens.resolve_in(presented.secret, presented.audience, org_id)
+        if resolved is None:
+            raise HTTPException(status_code=401, detail="Invalid or expired credentials")
+        user, token, organisation, role = resolved
+        credential = CallerCredential(user=user, client_id=token.client_id)
+    else:
+        try:
+            organisation = store.organisations.get(org_id)
+        except NotFoundError:
+            organisation = None
+        role = store.members.role_of(org_id, credential.user)
     if organisation is None or role is None:
         raise HTTPException(status_code=404, detail=f"Organisation {org_id} not found")
-    return OrgScope(credential=CallerCredential(user=user, token=token), organisation=organisation, role=role)
+    return OrgScope(credential=credential, organisation=organisation, role=role)
 
 
 OrgDep = Annotated[OrgScope, Depends(get_org_scope)]

@@ -3,7 +3,8 @@
 
 Creates (idempotently):
 
-- a super-admin :class:`Profile` for the dev user (see ``INTERLOPER_DEV_USER``),
+- the super-admin :class:`Profile` the stack's callers act as: the local
+  developer while login is off, else the dev user's (see below),
 - ``Dev Org``, with that profile as ``admin`` member,
 - the ``demo`` catalog source and its assets (the ``a -> b,c,d -> e`` DAG) and
   a daily partitioned :class:`Job` over it.
@@ -16,12 +17,12 @@ It reuses the same Store/CLI APIs the app uses â€” no hand-rolled row inserts â€
 so the seeded shape stays in sync with production code paths. Safe to re-run:
 every step is guarded so repeated invocations neither error nor duplicate.
 
-``INTERLOPER_DEV_USER_EMAIL`` (default ``admin@dev.local``) names the dev user.
-The seed promotes the profile holding that address, or provisions one holding
-it that nothing signs in to yet. The first login whose address such a profile
-holds claims it, so your first login with that address, through any provider,
-lands on the seeded profile: super-admin in the seed org, no duplicate, and no
-mail server needed.
+``INTERLOPER_DEV_USER_EMAIL`` (default ``admin@dev.local``) names the dev user
+while login is on. The seed promotes the profile holding that address, or
+provisions one holding it that nothing signs in to yet. The first login whose
+address such a profile holds claims it, so your first login with that address,
+through any provider, lands on the seeded profile: super-admin in the seed org,
+no duplicate, and no mail server needed.
 
 Run directly against a reachable Postgres (from the repository root, or inside
 the compose ``seed`` service)::
@@ -41,7 +42,7 @@ import interloper as il
 from interloper_db import create_all, ensure_database, init_engine
 from interloper_db.models import Component, Organisation, Profile
 from interloper_db.organisation_keys import derive_key
-from interloper_db.settings import PostgresSettings
+from interloper_db.settings import AuthSettings, PostgresSettings
 from interloper_db.store import ComponentQuery, ProfileQuery, Store
 
 # -- Seed identity (stable so re-runs are idempotent) -------------------------
@@ -121,15 +122,19 @@ def main() -> None:
 
     store = Store.from_settings(catalog)
 
-    admin, created = _ensure_super_admin(store)
+    if AuthSettings.get().enabled:
+        admin, created = _ensure_super_admin(store)
+        how = "provisioned, your first login claims it" if created else "matched the profile holding the address"
+    else:
+        admin = store.profiles.local_developer()
+        how = "login is off: every caller acts as it"
     assert admin.id is not None  # populated on insert; narrows Optional PK for type-checkers
     org = _ensure_org(store, admin.id)
     assert org.id is not None
 
-    how = "provisioned, your first login claims it" if created else "matched the profile holding the address"
     print("Seed complete:")
     print(f"  org    : {org.name} ({org.id})")
-    print(f"  admin  : {DEV_USER_EMAIL} ({admin.id}) [super_admin] ({how})")
+    print(f"  admin  : {admin.email} ({admin.id}) [super_admin] ({how})")
     source = _ensure_demo_source(store, org.id)
     assert source.id is not None
     asset_count = len(source.children)

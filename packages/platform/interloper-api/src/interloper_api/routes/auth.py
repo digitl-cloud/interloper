@@ -223,16 +223,16 @@ async def login(request: Request, provider: LoginProviderDep, redirect: str | No
 
 @router.get("/{provider}/callback")
 async def login_callback(
-    request: Request, provider: LoginProviderDep, store: StoreDep, settings: SettingsDep
+    request: Request, provider: LoginProviderDep, login: OfferedLoginDep, store: StoreDep, settings: SettingsDep
 ) -> RedirectResponse:
     """Complete the provider's login and open a login session.
 
     Args:
         request: The provider's callback, carrying the code and ``state``.
         provider: The provider the path names.
+        login: The login, which sets the session cookie.
         store: The database store.
-        settings: The settings, whose ``auth`` holds the signup and session
-            policy, ``smtp`` the mail server and ``server`` the public URL.
+        settings: The settings, whose ``auth`` holds the signup policy.
 
     Returns:
         A redirect to the login's destination carrying the session cookie, to
@@ -244,7 +244,7 @@ async def login_callback(
         account, destination = await provider.complete(request)
     except LoginError as error:
         return RedirectResponse(url=f"/login?error={error.reason}", status_code=302)
-    return await run_in_threadpool(_sign_in, request.session, account, provider, destination, store, settings)
+    return await run_in_threadpool(_sign_in, request.session, account, provider, destination, login, store, settings)
 
 
 def _sign_in(
@@ -252,6 +252,7 @@ def _sign_in(
     account: Account,
     provider: LoginProvider,
     destination: str,
+    login: Login,
     store: Store,
     settings: Any,
 ) -> RedirectResponse:
@@ -270,9 +271,9 @@ def _sign_in(
         provider: The provider that proved it.
         destination: The destination the login asked for; honoured only when
             it is app-relative, otherwise the app root is used.
+        login: The login, which sets the session cookie.
         store: The database store.
-        settings: The settings, whose ``auth`` holds the signup and session
-            policy.
+        settings: The settings, whose ``auth`` holds the signup policy.
 
     Returns:
         A redirect to the destination carrying the session cookie, to the link
@@ -325,7 +326,7 @@ def _sign_in(
         profile = store.profiles.set_super_admin(profile.id, value=True)
 
     response = RedirectResponse(url=_app_relative(destination), status_code=302)
-    auth_config.set_session_cookie(response, store.tokens.create_session(profile.id))
+    login.set_session_cookie(response, store.tokens.create_session(profile.id))
     return response
 
 
@@ -566,6 +567,7 @@ def set_last_organisation(
     body: LastOrganisationRequest,
     user: SessionUserDep,
     store: StoreDep,
+    login: LoginDep,
     session_token: Annotated[str | None, Cookie()] = None,
 ) -> Response:
     """Remember the organisation the caller last worked in, where the app lands them next time.
@@ -574,12 +576,13 @@ def set_last_organisation(
         body: The organisation, one the caller can act in.
         user: The caller, authenticated by the session cookie alone.
         store: The database store.
+        login: The deployment's login, ``None`` while it is off.
         session_token: The session cookie, which must also reach the organisation.
 
     Returns:
         An empty 204 response.
     """
-    get_org_scope(body.org_id, store, session_token=session_token, authorization=None)
+    get_org_scope(body.org_id, store, login, session_token=session_token, authorization=None)
     store.profiles.update(user.id, last_organisation_id=body.org_id)
     return Response(status_code=204)
 

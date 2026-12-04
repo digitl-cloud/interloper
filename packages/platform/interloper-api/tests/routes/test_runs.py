@@ -32,7 +32,6 @@ from interloper_db import (
     QuotaExceededError,
     RunQuery,
     RunStatus,
-    Token,
 )
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
@@ -59,7 +58,7 @@ def _scope(org_id: UUID, role: str | None) -> OrgScope:
     """
     if role is None:
         raise HTTPException(status_code=404, detail=f"Organisation {org_id} not found")
-    caller = CallerCredential(user=cast(Profile, SimpleNamespace(id=uuid4())), token=cast(Token, SimpleNamespace()))
+    caller = CallerCredential(user=cast(Profile, SimpleNamespace(id=uuid4())))
     return OrgScope(credential=caller, organisation=cast(Organisation, SimpleNamespace(id=org_id)), role=role)
 
 

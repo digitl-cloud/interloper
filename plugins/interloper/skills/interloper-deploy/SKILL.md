@@ -56,7 +56,7 @@ and https://docs.interloper.dev/ui/running/
 
    ```sh
    INTERLOPER_POSTGRES_PASSWORD=...
-   INTERLOPER_ENCRYPTION_KEY=...                 # any strong secret string; derived to a Fernet key, encrypts stored credentials
+   INTERLOPER_ENCRYPTION_KEY=...                 # any strong secret string; derived to a Fernet key, encrypts stored credentials; api, scheduler and mcp refuse to start without it
    INTERLOPER_AUTH_GOOGLE_CLIENT_ID=...          # Google OAuth web client; authorised redirect URI = <server.external_url>/api/auth/google/callback
    INTERLOPER_AUTH_GOOGLE_CLIENT_SECRET=...
    INTERLOPER_AUTH_MICROSOFT_CLIENT_ID=...       # optional, Microsoft Entra multi-tenant app with optional claims email + xms_edov; redirect URI = <server.external_url>/api/auth/microsoft/callback

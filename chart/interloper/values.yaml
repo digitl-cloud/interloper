@@ -366,7 +366,7 @@ secrets:
 
   # Otherwise the chart creates the Secret from these, when any is set.
   postgresPassword: "postgres"
-  encryptionKey: ""  # encrypts connections at rest and signs run tokens: openssl rand -base64 32
+  encryptionKey: ""  # encrypts connections at rest and signs the login cookie; required: openssl rand -base64 32
   smtpPassword: ""
   googleClientSecret: ""  # OAuth client secret (paired with auth.google_client_id)
   # Any other key, under the env var name it is read as.

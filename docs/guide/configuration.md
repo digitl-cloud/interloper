@@ -2,7 +2,7 @@
 
 The CLI and the platform read their configuration as **settings sections**, each declared by the
 package whose behaviour it configures: core declares `runner`, `otel`, `log`, `catalog`, `run`
-and `server`, the database package `postgres`, `encryption` and `quota`, the API `auth` and `smtp`,
+and `server`, the database package `postgres`, `auth`, `encryption` and `quota`, the API `smtp`,
 the scheduler `cron`, `renewal`, `worker`, `reaper` and `launcher`, the agent `agent` and the MCP
 server `mcp`. Every section and field is listed in [Settings](../reference/settings.md).
 

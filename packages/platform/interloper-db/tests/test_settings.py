@@ -1,13 +1,15 @@
 """Tests for ``interloper_db.settings``."""
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from interloper.errors import ConfigError
 from pydantic import ValidationError
 from sqlalchemy.engine import make_url
 
-from interloper_db.settings import EncryptionSettings, PostgresSettings, QuotaSettings
+from interloper_db.settings import AuthSettings, EncryptionSettings, PostgresSettings, QuotaSettings
 
 
 @pytest.fixture(autouse=True)
@@ -17,7 +19,13 @@ def _no_ambient_yaml(tmp_path, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize(
-    ("section", "name"), [(EncryptionSettings, "encryption"), (PostgresSettings, "postgres"), (QuotaSettings, "quota")]
+    ("section", "name"),
+    [
+        (AuthSettings, "auth"),
+        (EncryptionSettings, "encryption"),
+        (PostgresSettings, "postgres"),
+        (QuotaSettings, "quota"),
+    ],
 )
 def test_the_database_package_declares_its_own_sections(section, name):
     """Each section is read from the block and the variables of the name this package declares."""
@@ -25,7 +33,7 @@ def test_the_database_package_declares_its_own_sections(section, name):
     assert section.declared()[name].extension == "db"
 
 
-@pytest.mark.parametrize("section", [EncryptionSettings, PostgresSettings, QuotaSettings])
+@pytest.mark.parametrize("section", [AuthSettings, EncryptionSettings, PostgresSettings, QuotaSettings])
 def test_every_public_name_reaches_a_field(section):
     """A public name is a field of its section."""
     assert {name.partition(".")[0] for name in section.public} <= set(section.model_fields)
@@ -36,6 +44,81 @@ def test_encryption_key_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("INTERLOPER_ENCRYPTION_KEY", "key-material")
 
     assert EncryptionSettings.get().key == "key-material"
+
+
+def test_login_and_encryption_are_on_by_default():
+    """A deployment that configures neither is safe: both on, the key then required."""
+    assert (AuthSettings().enabled, EncryptionSettings().enabled) == (True, True)
+
+
+class TestRequireKey:
+    """What needs the key gets it, or refuses naming the switch that needs it."""
+
+    def test_the_key_is_returned_when_set(self):
+        assert EncryptionSettings(key="key-material").require_key("auth.enabled") == "key-material"
+
+    def test_a_missing_key_refuses_naming_the_switch(self):
+        with pytest.raises(ConfigError, match=r"auth\.enabled is on, which needs encryption\.key"):
+            EncryptionSettings().require_key("auth.enabled")
+
+
+class TestCipher:
+    """The pair that encrypts what the store saves, or none while encryption is off."""
+
+    def test_encryption_off_has_no_cipher_and_needs_no_key(self):
+        assert EncryptionSettings(enabled=False).cipher() is None
+
+    def test_encryption_on_round_trips_under_the_key(self):
+        cipher = EncryptionSettings(key="key-material").cipher()
+        assert cipher is not None
+        encrypt, decrypt = cipher
+
+        assert encrypt(b"secret") != b"secret"
+        assert decrypt(encrypt(b"secret")) == b"secret"
+
+    def test_encryption_on_without_a_key_refuses(self):
+        with pytest.raises(ConfigError, match=r"encryption\.enabled is on, which needs encryption\.key"):
+            EncryptionSettings().cipher()
+
+
+def test_auth_settings_super_admin_emails_default():
+    """No super-admin emails unless configured."""
+    assert AuthSettings().super_admin_emails == []
+
+
+def test_auth_settings_super_admin_emails_env(monkeypatch: pytest.MonkeyPatch):
+    """The env var takes a comma-separated list; entries are trimmed and lowercased."""
+    monkeypatch.setenv("INTERLOPER_AUTH_SUPER_ADMIN_EMAILS", " Admin@Example.com ,second@example.com,")
+
+    assert AuthSettings.get().super_admin_emails == ["admin@example.com", "second@example.com"]
+
+
+def test_auth_settings_super_admin_emails_list():
+    """A YAML/init list passes through, normalised to lowercase."""
+    assert AuthSettings(super_admin_emails=["Admin@Example.com"]).super_admin_emails == ["admin@example.com"]
+
+
+def test_auth_settings_token_lifetimes_are_durations():
+    """Each lifetime reads as the duration its field states, in its field's unit."""
+    settings = AuthSettings(session_expiry_days=2, access_token_expiry_minutes=15, refresh_token_expiry_days=7)
+
+    assert (settings.session_expiry, settings.access_token_expiry, settings.refresh_token_expiry) == (
+        timedelta(days=2),
+        timedelta(minutes=15),
+        timedelta(days=7),
+    )
+
+
+def test_auth_settings_allowed_domains_default():
+    """Signup stays open (empty allowlist) unless configured."""
+    assert AuthSettings().allowed_domains == []
+
+
+def test_auth_settings_allowed_domains_env(monkeypatch: pytest.MonkeyPatch):
+    """Comma-separated env list; entries trimmed, lowercased, leading @ stripped."""
+    monkeypatch.setenv("INTERLOPER_AUTH_ALLOWED_DOMAINS", " Digitlcloud.com ,@example.com,")
+
+    assert AuthSettings.get().allowed_domains == ["digitlcloud.com", "example.com"]
 
 
 def test_postgres_statement_timeout_defaults_to_unset():

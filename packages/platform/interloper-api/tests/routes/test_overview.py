@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Iterator
+from datetime import timedelta
 from functools import cached_property
 from types import SimpleNamespace
 from typing import Any
@@ -43,8 +44,11 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, select
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
-from interloper_api.dependencies import get_store
+from interloper_api.auth import Login
+from interloper_api.dependencies import get_login, get_store
 from interloper_api.routes import overview as overview_module
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 NOW = dt.datetime(2026, 8, 13, 9, 14, tzinfo=dt.UTC)
 
@@ -217,6 +221,7 @@ def client(store: Store, member: SimpleNamespace) -> TestClient:
     install_error_handlers(app)
     app.include_router(overview_module.org_router, prefix=ORG_PREFIX)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     client = TestClient(app, base_url=f"http://testserver/organisations/{member.org_id}")
     client.cookies.set("session_token", store.tokens.create_session(member.id))
     return client
@@ -834,6 +839,7 @@ class TestAuth:
         install_error_handlers(app)
         app.include_router(overview_module.org_router, prefix=ORG_PREFIX)
         app.dependency_overrides[get_store] = lambda: store
+        app.dependency_overrides[get_login] = lambda: _LOGIN
 
         assert TestClient(app).get(f"/organisations/{member.org_id}/overview").status_code == 401
 

@@ -8,7 +8,7 @@ store stands in for persistence so these stay pure unit tests.
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -29,10 +29,13 @@ from interloper_db.store.insights import ActivityEntry
 from interloper_db.store.quotas import QUOTAS
 
 from interloper_api.app import install_error_handlers
-from interloper_api.dependencies import State, get_session_caller, get_settings, get_store
+from interloper_api.auth import Login
+from interloper_api.dependencies import State, get_login, get_session_caller, get_settings, get_store
 from interloper_api.notifications import SuperAdminPromotionEmail
 from interloper_api.routes import admin as admin_module
 from interloper_api.settings import ApiSettings
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 
 class FakeStore:
@@ -191,6 +194,7 @@ def _app(store: FakeStore | Store, *, is_super_admin: bool) -> FastAPI:
     install_error_handlers(app)
     app.include_router(admin_module.router)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     app.dependency_overrides[get_session_caller] = lambda: _profile(is_super_admin=is_super_admin)
     return app
 
@@ -271,7 +275,7 @@ def test_config_snapshot_shows_every_declared_section(fake_settings: ApiSettings
     snapshot = admin_module.AdminConfigResponse.from_declared(features={"agent": True}, catalog=Catalog())
 
     assert [section.name for section in snapshot.sections] == sorted(Settings.declared())
-    assert (_section(snapshot, "auth").extension, _section(snapshot, "server").extension) == ("api", "core")
+    assert (_section(snapshot, "auth").extension, _section(snapshot, "server").extension) == ("db", "core")
     assert _section(snapshot, "smtp").description == "SMTP settings for sending invitation emails."
 
 

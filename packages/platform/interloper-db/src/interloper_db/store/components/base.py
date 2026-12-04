@@ -4,7 +4,7 @@ CRUD and relations are kind-agnostic; the semantics a kind genuinely owns
 are applied where the row's ``kind`` demands them:
 
 - **secret kinds** (connection/config/resource): the ``config`` payload is
-  encrypted into the ``data`` column (fail-closed without a key) and decoded
+  stored in the ``data`` column, encrypted while encryption is on, and decoded
   on read (callers only ever see ``config``).
 - **source**: child asset rows are kept in sync with the catalog class's
   ``asset_types`` after every write, including the sibling relations the
@@ -83,8 +83,8 @@ class ComponentStatus(StrEnum):
     """Key no longer exists in code at all: this is drift."""
 
     UNREADABLE = "unreadable"
-    """Key resolves, but the stored payload does not decrypt under the active
-    ``INTERLOPER_ENCRYPTION_KEY`` (rotated, mismatched, or absent). The row is
+    """Key resolves, but the stored payload does not decrypt: the active
+    ``encryption.key`` was rotated or mismatches, or encryption is off. The row is
     intact; its config has to be re-entered or re-keyed."""
 
 
@@ -231,8 +231,9 @@ class ComponentStore:
             engine: Engine the facet opens its sessions on.
             catalog: Catalog its component keys resolve against.
             hydrator: Hydrator that turns rows into live framework components.
-            encrypt: Callable encrypting a sensitive payload, or None for plaintext.
-            decrypt: Callable decrypting a sensitive payload, or None when no key is configured.
+            encrypt: Callable encrypting a sensitive payload, or None while
+                encryption is off, which stores it in plaintext.
+            decrypt: Callable decrypting a sensitive payload, or None while encryption is off.
             quotas: Quota gates it enforces through.
             relations: Relation facet it wires component edges through.
             served_from: The files the collection is served from, which
@@ -272,8 +273,9 @@ class ComponentStore:
             name: User-facing label.
             config: Instance configuration. For secret kinds this is the
                 payload that gets encrypted into the data column.
-            encrypted: Secret kinds only — ``True``/``None`` (default) encrypt,
-                ``False`` opts into plaintext storage.
+            encrypted: Secret kinds only: ``None`` (default) encrypts while
+                encryption is on, ``True`` requires it, ``False`` opts into
+                plaintext storage.
             children: Source kinds only — which child asset keys to enable
                 (``None`` enables all the catalog class declares).
             relations: ``{name: [to_id, …]}``, replaced per name.
@@ -389,8 +391,9 @@ class ComponentStore:
             config: New instance configuration, replacing the stored one
                 wholesale. For secret kinds it is encrypted into the data
                 column.
-            encrypted: Secret kinds only — ``True``/``None`` (default) encrypt,
-                ``False`` opts into plaintext storage.
+            encrypted: Secret kinds only: ``None`` (default) encrypts while
+                encryption is on, ``True`` requires it, ``False`` opts into
+                plaintext storage.
             children: Source kinds only — the exact set of child asset keys to
                 keep enabled.
             relations: ``{name: [to_id, …]}``, replaced per name.

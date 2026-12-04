@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import cast
 from uuid import UUID, uuid4
@@ -9,11 +10,14 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from interloper_db import ExecutionQuery, Organisation, Page, Profile, Token
+from interloper_db import ExecutionQuery, Organisation, Page, Profile
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
-from interloper_api.dependencies import CallerCredential, OrgScope, get_org_scope, get_store
+from interloper_api.auth import Login
+from interloper_api.dependencies import CallerCredential, OrgScope, get_login, get_org_scope, get_store
 from interloper_api.routes import executions as executions_module
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 _ORG_ID = uuid4()
 _BASE_URL = f"http://testserver/organisations/{_ORG_ID}"
@@ -28,7 +32,7 @@ def _viewer_scope(org_id: UUID) -> OrgScope:
     Returns:
         The scope.
     """
-    caller = CallerCredential(user=cast(Profile, SimpleNamespace(id=uuid4())), token=cast(Token, SimpleNamespace()))
+    caller = CallerCredential(user=cast(Profile, SimpleNamespace(id=uuid4())))
     return OrgScope(credential=caller, organisation=cast(Organisation, SimpleNamespace(id=org_id)), role="viewer")
 
 
@@ -83,6 +87,7 @@ def client(store: ExecutionStore) -> TestClient:
     install_error_handlers(app)
     app.include_router(executions_module.org_router, prefix=ORG_PREFIX)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     app.dependency_overrides[get_org_scope] = _viewer_scope
     return TestClient(app, base_url=_BASE_URL)
 
@@ -148,5 +153,6 @@ class TestListExecutions:
         install_error_handlers(app)
         app.include_router(executions_module.org_router, prefix=ORG_PREFIX)
         app.dependency_overrides[get_store] = lambda: store
+        app.dependency_overrides[get_login] = lambda: _LOGIN
 
         assert TestClient(app, base_url=_BASE_URL).get("/executions").status_code == 401

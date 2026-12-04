@@ -431,9 +431,7 @@ def create_conversation(scope: ViewerDep, store: StoreDep) -> ConversationRespon
         The new, empty conversation.
     """
     credential = scope.credential
-    conversation = store.conversations.create(
-        scope.organisation.id, credential.user.id, client_id=credential.token.client_id
-    )
+    conversation = store.conversations.create(scope.organisation.id, credential.user.id, client_id=credential.client_id)
     return ConversationResponse.from_conversation(conversation)
 
 
