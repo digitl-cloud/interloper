@@ -10,6 +10,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
+from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -20,7 +21,7 @@ from fastapi.testclient import TestClient
 from interloper_agent.agent import build_agent
 from interloper_agent.history import SUMMARY_LEAD
 from interloper_agent.toolset import TOOLS, toolset
-from interloper_db import Audience, TokenKind
+from interloper_db import Audience
 from interloper_db import engine as engine_module
 from interloper_db.models import (
     Backfill,
@@ -59,8 +60,18 @@ from sqlalchemy import Engine, event
 from sqlalchemy.pool import StaticPool
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
-from interloper_api.dependencies import CallerCredential, get_agent, get_caller_credential, get_catalog, get_store
+from interloper_api.auth import Login
+from interloper_api.dependencies import (
+    CallerCredential,
+    get_agent,
+    get_caller_credential,
+    get_catalog,
+    get_login,
+    get_store,
+)
 from interloper_api.routes import agent as agent_module
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 
 @pytest.fixture
@@ -150,6 +161,7 @@ def _client(
     install_error_handlers(app)
     app.include_router(agent_module.org_router, prefix=ORG_PREFIX)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     app.dependency_overrides[get_catalog] = lambda: il.Catalog(components={})
     app.dependency_overrides[get_agent] = lambda: agent
     client = TestClient(app, base_url=f"http://testserver/organisations/{org_id or member.org_id}")
@@ -165,9 +177,9 @@ def _tools_client(store: Store, member: Member, *, authenticated: bool) -> TestC
     api.include_router(agent_module.router)
     app.include_router(api)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     if authenticated:
-        session = Token(user_id=member.id, kind=TokenKind.SESSION, token_prefix="", token_hash="")
-        app.dependency_overrides[get_caller_credential] = lambda: CallerCredential(user=member.profile, token=session)
+        app.dependency_overrides[get_caller_credential] = lambda: CallerCredential(user=member.profile)
     return TestClient(app)
 
 

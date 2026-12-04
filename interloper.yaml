@@ -1,5 +1,10 @@
+# Login and encryption are off: whoever reaches the local instance acts as its local developer, and what it
+# stores is plaintext. To try login, set INTERLOPER_AUTH_ENABLED=true and INTERLOPER_ENCRYPTION_KEY in .env.
+auth:
+  enabled: false
+
 encryption:
-  key: dev-encryption-key-not-for-production
+  enabled: false
 
 # postgres:
 #   host: localhost
@@ -17,6 +22,7 @@ encryption:
 #   internal_url: http://localhost:3000
 
 # auth:
+#   enabled: true
 #   google_client_id: ""
 #   google_client_secret: ""
 #   microsoft_client_id: ""

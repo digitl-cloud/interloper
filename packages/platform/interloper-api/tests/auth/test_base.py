@@ -11,6 +11,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 import pytest
+from interloper.errors import ConfigError
 
 from interloper_api.auth import GoogleProvider, LinkProposal, Login, MicrosoftProvider
 from interloper_api.settings import ApiSettings
@@ -24,7 +25,7 @@ def _login() -> Login:
         GoogleProvider(client_id="gid", client_secret="g", public_url="https://app.example.com"),
         MicrosoftProvider(client_id="mid", client_secret="m", public_url="https://app.example.com"),
     ]
-    return Login(providers, encryption_key="key", cookie_secure=False)
+    return Login(providers, encryption_key="key", cookie_secure=False, session_expiry=timedelta(days=30))
 
 
 class TestFromSettings:
@@ -53,12 +54,22 @@ class TestFromSettings:
         assert login is not None
         assert list(login.providers) == ["microsoft"]
 
-    def test_no_configured_provider_offers_no_login(self, fake_settings: ApiSettings) -> None:
+    def test_no_configured_provider_is_a_login_offering_none(self, fake_settings: ApiSettings) -> None:
         fake_settings.auth.google_client_id = ""
 
-        assert Login.from_settings(fake_settings) is None
+        login = Login.from_settings(fake_settings)
 
-    def test_no_encryption_key_offers_no_login(self, fake_settings: ApiSettings) -> None:
+        assert login is not None
+        assert list(login.providers) == []
+
+    def test_login_on_without_an_encryption_key_refuses(self, fake_settings: ApiSettings) -> None:
+        fake_settings.encryption.key = ""
+
+        with pytest.raises(ConfigError, match=r"auth\.enabled is on, which needs encryption\.key"):
+            Login.from_settings(fake_settings)
+
+    def test_login_off_is_no_login_and_needs_no_key(self, fake_settings: ApiSettings) -> None:
+        fake_settings.auth.enabled = False
         fake_settings.encryption.key = ""
 
         assert Login.from_settings(fake_settings) is None
@@ -120,6 +131,6 @@ class TestLinks:
         assert login.open_link(login.seal_link(self._proposal()), max_age=timedelta(seconds=-1)) is None
 
     def test_a_link_another_instance_sealed_opens_to_nothing(self) -> None:
-        other = Login([], encryption_key="another-key", cookie_secure=False)
+        other = Login([], encryption_key="another-key", cookie_secure=False, session_expiry=timedelta(days=30))
 
         assert _login().open_link(other.seal_link(self._proposal())) is None

@@ -10,6 +10,9 @@ their role. Two authentication paths supply the user:
 - **stdio**: single-user by nature; the user is resolved once at startup
   from ``INTERLOPER_MCP_TOKEN`` and seeded via :func:`set_static_user`.
 
+While login is off, neither runs: the local developer is seeded via
+:func:`set_static_user` for either transport.
+
 A super-admin acts as ``admin`` in any live organisation, as on the API's
 organisation routes; leaving the organisation out still counts memberships
 only, so a super-admin names any other organisation explicitly.
@@ -52,10 +55,11 @@ def init_context(store: Store, catalog: Catalog) -> None:
 
 
 def set_static_user(profile: Profile) -> None:
-    """Seed the static (stdio) context with the user every tool call runs as.
+    """Seed the static context with the user every tool call runs as.
 
     Args:
-        profile: The user the stdio token resolved to.
+        profile: The user the stdio token resolved to, or the local developer
+            while login is off.
     """
     _static_user.set(profile)
 

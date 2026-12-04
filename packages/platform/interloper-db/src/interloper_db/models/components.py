@@ -113,35 +113,33 @@ class Component(SQLModel, table=True):
     def write_config(
         self, config: dict[str, Any] | None, *, encrypt: Callable[[bytes], bytes] | None, encrypted: bool | None
     ) -> None:
-        """Store a config payload on the row, encrypting a sensitive kind's.
+        """Store a config payload on the row, encrypting a sensitive kind's while encryption is on.
 
         A sensitive kind's payload is serialised into ``data``, encrypted
-        unless *encrypted* opts out, and ``config`` is left empty; any other
-        kind's is stored as ``config``.
+        while encryption is on unless *encrypted* opts out, and ``config`` is
+        left empty; any other kind's is stored as ``config``.
 
         Args:
             config: The payload to store; ``None`` stores an empty one.
             encrypt: Callable encrypting a serialised payload, or ``None``
-                when no encryption key is configured.
-            encrypted: Sensitive kinds only: ``True``/``None`` encrypt,
-                ``False`` stores the payload in plaintext.
+                when encryption is off.
+            encrypted: Sensitive kinds only: ``None`` encrypts while
+                encryption is on, ``True`` requires it, ``False`` stores the
+                payload in plaintext.
 
         Raises:
-            ConfigError: If a sensitive payload must be encrypted but no
-                encryption key is configured, so secrets are never silently
-                written in plaintext.
+            ConfigError: If *encrypted* requires encryption while it is off.
         """
         if not il.KINDS[self.kind].sensitive:
             self.config = config
             return
-        should_encrypt = True if encrypted is None else encrypted
+        should_encrypt = encrypt is not None if encrypted is None else encrypted
         raw = json.dumps(config or {}).encode()
         if should_encrypt:
             if encrypt is None:
                 raise ConfigError(
-                    "Refusing to store a resource without encryption at rest: "
-                    "INTERLOPER_ENCRYPTION_KEY is not configured. Set it, or pass "
-                    "encrypted=false to store this resource in plaintext."
+                    "Refusing to store a resource encrypted: encryption is off (encryption.enabled). "
+                    "Turn it on, or pass encrypted=false."
                 )
             raw = encrypt(raw)
         self.data, self.encrypted, self.config = raw, should_encrypt, None
@@ -150,15 +148,15 @@ class Component(SQLModel, table=True):
         """The row's config payload, decrypting a sensitive kind's.
 
         Args:
-            decrypt: Callable decrypting a stored payload, or ``None`` when no
-                encryption key is configured.
+            decrypt: Callable decrypting a stored payload, or ``None`` when
+                encryption is off.
 
         Returns:
             The decoded payload; empty when the row carries none.
 
         Raises:
-            HydrationError: If the payload is encrypted but no key is
-                configured, or does not decrypt under the configured one.
+            HydrationError: If the payload is encrypted while encryption is
+                off, or does not decrypt under the configured key.
         """
         if not il.KINDS[self.kind].sensitive:
             return dict(self.config or {})
@@ -168,13 +166,13 @@ class Component(SQLModel, table=True):
         if self.encrypted:
             if decrypt is None:
                 raise HydrationError(
-                    f"Component {self.id} is encrypted but INTERLOPER_ENCRYPTION_KEY is not configured; cannot decrypt"
+                    f"Component {self.id} is encrypted but encryption is off (encryption.enabled); cannot decrypt"
                 )
             try:
                 raw = decrypt(raw)
             except Exception as e:
                 raise HydrationError(
-                    f"Failed to decrypt component {self.id}; the configured INTERLOPER_ENCRYPTION_KEY may be "
+                    f"Failed to decrypt component {self.id}; the configured encryption.key may be "
                     f"wrong or the data was not encrypted with it: {format_exception(e)}"
                 ) from e
         return json.loads(raw)

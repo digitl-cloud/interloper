@@ -50,7 +50,7 @@ def test_agent_routes_absent_when_disabled(fake_settings: ApiSettings, oauth_sto
     client = TestClient(app)
 
     assert client.post(f"/api/organisations/{_ORG}/agent/conversations").status_code == 404
-    assert app.state.interloper.features == {"agent": False}
+    assert app.state.interloper.features == {"agent": False, "login": True}
 
 
 def test_agent_routes_mounted_when_enabled(fake_settings: ApiSettings, oauth_store: Store):
@@ -59,7 +59,7 @@ def test_agent_routes_mounted_when_enabled(fake_settings: ApiSettings, oauth_sto
 
     # 401 (not 404): the router is mounted and the auth guard answers first.
     assert client.post(f"/api/organisations/{_ORG}/agent/conversations").status_code == 401
-    assert app.state.interloper.features == {"agent": True}
+    assert app.state.interloper.features == {"agent": True, "login": True}
 
 
 @pytest.mark.parametrize(
@@ -347,7 +347,7 @@ class TestCreateApp:
     def test_the_agent_feature_flag_follows_the_mount(self, fake_settings: ApiSettings, oauth_store: Store) -> None:
         app = create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings)
 
-        assert app.state.interloper.features == {"agent": True}
+        assert app.state.interloper.features == {"agent": True, "login": True}
 
     def test_a_configured_login_keeps_its_session(self, fake_settings: ApiSettings, oauth_store: Store) -> None:
         app = create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings)
@@ -355,20 +355,39 @@ class TestCreateApp:
         assert app.state.interloper.login is not None
         assert any("SessionMiddleware" in getattr(m.cls, "__name__", "") for m in app.user_middleware)
 
-    def test_without_an_encryption_key_no_login_is_offered(
-        self,
-        fake_settings: ApiSettings,
-        caplog: pytest.LogCaptureFixture,
-        oauth_store: Store,
+    def test_login_on_without_an_encryption_key_refuses_to_start(
+        self, fake_settings: ApiSettings, oauth_store: Store
     ) -> None:
         fake_settings.encryption.key = ""
 
-        with caplog.at_level("WARNING", logger="interloper_api.app"):
-            app = create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings)
+        with pytest.raises(ConfigError, match=r"auth\.enabled is on, which needs encryption\.key"):
+            create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings)
 
-        assert "Sign-in unavailable: INTERLOPER_ENCRYPTION_KEY is not configured" in caplog.text
+    def test_login_off_offers_no_login_and_needs_no_key(self, fake_settings: ApiSettings, oauth_store: Store) -> None:
+        fake_settings.auth.enabled = False
+        fake_settings.encryption.key = ""
+
+        app = create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings)
+        client = TestClient(app, base_url="http://127.0.0.1", follow_redirects=False)
+
+        assert app.state.interloper.login is None
+        assert app.state.interloper.features["login"] is False
         assert not any("SessionMiddleware" in getattr(m.cls, "__name__", "") for m in app.user_middleware)
-        assert TestClient(app).get("/api/auth/google/login", follow_redirects=False).status_code == 404
+        assert client.get("/api/auth/google/login").status_code == 404
+        assert client.get("/.well-known/oauth-authorization-server").status_code == 503
+
+    def test_login_off_acts_as_the_local_developer_within_the_servers_hosts(
+        self, fake_settings: ApiSettings, oauth_store: Store
+    ) -> None:
+        fake_settings.auth.enabled = False
+        app = create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings)
+
+        me = TestClient(app, base_url="http://127.0.0.1").get("/api/auth/me")
+        elsewhere = TestClient(app, base_url="http://interloper.attacker.example").get("/api/auth/me")
+
+        assert me.status_code == 200
+        assert (me.json()["is_super_admin"], me.json()["features"]["login"]) == (True, False)
+        assert elsewhere.status_code == 403
 
     def test_the_store_catalog_and_settings_are_installed(self, fake_settings: ApiSettings, oauth_store: Store) -> None:
         catalog = Catalog(components={})

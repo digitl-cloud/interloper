@@ -346,6 +346,21 @@ def _stamp_stack_root(_mapper: Any, _connection: Any, target: Run) -> None:
         target.root_run_id = target.id
 
 
+class RunToken(SQLModel, table=True):
+    """The token a run's pod reports with, one per run: only its hash persists, as a login session's does.
+
+    The token is accepted while its run is dispatched or running, and for
+    ``grace`` seconds after the run ended, so a pod whose run was ended
+    elsewhere can still deliver what it holds.
+    """
+
+    __tablename__: ClassVar[str] = "run_tokens"
+
+    run_id: UUID = SQLField(sa_column=Column(ForeignKey("runs.id", ondelete="CASCADE"), primary_key=True))
+    token_hash: str = SQLField(index=True, unique=True)
+    grace: int
+
+
 class Event(SQLModel, table=True):
     """An execution event persisted for observability.
 

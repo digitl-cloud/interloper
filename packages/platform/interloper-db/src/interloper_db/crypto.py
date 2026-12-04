@@ -1,7 +1,7 @@
-"""Symmetric encryption for resource data at rest.
+"""Symmetric encryption for resource data at rest, and the hash every stored token persists as.
 
-A single configured secret (``INTERLOPER_ENCRYPTION_KEY``) is turned into a
-pair of ``(bytes) -> bytes`` callables that the :class:`~interloper_db.store.Store`
+A single configured secret (``encryption.key``) is turned into a pair of
+``(bytes) -> bytes`` callables that the :class:`~interloper_db.store.Store`
 uses to encrypt/decrypt resource ``data`` blobs marked ``encrypted=True``.
 
 The secret may be any non-empty string. It is run through SHA-256 and
@@ -55,7 +55,7 @@ def make_cipher(secret_key: str) -> tuple[Callable[[bytes], bytes], Callable[[by
 
 
 def hash_token(token: str) -> str:
-    """Hash a raw session token the way it is stored (only hashes persist).
+    """Hash a raw token the way it is stored (only hashes persist): a session, a personal, OAuth or run token.
 
     Args:
         token: The raw token as presented by the client.

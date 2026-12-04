@@ -672,10 +672,12 @@ def test_revoke_leaves_personal_tokens_alone(client: TestClient, oauth_store: St
     assert oauth_store.tokens.resolve(personal, Audience.API) is not None
 
 
-def test_an_unconfigured_server_answers_503(fake_settings: ApiSettings, oauth_store: Store):
+def test_with_login_off_no_server_runs_and_its_endpoints_answer_503(fake_settings: ApiSettings, oauth_store: Store):
     AgentSettings.get().enabled = False
-    fake_settings.encryption.key = ""
-    client = TestClient(create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings))
+    fake_settings.auth.enabled = False
+    client = TestClient(
+        create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings), base_url="http://127.0.0.1"
+    )
 
     assert client.get("/.well-known/oauth-authorization-server").status_code == 503
     assert client.post(f"{PREFIX}/token", data={"grant_type": "refresh_token"}).status_code == 503

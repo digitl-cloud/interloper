@@ -31,26 +31,18 @@ class TestInit:
         }
         assert _entry_points(acme) == {"acme": "acme_interloper"}
         assert uv == [("add", f"interloper-core>={version('interloper-core')}")]
-        assert "interloper.yaml" in (acme / ".gitignore").read_text().splitlines()
         out = capsys.readouterr().out
         assert "uv run interloper extension add <source|connection|settings|command|routes|ui> [name]" in out
         assert "uv run interloper dev" in out
 
-    def test_the_local_configuration_holds_a_key_of_its_own_and_no_database(
-        self, acme, library, tmp_path, uv, extension, monkeypatch
-    ):
+    def test_the_local_configuration_turns_login_and_encryption_off_and_is_committed(self, acme, uv, extension):
         # Without a postgres section, interloper dev keeps the instance's state in .interloper/.
-        extension("init")
-        other = library(root=tmp_path / "other")
-        monkeypatch.chdir(other)
         extension("init")
 
         config = yaml.safe_load((acme / "interloper.yaml").read_text())
-        assert set(config) == {"encryption"}
-        assert len(config["encryption"]["key"]) >= 32
-        assert (
-            yaml.safe_load((other / "interloper.yaml").read_text())["encryption"]["key"] != config["encryption"]["key"]
-        )
+        assert config == {"auth": {"enabled": False}, "encryption": {"enabled": False}}
+        gitignore = acme / ".gitignore"
+        assert not gitignore.exists() or "interloper.yaml" not in gitignore.read_text().splitlines()
 
     def test_a_newer_python_floor_is_lowered_to_the_one_interloper_core_declares(self, acme, uv, extension, capsys):
         # uv init --lib declares the newest Python on the author's machine, which a deployment may not run.

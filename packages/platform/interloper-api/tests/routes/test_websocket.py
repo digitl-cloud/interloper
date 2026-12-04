@@ -12,6 +12,7 @@ import json
 import logging
 import time
 from collections.abc import Iterator
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, Self
 from uuid import uuid4
@@ -24,9 +25,12 @@ from sqlalchemy.engine import make_url
 from starlette.types import Message
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
-from interloper_api.dependencies import get_store
+from interloper_api.auth import Login
+from interloper_api.dependencies import get_login, get_store
 from interloper_api.routes import websocket as websocket_module
 from interloper_api.routes.websocket import ConnectionManager
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 _ORG_ID = uuid4()
 
@@ -459,7 +463,7 @@ class FakeStore:
         self.presented.append((raw, audience))
         if not self.authenticated:
             return None
-        return self._profile, SimpleNamespace(kind="session"), SimpleNamespace(id=org_id), self.role
+        return self._profile, SimpleNamespace(client_id=None), SimpleNamespace(id=org_id), self.role
 
 
 @pytest.fixture
@@ -476,6 +480,7 @@ def endpoint_client(monkeypatch: pytest.MonkeyPatch) -> Any:
     def build(store: FakeStore) -> TestClient:
         app = FastAPI()
         app.dependency_overrides[get_store] = lambda: store
+        app.dependency_overrides[get_login] = lambda: _LOGIN
         install_error_handlers(app)
         app.include_router(websocket_module.org_router, prefix=ORG_PREFIX)
         return TestClient(app)

@@ -7,6 +7,7 @@ so an id is no existence oracle.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -14,12 +15,14 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from interloper_db import NotFoundError, Organisation, Profile, Token
+from interloper_db import NotFoundError, Organisation, Profile
 
 from interloper_api.app import ORG_PREFIX
+from interloper_api.auth import Login
 from interloper_api.dependencies import (
     CallerCredential,
     OrgScope,
+    get_login,
     get_session_caller,
     get_store,
     load_authorized,
@@ -28,6 +31,8 @@ from interloper_api.dependencies import (
     require_super_admin,
     require_viewer,
 )
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 _ORG_ID = uuid4()
 _OTHER_ORG_ID = uuid4()
@@ -50,7 +55,7 @@ class FakeStore:
     def _resolve_in(self, raw: str, audience: Any, org_id: UUID) -> tuple[Any, Any, Any, str | None]:
         self.asked.append(org_id)
         role = "admin" if self.caller.is_super_admin else self._roles.get(org_id)
-        return self.caller, SimpleNamespace(), SimpleNamespace(id=org_id), role
+        return self.caller, SimpleNamespace(client_id=None), SimpleNamespace(id=org_id), role
 
 
 def _profile(is_super_admin: bool = False) -> Profile:
@@ -75,7 +80,7 @@ def _scope(role: str, org_id: UUID = _ORG_ID) -> OrgScope:
     Returns:
         The scope.
     """
-    credential = CallerCredential(user=_profile(), token=cast(Token, SimpleNamespace()))
+    credential = CallerCredential(user=_profile())
     return OrgScope(credential=credential, organisation=cast(Organisation, SimpleNamespace(id=org_id)), role=role)
 
 
@@ -150,6 +155,7 @@ def _gate_client(gate: Any, store: FakeStore, user: Profile) -> TestClient:
     app.include_router(org_router, prefix=ORG_PREFIX)
     store.caller = user
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     app.dependency_overrides[get_session_caller] = lambda: user
     client = TestClient(app)
     client.cookies.set("session_token", "cookie")
@@ -240,10 +246,13 @@ class TestRequireSuperAdmin:
     def test_only_the_session_cookie_reaches_it(self) -> None:
         # A super-admin's token acts in the organisations it names, never across them.
         store = FakeStore()
-        store.tokens = SimpleNamespace(resolve=lambda raw, audience: (_profile(is_super_admin=True), SimpleNamespace()))
+        store.tokens = SimpleNamespace(
+            resolve=lambda raw, audience: (_profile(is_super_admin=True), SimpleNamespace(client_id=None))
+        )
         app = FastAPI()
         app.add_api_route("/gated", lambda user=Depends(require_super_admin): {"email": user.email})
         app.dependency_overrides[get_store] = lambda: store
+        app.dependency_overrides[get_login] = lambda: _LOGIN
         client = TestClient(app)
 
         refused = client.get("/gated", headers={"Authorization": "Bearer ilp_x"})

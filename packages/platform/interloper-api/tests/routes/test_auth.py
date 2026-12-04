@@ -59,6 +59,7 @@ CLIENT_ID = "client-id"
 PUBLIC_URL = "http://testserver"
 REDIRECT_URI = f"{PUBLIC_URL}/api/auth/google/callback"
 ENCRYPTION_KEY = "test-encryption-key"
+SESSION_EXPIRY = dt.timedelta(days=1)
 SIGNING_KEY = RSAKey.generate_key(2048, parameters={"kid": "signing"})
 FORGED_KEY = RSAKey.generate_key(2048, parameters={"kid": "signing"})
 
@@ -302,12 +303,7 @@ class FakeStore:
 
 
 def _auth_config(super_admin_emails: list[str], allowed_domains: list[str]) -> AuthSettings:
-    return AuthSettings(
-        cookie_secure=False,
-        session_expiry_days=1,
-        super_admin_emails=super_admin_emails,
-        allowed_domains=allowed_domains,
-    )
+    return AuthSettings(super_admin_emails=super_admin_emails, allowed_domains=allowed_domains)
 
 
 def _client(
@@ -343,7 +339,7 @@ def _client(
         )
         for offered in (fake, *also_offered)
     ]
-    login = Login(providers, encryption_key=encryption_key, cookie_secure=False)
+    login = Login(providers, encryption_key=encryption_key, cookie_secure=False, session_expiry=SESSION_EXPIRY)
     app = FastAPI()
     install_error_handlers(app)
     login.install(app)
@@ -604,7 +600,7 @@ class TestListLoginProviders:
 
     def test_lists_the_providers_the_deployment_offers(self, app_state: State) -> None:
         provider = GoogleProvider(client_id=CLIENT_ID, client_secret="client-secret", public_url=PUBLIC_URL)
-        login = Login([provider], encryption_key=ENCRYPTION_KEY, cookie_secure=False)
+        login = Login([provider], encryption_key=ENCRYPTION_KEY, cookie_secure=False, session_expiry=SESSION_EXPIRY)
 
         response = _state_client(dataclasses.replace(app_state, login=login)).get("/api/auth/providers")
 
@@ -663,7 +659,7 @@ class TestLogin:
     @pytest.mark.parametrize("route", ["login", "callback"])
     def test_a_provider_the_deployment_does_not_offer_answers_404(self, app_state: State, route: str) -> None:
         provider = GoogleProvider(client_id=CLIENT_ID, client_secret="client-secret", public_url=PUBLIC_URL)
-        login = Login([provider], encryption_key=ENCRYPTION_KEY, cookie_secure=False)
+        login = Login([provider], encryption_key=ENCRYPTION_KEY, cookie_secure=False, session_expiry=SESSION_EXPIRY)
         client = _state_client(dataclasses.replace(app_state, login=login))
 
         response = client.get(f"/api/auth/okta/{route}")
@@ -1206,7 +1202,7 @@ class CallerStore:
         self.invitations = SimpleNamespace(accept=self._accept)
 
     def _resolve(self, raw: str, audience: Any) -> tuple[Any, Any] | None:
-        return (self.profile, SimpleNamespace(kind="session")) if self._authenticated else None
+        return (self.profile, SimpleNamespace(kind="session", client_id=None)) if self._authenticated else None
 
     def _resolve_in(self, raw: str, audience: Any, org_id: UUID) -> tuple[Any, Any, Any, str | None] | None:
         resolved = self._resolve(raw, audience)
@@ -1243,10 +1239,11 @@ def _both_providers() -> Login:
         GoogleProvider(client_id=CLIENT_ID, client_secret="client-secret", public_url=PUBLIC_URL),
         MicrosoftProvider(client_id=CLIENT_ID, client_secret="client-secret", public_url=PUBLIC_URL),
     ]
-    return Login(providers, encryption_key=ENCRYPTION_KEY, cookie_secure=False)
+    return Login(providers, encryption_key=ENCRYPTION_KEY, cookie_secure=False, session_expiry=SESSION_EXPIRY)
 
 
 def _session_client(store: CallerStore, login: Login | None = None) -> TestClient:
+    login = login or Login([], encryption_key=ENCRYPTION_KEY, cookie_secure=False, session_expiry=SESSION_EXPIRY)
     app = FastAPI()
     install_error_handlers(app)
     app.include_router(auth_module.router)
@@ -1331,7 +1328,7 @@ class TestGetMe:
             GoogleProvider(client_id=CLIENT_ID, client_secret="client-secret", public_url=PUBLIC_URL),
             MicrosoftProvider(client_id=CLIENT_ID, client_secret="client-secret", public_url=PUBLIC_URL),
         ]
-        login = Login(providers, encryption_key=ENCRYPTION_KEY, cookie_secure=False)
+        login = Login(providers, encryption_key=ENCRYPTION_KEY, cookie_secure=False, session_expiry=SESSION_EXPIRY)
         store = CallerStore()
         store.issuers = [MICROSOFT_ISSUER]
 

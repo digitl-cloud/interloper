@@ -2,6 +2,7 @@
 
 from interloper.settings.base import CONFIG_FILE, PREFIX, SETTINGS, Settings
 from interloper.settings.sections import (
+    LOOPBACK_HOSTS,
     CatalogSettings,
     LogSettings,
     RunnerSettings,
@@ -12,6 +13,7 @@ from interloper.settings.sections import (
 
 __all__ = [
     "CONFIG_FILE",
+    "LOOPBACK_HOSTS",
     "PREFIX",
     "SETTINGS",
     "CatalogSettings",

@@ -277,9 +277,11 @@ class TestCrud:
         assert row.encrypted is True
         assert store.components.read(row).config == {"token": "s3cret"}
 
-    def test_secret_kinds_fail_closed_without_cipher(self, store: Store):
-        with pytest.raises(ConfigError):
-            store.components.create(_ORG, kind="connection", key="conn", config={"token": "s3cret"})
+    def test_secret_kinds_are_stored_in_plaintext_with_encryption_off(self, store: Store):
+        row = store.components.create(_ORG, kind="connection", key="conn", config={"token": "s3cret"})
+
+        assert row.encrypted is False
+        assert store.components.read(row).config == {"token": "s3cret"}
 
     def test_children_rejected_for_childless_kinds(self, store: Store):
         with pytest.raises(ConfigError):

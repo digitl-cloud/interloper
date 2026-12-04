@@ -7,6 +7,7 @@ the real ones, not hand-passed arguments.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Annotated, Any
 from uuid import UUID, uuid4
@@ -14,12 +15,14 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.testclient import TestClient
-from interloper_db import Audience, TokenKind
+from interloper_db import Audience, NotFoundError, TokenKind
 
 from interloper_api.app import ORG_PREFIX
+from interloper_api.auth import Login
 from interloper_api.dependencies import (
     OrgScope,
     get_caller,
+    get_login,
     get_org_scope,
     get_session_caller,
     get_store,
@@ -28,6 +31,7 @@ from interloper_api.dependencies import (
 
 _ORG_ID = uuid4()
 _OTHER_ORG_ID = uuid4()
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 
 class FakeStore:
@@ -68,13 +72,17 @@ class FakeStore:
         self.resolved_run_tokens: list[str] = []
         self._run = run
         self.runs = SimpleNamespace(resolve_token=self._resolve_run_token)
+        self.developer = SimpleNamespace(id=uuid4(), email="developer@local.invalid", is_super_admin=True)
+        self.profiles = SimpleNamespace(local_developer=lambda: self.developer)
+        self.organisations = SimpleNamespace(get=self._get_organisation)
+        self.members = SimpleNamespace(role_of=lambda org_id, user: "admin" if user.is_super_admin else None)
 
     def _resolve(self, raw: str, audience: Audience) -> tuple[Any, Any] | None:
         self.presented.append((raw, audience))
         kind = self._tokens.get(raw)
         if kind is None or kind not in audience.kinds:
             return None
-        return self.profile, SimpleNamespace(kind=kind)
+        return self.profile, SimpleNamespace(kind=kind, client_id="claude" if kind is TokenKind.ACCESS else None)
 
     def _resolve_in(self, raw: str, audience: Audience, org_id: UUID) -> tuple[Any, Any, Any, str | None] | None:
         resolved = self._resolve(raw, audience)
@@ -89,12 +97,18 @@ class FakeStore:
         self.resolved_run_tokens.append(raw)
         return self._run
 
+    def _get_organisation(self, org_id: UUID) -> Any:
+        if self._live_orgs is not None and org_id not in self._live_orgs:
+            raise NotFoundError(f"Organisation {org_id} not found")
+        return SimpleNamespace(id=org_id, name="Dev Org")
 
-def _client(store: FakeStore) -> TestClient:
+
+def _client(store: FakeStore, *, login: Login | None = _LOGIN) -> TestClient:
     """Mount the auth dependencies behind probe routes.
 
     Args:
         store: The fake store the dependencies resolve against.
+        login: The deployment's login; ``None`` turns it off.
 
     Returns:
         A client for the probe app.
@@ -119,6 +133,7 @@ def _client(store: FakeStore) -> TestClient:
     app.include_router(router)
     app.include_router(org_router, prefix=ORG_PREFIX)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: login
     return TestClient(app)
 
 
@@ -315,21 +330,62 @@ class TestGetOrgScope:
         assert response.json() == {"org": str(_ORG_ID), "role": "viewer"}
         assert store.presented == [("ilp_pat", Audience.API)]
 
-    def test_the_scope_carries_the_callers_credential(self) -> None:
-        store = FakeStore(tokens={"cookie": TokenKind.SESSION}, roles={_ORG_ID: "editor"})
+    @pytest.mark.parametrize(
+        ("kind", "client_id"), [(TokenKind.SESSION, None), (TokenKind.PERSONAL, None), (TokenKind.ACCESS, "claude")]
+    )
+    def test_the_scope_carries_the_caller_and_the_oauth_client_acting_for_them(
+        self, kind: TokenKind, client_id: str | None
+    ) -> None:
+        store = FakeStore(tokens={"secret": kind}, roles={_ORG_ID: "editor"})
         router = APIRouter()
 
         @router.get("/caller")
-        def read_caller(scope: Annotated[OrgScope, Depends(get_org_scope)]) -> dict[str, str]:
-            return {"email": scope.credential.user.email, "kind": scope.credential.token.kind}
+        def read_caller(scope: Annotated[OrgScope, Depends(get_org_scope)]) -> dict[str, str | None]:
+            return {"email": scope.credential.user.email, "client": scope.credential.client_id}
 
         app = FastAPI()
         app.include_router(router, prefix=ORG_PREFIX)
         app.dependency_overrides[get_store] = lambda: store
+        app.dependency_overrides[get_login] = lambda: _LOGIN
         client = TestClient(app)
-        client.cookies.set("session_token", "cookie")
+        if kind is TokenKind.SESSION:
+            client.cookies.set("session_token", "secret")
+        headers = {} if kind is TokenKind.SESSION else {"Authorization": "Bearer secret"}
 
-        assert client.get(f"/organisations/{_ORG_ID}/caller").json() == {"email": "user@example.com", "kind": "session"}
+        response = client.get(f"/organisations/{_ORG_ID}/caller", headers=headers)
+
+        assert response.json() == {"email": "user@example.com", "client": client_id}
+
+
+class TestLoginOff:
+    """While login is off, every caller is the local developer, whatever it presents."""
+
+    @pytest.mark.parametrize("path", ["/user", "/session-user"])
+    def test_a_caller_presenting_nothing_is_the_local_developer(self, path: str) -> None:
+        store = FakeStore()
+
+        response = _client(store, login=None).get(path)
+
+        assert response.json() == {"email": "developer@local.invalid"}
+        assert store.presented == []
+
+    def test_a_credential_presented_is_never_resolved(self) -> None:
+        store = FakeStore(tokens={"ilp_pat": TokenKind.PERSONAL})
+
+        response = _client(store, login=None).get("/user", headers={"Authorization": "Bearer ilp_pat"})
+
+        assert response.json() == {"email": "developer@local.invalid"}
+        assert store.presented == []
+
+    def test_the_local_developer_acts_as_admin_in_any_organisation(self) -> None:
+        response = _client(FakeStore(), login=None).get(f"/organisations/{_ORG_ID}/scope")
+
+        assert response.json() == {"org": str(_ORG_ID), "role": "admin"}
+
+    def test_a_missing_organisation_is_still_a_404(self) -> None:
+        response = _client(FakeStore(live_orgs={_OTHER_ORG_ID}), login=None).get(f"/organisations/{_ORG_ID}/scope")
+
+        assert response.status_code == 404
 
 
 def _run_client(store: FakeStore) -> TestClient:

@@ -22,7 +22,7 @@ from sqlmodel import Session, col, select
 
 from interloper_db import ConflictError, NotFoundError
 from interloper_db import engine as engine_module
-from interloper_db.crypto import make_cipher
+from interloper_db.crypto import hash_token
 from interloper_db.models import (
     Backfill,
     BackfillStatus,
@@ -33,6 +33,7 @@ from interloper_db.models import (
     Quota,
     Run,
     RunStatus,
+    RunToken,
     Usage,
     table_of,
 )
@@ -120,7 +121,7 @@ def store() -> Iterator[Store]:
     def _sqlite_uuid(dbapi_connection: Any, _record: Any) -> None:
         dbapi_connection.create_function("gen_random_uuid", 0, lambda: uuid4().hex)
 
-    for model in (Backfill, Component, ComponentRelation, Run, Event, Execution, Quota, Usage):
+    for model in (Backfill, Component, ComponentRelation, Run, RunToken, Event, Execution, Quota, Usage):
         table_of(model).create(engine)
     try:
         yield Store(catalog=il.Catalog.from_assets([DemoSource, EntitySource]), engine=engine)
@@ -1316,20 +1317,7 @@ class TestSpec:
 
 
 class TestRunToken:
-    """A run's token: its id, encrypted with the platform's key, alive while the run can still report."""
-
-    @pytest.fixture
-    def keyed(self, store: Store) -> Store:
-        """The same database, through a store holding the platform's key.
-
-        Args:
-            store: The store under test.
-
-        Returns:
-            A store that mints and resolves run tokens.
-        """
-        encrypt, decrypt = make_cipher("platform-key")
-        return Store(catalog=il.Catalog(components={}), engine=store.engine, encrypt=encrypt, decrypt=decrypt)
+    """A run's token: only its hash stored, alive while the run can still report."""
 
     _GRACE = dt.timedelta(seconds=90)
 
@@ -1347,56 +1335,51 @@ class TestRunToken:
         ended = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=seconds_ago)
         return _timed_run(store, started_at=ended - _H(1), completed_at=ended, status="failed")
 
-    def test_a_dispatched_runs_token_resolves_to_it(self, keyed: Store) -> None:
-        keyed.runs.create(_ORG_ID)
-        run = keyed.runs.claim_next()
+    def test_a_dispatched_runs_token_resolves_to_it(self, store: Store) -> None:
+        store.runs.create(_ORG_ID)
+        run = store.runs.claim_next()
         assert run is not None
 
-        token = keyed.runs.token(run.id, grace=self._GRACE)
+        token = store.runs.token(run.id, grace=self._GRACE)
 
         assert token.startswith("ilr_")
-        resolved = keyed.runs.resolve_token(token)
+        resolved = store.runs.resolve_token(token)
         assert resolved is not None and resolved.id == run.id
 
-    def test_an_ended_runs_token_lives_for_the_grace_it_carries(self, keyed: Store) -> None:
-        run_id = self._ended(keyed, seconds_ago=60)
-
-        assert keyed.runs.resolve_token(keyed.runs.token(run_id, grace=dt.timedelta(seconds=90))) is not None
-        assert keyed.runs.resolve_token(keyed.runs.token(run_id, grace=dt.timedelta(seconds=30))) is None
-
-    @pytest.mark.parametrize(("seconds_ago", "accepted"), [(60, True), (120, False)])
-    def test_a_token_minted_without_a_grace_lives_for_the_default_heartbeat_timeout(
-        self, keyed: Store, seconds_ago: int, accepted: bool
-    ) -> None:
-        run_id = self._ended(keyed, seconds_ago=seconds_ago)
-        encrypt, _ = make_cipher("platform-key")
-        unstated = "ilr_" + encrypt(f"run-token:{run_id}".encode()).decode()
-
-        assert (keyed.runs.resolve_token(unstated) is not None) is accepted
-
-    def test_a_queued_runs_token_resolves_to_nothing(self, keyed: Store) -> None:
-        run = keyed.runs.create(_ORG_ID)
-
-        assert keyed.runs.resolve_token(keyed.runs.token(run.id, grace=self._GRACE)) is None
-
-    @pytest.mark.parametrize("token", ["ilr_unknown", "ilp_personal", ""])
-    def test_a_token_this_platform_did_not_make_resolves_to_nothing(self, keyed: Store, token: str) -> None:
-        assert keyed.runs.resolve_token(token) is None
-
-    def test_a_token_made_with_another_key_resolves_to_nothing(self, keyed: Store) -> None:
-        keyed.runs.create(_ORG_ID)
-        run = keyed.runs.claim_next()
-        assert run is not None
-        encrypt, decrypt = make_cipher("another-key")
-        elsewhere = Store(catalog=il.Catalog(components={}), engine=keyed.engine, encrypt=encrypt, decrypt=decrypt)
-
-        assert keyed.runs.resolve_token(elsewhere.runs.token(run.id, grace=self._GRACE)) is None
-
-    def test_a_store_without_a_key_mints_no_token(self, store: Store) -> None:
+    def test_only_the_tokens_hash_is_stored(self, store: Store) -> None:
         run = store.runs.create(_ORG_ID)
 
-        with pytest.raises(ConfigError, match="INTERLOPER_ENCRYPTION_KEY"):
-            store.runs.token(run.id, grace=self._GRACE)
+        token = store.runs.token(run.id, grace=self._GRACE)
+
+        with Session(store.engine) as session:
+            (row,) = session.exec(select(RunToken)).all()
+        assert (row.run_id, row.token_hash, row.grace) == (run.id, hash_token(token), 90)
+
+    def test_an_ended_runs_token_lives_for_the_grace_it_was_minted_with(self, store: Store) -> None:
+        run_id = self._ended(store, seconds_ago=60)
+
+        assert store.runs.resolve_token(store.runs.token(run_id, grace=dt.timedelta(seconds=90))) is not None
+        assert store.runs.resolve_token(store.runs.token(run_id, grace=dt.timedelta(seconds=30))) is None
+
+    def test_minting_again_replaces_the_runs_token(self, store: Store) -> None:
+        store.runs.create(_ORG_ID)
+        run = store.runs.claim_next()
+        assert run is not None
+        first = store.runs.token(run.id, grace=self._GRACE)
+
+        second = store.runs.token(run.id, grace=self._GRACE)
+
+        assert store.runs.resolve_token(first) is None
+        assert store.runs.resolve_token(second) is not None
+
+    def test_a_queued_runs_token_resolves_to_nothing(self, store: Store) -> None:
+        run = store.runs.create(_ORG_ID)
+
+        assert store.runs.resolve_token(store.runs.token(run.id, grace=self._GRACE)) is None
+
+    @pytest.mark.parametrize("token", ["ilr_unknown", "ilp_personal", ""])
+    def test_a_token_this_platform_did_not_make_resolves_to_nothing(self, store: Store, token: str) -> None:
+        assert store.runs.resolve_token(token) is None
 
     def test_the_claimed_run_carries_its_target(self, store: Store) -> None:
         store.runs.create(_ORG_ID, component_id=_component(store, "job", name="Nightly"))

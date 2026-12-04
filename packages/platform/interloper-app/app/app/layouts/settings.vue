@@ -3,8 +3,9 @@ import type { NavigationMenuItem } from '@nuxt/ui'
 
 const route = useRoute()
 const appConfig = useAppConfig()
+const userStore = useUserStore()
 
-/** One link per settings page; Authentication's views are the tabs on its page. */
+/** One link per settings page; Authentication's views are the tabs on its page, offered while login is on. */
 const navItems = computed<NavigationMenuItem[]>(() => [
     {
         label: 'Profile',
@@ -12,12 +13,14 @@ const navItems = computed<NavigationMenuItem[]>(() => [
         to: '/settings/profile',
         active: route.path === '/settings/profile',
     },
-    {
-        label: 'Authentication',
-        icon: appConfig.icons.authentication,
-        to: '/settings/authentication',
-        active: route.path.startsWith('/settings/authentication'),
-    },
+    ...(userStore.loginEnabled
+        ? [{
+                label: 'Authentication',
+                icon: appConfig.icons.authentication,
+                to: '/settings/authentication',
+                active: route.path.startsWith('/settings/authentication'),
+            }]
+        : []),
 ])
 </script>
 

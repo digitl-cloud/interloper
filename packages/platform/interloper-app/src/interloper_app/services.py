@@ -15,7 +15,6 @@ from interloper_scheduler.services import scheduler_services
 from interloper_app.assets import SpaFallback, static_dir
 
 if TYPE_CHECKING:
-    from fastapi import APIRouter
     from interloper.catalog import Catalog
     from interloper_api.settings import ApiSettings
     from interloper_db import Store
@@ -53,7 +52,6 @@ class App:
         reaper: bool,
         port: int | None = None,
         spa: bool = True,
-        routers: Sequence[APIRouter] = (),
         dev_origins: Sequence[str] = (),
     ) -> App:
         """Compose the enabled services.
@@ -70,8 +68,6 @@ class App:
             port: The port the API binds; ``None`` binds ``server.port``.
             spa: Whether the API serves the built SPA too. ``interloper dev``
                 turns it off when the Nuxt dev server serves the app.
-            routers: Routes mounted on the API beside its own: ``interloper
-                dev``'s sign-in, which no other caller passes.
             dev_origins: The extension UIs' Vite dev servers the built page
                 imports from, under ``interloper dev``; none otherwise.
 
@@ -91,7 +87,6 @@ class App:
                 catalog=catalog,
                 port=port or api_settings.server.port,
                 spa=spa,
-                routers=routers,
                 dev_origins=dev_origins,
             )
         services.update(
@@ -119,7 +114,6 @@ class App:
         catalog: Catalog,
         port: int,
         spa: bool,
-        routers: Sequence[APIRouter],
         dev_origins: Sequence[str],
     ) -> ApiServer:
         """Build the API, serving the built SPA when asked.
@@ -130,15 +124,12 @@ class App:
             catalog: The catalog the routes describe.
             port: The port to bind.
             spa: Whether to serve the built SPA too.
-            routers: Routes mounted beside the API's own.
             dev_origins: The Vite dev servers the built page's import map names.
 
         Returns:
             The API server.
         """
         server = ApiServer.from_settings(settings, store=store, catalog=catalog, port=port)
-        for router in routers:
-            server.app.include_router(router)
         if spa:
             try:
                 directory = static_dir()

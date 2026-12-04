@@ -30,9 +30,10 @@ uv run interloper extension init
   `interloper-core` as a dependency;
 - `src/interloper_acme/extension.yaml` is the manifest: the extension's key (`acme`), its name and
   description, and later every part it declares;
-- `interloper.yaml` is the configuration every `interloper` command run in this directory reads,
-  with a key that encrypts what the local instance stores. It holds that key, so `init` adds it
-  to `.gitignore`. The local instance keeps its state in SQLite files in `.interloper/`, which
+- `interloper.yaml` is the configuration every `interloper` command run in this directory reads.
+  It turns login and encryption off, so the local instance needs no login provider and no key:
+  every request acts as its local developer, and what it stores is plaintext. It holds no secret:
+  commit it with the project. The local instance keeps its state in SQLite files in `.interloper/`, which
   ignores itself and which `interloper dev` offers to start afresh when a release changes the
   database ([Extensions](extensions.md#building-it-with-the-sdk)); add a `postgres` section to
   keep it in a Postgres you run instead.
@@ -69,16 +70,16 @@ as you like: the manifest names them, nothing else does.
 uv run interloper dev
 ```
 
-`dev` serves the project with the real app on `http://127.0.0.1:3000`, and prints a sign-in link
-it opens in your browser: it needs no login provider, signs in a local developer and lands on
-an organisation named after the project, where your extension's pages are in the sidebar. Keep
+`dev` serves the project with the real app on `http://127.0.0.1:3000`, and opens it in your
+browser on an organisation named after the project, where your extension's pages are in the
+sidebar; with login off, you are its local developer. Keep
 it running while you work:
 
 - an edit to a Python file, the manifest or `interloper.yaml` restarts the platform;
 - the UI comes from its own Vite dev server, built or not: a stylesheet edit applies in place and
   a `.vue` edit reloads the page.
 
-`--port` serves on another port, and `--no-browser` only prints the link. A source class
+`--port` serves on another port, and `--no-browser` only prints the address. A source class
 can join the catalog without an extension, from any module: `uv run interloper dev weather.OpenMeteo`.
 The collection can also come from files: an instance in a module (`uv run interloper dev
 weather.paris`), or the documents of a spec file (`uv run interloper dev -f collection.yaml`).

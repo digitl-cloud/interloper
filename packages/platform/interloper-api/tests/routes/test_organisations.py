@@ -10,6 +10,7 @@ for an org admin, a member with too low a role, a non-member and a super-admin.
 from __future__ import annotations
 
 import datetime as dt
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
@@ -21,9 +22,12 @@ from interloper.errors import ConfigError
 from interloper_db import ConflictError, NotFoundError, OrganisationQuery, Page, PageQuery
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
-from interloper_api.dependencies import get_caller, get_session_caller, get_settings, get_store
+from interloper_api.auth import Login
+from interloper_api.dependencies import get_caller, get_login, get_session_caller, get_settings, get_store
 from interloper_api.notifications import InvitationEmail
 from interloper_api.routes import organisations as organisations_module
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 _ORG_ID = uuid4()
 _OTHER_ORG_ID = uuid4()
@@ -258,6 +262,7 @@ def app(store: FakeStore, settings: SimpleNamespace) -> FastAPI:
     app.include_router(organisations_module.router)
     app.include_router(organisations_module.org_router, prefix=ORG_PREFIX)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[get_caller] = lambda: store.caller
     app.dependency_overrides[get_session_caller] = lambda: store.caller

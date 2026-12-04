@@ -11,8 +11,6 @@ from typing import Any
 import interloper_api.server
 import pytest
 import sqlalchemy
-from fastapi import APIRouter
-from fastapi.testclient import TestClient
 from interloper.catalog import Catalog
 from interloper.settings import ServerSettings
 from interloper_api.server import ApiServer
@@ -119,18 +117,15 @@ class TestFromSettings:
         assert isinstance(api, ApiServer)
         assert [middleware.cls for middleware in api.app.user_middleware] == [SpaFallback]
 
-    def test_interloper_dev_mounts_its_routes_and_names_its_dev_servers(
+    def test_interloper_dev_names_its_dev_servers(
         self, stub_roles: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
         (tmp_path / "index.html").write_text("<html>spa</html>")
         monkeypatch.setattr(services_module, "static_dir", lambda: tmp_path)
-        router = APIRouter()
-        router.add_api_route("/api/dev/ping", lambda: {"pong": True}, methods=["GET"])
 
-        api = _app(api=True, routers=[router], dev_origins=["http://127.0.0.1:5173"]).services["api"]
+        api = _app(api=True, dev_origins=["http://127.0.0.1:5173"]).services["api"]
 
         assert isinstance(api, ApiServer)
-        assert TestClient(api.app).get("/api/dev/ping").json() == {"pong": True}
         (middleware,) = api.app.user_middleware
         assert middleware.kwargs == {"directory": tmp_path, "dev_origins": ["http://127.0.0.1:5173"]}
 

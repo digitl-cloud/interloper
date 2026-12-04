@@ -82,6 +82,7 @@ from authlib.oauth2.rfc7591 import ClientRegistrationEndpoint, InvalidRedirectUR
 from authlib.oauth2.rfc7636 import CodeChallenge
 from authlib.oauth2.rfc8414 import AuthorizationServerMetadata
 from cryptography.fernet import Fernet, InvalidToken
+from interloper.settings import LOOPBACK_HOSTS
 from interloper_db import (
     Audience,
     AuthorizationCode,
@@ -126,8 +127,6 @@ GRANT_TYPES = ["authorization_code", "refresh_token"]
 PRIVATE_USE_SCHEMES = frozenset({"cursor", "vscode", "vscode-insiders", "windsurf"})
 
 CLIENT_NAME_MAX_LENGTH = 100
-
-LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 CLIENT_METADATA_MAX_BYTES = 5 * 1024
 

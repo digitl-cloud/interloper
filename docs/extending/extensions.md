@@ -475,9 +475,9 @@ path in a fresh project against the SDK packed as npm publishes it, as CI does.
 
 Such an extension runs inside the real app with `uv run interloper dev`, from its project. It
 serves the platform on `127.0.0.1:3000` (`--port` to change it), its state in `.interloper/` or
-a configured Postgres, and prints a sign-in link that needs no login provider: it signs in a
-local developer, super-admin of an organisation named after the project, and lands on that
-organisation. The UI comes from its Vite dev server, built or not: a stylesheet edit
+a configured Postgres, and opens the app on an organisation named after the project. The
+project's `interloper.yaml` turns login and encryption off, so it needs no login provider and no
+key: every request acts as the local developer, super-admin of that organisation. The UI comes from its Vite dev server, built or not: a stylesheet edit
 applies in place, a `.vue` edit reloads the page, and an edit to a Python file, the manifest or
 `interloper.yaml` restarts the platform. Class paths given as arguments join the catalog, so a
 plain project serves its sources the same way (`uv run interloper dev weather.OpenMeteo`).

@@ -12,6 +12,8 @@ export const useUserStore = defineStore('user', () => {
     const authenticated = computed(() => !!user.value)
     const isSuperAdmin = computed(() => !!user.value?.is_super_admin)
     const agentAvailable = computed(() => !!user.value?.features?.agent)
+    // Off, every caller acts as the local developer: there is no signing in or out.
+    const loginEnabled = computed(() => !!user.value?.features?.login)
 
     /**********************
      * Actions
@@ -65,6 +67,7 @@ export const useUserStore = defineStore('user', () => {
         authenticated,
         isSuperAdmin,
         agentAvailable,
+        loginEnabled,
         findProfile,
         requireProfile,
         fetchMe,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from unittest import mock
 from uuid import uuid4
 
@@ -14,8 +15,11 @@ from fastapi.testclient import TestClient
 from interloper.errors import ConnectionCheckError
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
-from interloper_api.dependencies import get_catalog, get_store, require_editor, require_viewer
+from interloper_api.auth import Login
+from interloper_api.dependencies import get_catalog, get_login, get_store, require_editor, require_viewer
 from interloper_api.routes import catalog as catalog_module
+
+_LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
 
 _BASE_URL = f"http://testserver/organisations/{uuid4()}"
 _ACCOUNTS_URL = "https://ads.example.com/accounts"
@@ -61,6 +65,7 @@ def _app() -> FastAPI:
     install_error_handlers(app)
     app.include_router(catalog_module.org_router, prefix=ORG_PREFIX)
     app.dependency_overrides[get_store] = lambda: None
+    app.dependency_overrides[get_login] = lambda: _LOGIN
     app.dependency_overrides[get_catalog] = lambda: il.Catalog(components={})
     return app
 

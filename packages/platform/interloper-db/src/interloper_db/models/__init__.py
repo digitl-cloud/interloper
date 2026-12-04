@@ -37,6 +37,7 @@ from interloper_db.models.runs import (
     Partition,
     Run,
     RunStatus,
+    RunToken,
 )
 from interloper_db.models.tokens import Audience, Token, TokenKind
 
@@ -64,6 +65,7 @@ __all__ = [
     "Role",
     "Run",
     "RunStatus",
+    "RunToken",
     "Token",
     "TokenKind",
     "Usage",

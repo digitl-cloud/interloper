@@ -1,4 +1,4 @@
-"""``interloper dev``: serve the project in the current directory with the real app, signed in, reloading on edits.
+"""``interloper dev``: serve the project in the current directory with the real app, reloading on edits.
 
 One command for every local case: classes in a plain project, an extension
 with its routes and UI, the platform itself. What the project holds is
@@ -33,7 +33,7 @@ logger = logging.getLogger(__name__)
 
 
 class DevCommand(Command):
-    """Serve the project in this directory on 127.0.0.1, signed in, restarting on edits.
+    """Serve the project in this directory on 127.0.0.1, restarting on edits.
 
     When the project holds the app's own source (the platform's repository),
     the app is served from the Nuxt dev server, with hot reload. Classes
@@ -44,9 +44,11 @@ class DevCommand(Command):
     project holds are served from source, their UIs from their Vite dev
     servers. With --run, each job the files declare fires once when dev starts.
     The platform restarts when a Python file, a manifest, a spec file
-    or interloper.yaml changes; open the printed link to sign in. Its state is
-    kept in SQLite files in .interloper/, unless interloper.yaml or the
-    environment configures a Postgres.
+    or interloper.yaml changes. The app opens on the project's organisation,
+    which the local developer administers; with login off in interloper.yaml,
+    every request acts as that developer. Its state is kept in SQLite files in
+    .interloper/, unless interloper.yaml or the environment configures a
+    Postgres.
     """
 
     def add_arguments(self, parser: argparse.ArgumentParser) -> None:
@@ -78,7 +80,7 @@ class DevCommand(Command):
         )
         parser.add_argument("--port", type=int, default=None, help="Port on 127.0.0.1 (default: server.port, 3000)")
         parser.add_argument(
-            "--no-browser", action="store_true", default=False, help="Print the sign-in link without opening it"
+            "--no-browser", action="store_true", default=False, help="Print the app's address without opening it"
         )
         parser.add_argument(
             "-v",
@@ -102,7 +104,6 @@ class DevCommand(Command):
         from interloper.settings import LogSettings
 
         from interloper_app.dev.platform import Platform, PlatformSpec
-        from interloper_app.dev.signin import SignIn
 
         if sys.platform == "win32":
             raise SystemExit("Error: interloper dev runs on macOS and Linux; on Windows, run it inside WSL.")
@@ -125,7 +126,6 @@ class DevCommand(Command):
             for extension in extensions
             if (directory := extension.ui_directory) is not None
         ]
-        sign_in = SignIn.generate(project.name)
         app_source = project.app_source
         nuxt = None
         api_port = port
@@ -141,7 +141,7 @@ class DevCommand(Command):
                 root=str(project.root),
                 targets=args.targets,
                 files=[str(file) for file in files],
-                sign_in=sign_in,
+                organisation=project.name,
                 verbose=args.verbose,
                 run=args.run,
             )
@@ -155,7 +155,7 @@ class DevCommand(Command):
             if nuxt is not None:
                 nuxt.ui_entries = platform.spec.ui_entries
                 nuxt.start()
-            self._serve(project, platform, nuxt, uis, link=sign_in.link(port.number), browser=not args.no_browser)
+            self._serve(project, platform, nuxt, uis, browser=not args.no_browser)
         except KeyboardInterrupt:
             logger.info("Stopping")
         finally:
@@ -201,7 +201,6 @@ class DevCommand(Command):
         nuxt: NuxtServer | None,
         uis: list[ViteServer],
         *,
-        link: str,
         browser: bool,
     ) -> None:
         """Run the platform, then restart it on every watched edit, until interrupted.
@@ -219,15 +218,14 @@ class DevCommand(Command):
             uis: The Vite servers of the held UIs, kept in step with the
                 manifests: a UI added or removed while ``dev`` runs starts or
                 stops its server.
-            link: The sign-in link.
-            browser: Whether to open the link once the platform first answers.
+            browser: Whether to open the app once the platform first answers.
 
         Raises:
             SystemExit: When the Nuxt dev server stops.
         """
         logger.debug("Serving %s from %s", project.name, project.root)
         platform.start()
-        browser = cls._announce(platform, link, browser=browser)
+        browser = cls._announce(platform, browser=browser)
         for changes in watch(*project.watched, watch_filter=project.watches, yield_on_timeout=True, rust_timeout=2000):
             if nuxt is not None and not nuxt.running:
                 raise SystemExit("Error: the app's Nuxt dev server stopped (see its output above).")
@@ -238,7 +236,7 @@ class DevCommand(Command):
             if any(Path(path).name == MANIFEST for _, path in changes):
                 cls._refresh_uis(project, platform, nuxt, uis)
             platform.restart()
-            browser = cls._announce(platform, link, browser=browser)
+            browser = cls._announce(platform, browser=browser)
 
     @staticmethod
     def _refresh_uis(project: DevProject, platform: Platform, nuxt: NuxtServer | None, uis: list[ViteServer]) -> None:
@@ -285,16 +283,15 @@ class DevCommand(Command):
             nuxt.start()
 
     @staticmethod
-    def _announce(platform: Platform, link: str, *, browser: bool) -> bool:
-        """Wait for the platform to answer, and open the sign-in link the first time.
+    def _announce(platform: Platform, *, browser: bool) -> bool:
+        """Wait for the platform to answer, and open the app the first time.
 
-        The platform logs the ready line, with the link; a platform that does
-        not answer is an error line here.
+        The platform logs the ready line, with the app's address; a platform
+        that does not answer is an error line here.
 
         Args:
             platform: The platform process.
-            link: The sign-in link.
-            browser: Whether the link is still to be opened.
+            browser: Whether the app is still to be opened.
 
         Returns:
             Whether it is still to be opened: until the platform first answers.
@@ -303,5 +300,5 @@ class DevCommand(Command):
             logger.error("The platform did not start: fix the error above and save to restart.")
             return browser
         if browser:
-            webbrowser.open(link)
+            webbrowser.open(platform.spec.app_url)
         return False

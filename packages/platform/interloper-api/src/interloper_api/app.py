@@ -24,7 +24,7 @@ from interloper_db import (
 )
 from starlette.concurrency import run_in_threadpool
 
-from interloper_api.auth import Login
+from interloper_api.auth import Login, NetworkBoundary
 from interloper_api.dependencies import State, require_viewer, share_read_session
 from interloper_api.oauth import AuthorizationServer, CrossOriginMiddleware
 from interloper_api.requests import RequestLog
@@ -196,7 +196,9 @@ def create_app(
 
     The routes the installed packages declare mount under
     ``/api/organisations/{org_id}/ext/<name>``, their UI bundles under
-    ``/api/ext/<name>/ui/<digest>``. A read request's store calls share one
+    ``/api/ext/<name>/ui/<digest>``. With login off, every caller acts as the
+    local developer and :class:`NetworkBoundary` guards the application. A
+    read request's store calls share one
     database session (:mod:`~interloper_api.dependencies.database`). On
     startup the application promotes the configured super-admins and starts
     the realtime listener.
@@ -236,8 +238,10 @@ def create_app(
     # Added last, so it answers a client-facing endpoint's preflight before the policy above can refuse it.
     app.add_middleware(CrossOriginMiddleware)
     app.add_middleware(RequestLog)
-    login = _login(settings)
-    if login is not None:
+    login = Login.from_settings(settings)
+    if login is None:
+        app.add_middleware(NetworkBoundary, server=settings.server)
+    else:
         login.install(app)
 
     api = APIRouter(prefix="/api")
@@ -354,12 +358,12 @@ def _state(
             the agent routes are not mounted; recorded as a feature flag and
             in the admin config snapshot.
         login: The sign-in providers offered, already installed on the
-            app, or ``None``.
+            app, or ``None`` while login is off; recorded as a feature flag.
 
     Returns:
         The state.
     """
-    features = {"agent": agent_model is not None}
+    features = {"agent": agent_model is not None, "login": login is not None}
     agent = None
     if agent_model is not None:
         from interloper_agent.agent import build_agent
@@ -372,42 +376,25 @@ def _state(
         admin_config=admin.AdminConfigResponse.from_declared(features=features, catalog=catalog),
         agent=agent,
         features=features,
-        authorization_server=_authorization_server(store, settings),
+        authorization_server=_authorization_server(store, settings, login),
         login=login,
     )
 
 
-def _login(settings: ApiSettings) -> Login | None:
-    """Offer the sign-in providers the deployment configures, when it can run a login.
-
-    Args:
-        settings: The API's settings.
-
-    Returns:
-        The login, or ``None`` without a configured provider or without an
-        encryption key (which signs the cookie a login keeps between its two
-        legs).
-    """
-    login = Login.from_settings(settings)
-    if login is None and not settings.encryption.key:
-        logger.warning("Sign-in unavailable: INTERLOPER_ENCRYPTION_KEY is not configured.")
-    return login
-
-
-def _authorization_server(store: Store, settings: ApiSettings) -> AuthorizationServer | None:
+def _authorization_server(store: Store, settings: ApiSettings, login: Login | None) -> AuthorizationServer | None:
     """Build the OAuth authorization server, when the deployment can run one.
 
     Args:
         store: The ``Store`` instance.
         settings: The API's settings.
+        login: The login, ``None`` while login is off: nobody can then grant
+            an app access.
 
     Returns:
-        The server, or ``None`` without an encryption key (which seals the
-        authorization request while the user decides), or when the issuer is
+        The server, or ``None`` while login is off, or when the issuer is
         refused (plain http on a non-loopback host).
     """
-    if not settings.encryption.key:
-        logger.warning("OAuth authorization server not mounted: INTERLOPER_ENCRYPTION_KEY is not configured.")
+    if login is None:
         return None
     try:
         return AuthorizationServer.from_settings(store, settings)

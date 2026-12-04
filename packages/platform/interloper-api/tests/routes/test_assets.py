@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from interloper.errors import ConfigError
 from interloper_db import ComponentDriftError
-from interloper_db.models import Organisation, Profile, Token
+from interloper_db.models import Organisation, Profile
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
 from interloper_api.dependencies import CallerCredential, OrgScope, get_org_scope, get_store
@@ -78,7 +78,7 @@ class AssetStore:
         """
         if self.role is None:
             raise HTTPException(status_code=404, detail=f"Organisation {org_id} not found")
-        caller = CallerCredential(user=cast(Profile, SimpleNamespace(id=uuid4())), token=cast(Token, SimpleNamespace()))
+        caller = CallerCredential(user=cast(Profile, SimpleNamespace(id=uuid4())))
         return OrgScope(credential=caller, organisation=cast(Organisation, SimpleNamespace(id=org_id)), role=self.role)
 
     def _get(self, component_id: UUID) -> Any:

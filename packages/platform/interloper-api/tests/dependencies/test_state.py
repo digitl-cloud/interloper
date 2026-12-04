@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from datetime import timedelta
 from typing import Annotated, Any
 
 import pytest
@@ -25,7 +26,7 @@ from interloper_api.dependencies import (
     get_store,
 )
 
-_LOGIN_SESSION: dict[str, Any] = {"encryption_key": "key", "cookie_secure": False}
+_LOGIN_SESSION: dict[str, Any] = {"encryption_key": "key", "cookie_secure": False, "session_expiry": timedelta(days=1)}
 
 
 def _client(state: State) -> TestClient:
@@ -141,11 +142,11 @@ class TestMissingSlots:
         assert response.status_code == 404
         assert response.json()["detail"] == "Unknown sign-in provider 'google'"
 
-    def test_a_missing_login_offers_nothing_to_routes_that_need_one(self, app_state: State) -> None:
+    def test_login_off_offers_nothing_to_routes_that_need_one(self, app_state: State) -> None:
         response = _client(app_state).get("/offered-login")
 
         assert response.status_code == 404
-        assert response.json()["detail"] == "This deployment offers no sign-in"
+        assert response.json()["detail"] == "Login is off on this deployment"
 
     def test_a_provider_the_login_does_not_offer_is_a_404(self, app_state: State) -> None:
         login = Login([GoogleProvider(client_id="cid", client_secret="s", public_url="https://app")], **_LOGIN_SESSION)

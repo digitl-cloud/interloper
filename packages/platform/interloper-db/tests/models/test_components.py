@@ -56,19 +56,20 @@ class TestConfigPayload:
         assert (row.data, row.encrypted, row.config) == (stored, stored.startswith(b"ENC:"), None)
         assert row.read_config(_fake_decrypt) == {"a": 1}
 
-    @pytest.mark.parametrize("encrypted", [None, True])
-    def test_a_sensitive_payload_never_falls_back_to_plaintext(self, encrypted: bool | None):
+    @pytest.mark.parametrize("encrypted", [None, False])
+    def test_with_encryption_off_a_sensitive_payload_is_stored_in_plaintext(self, encrypted: bool | None):
         row = Component(org_id=_ORG, kind="connection", key="shop_connection")
 
-        with pytest.raises(ConfigError, match="INTERLOPER_ENCRYPTION_KEY"):
-            row.write_config({"a": 1}, encrypt=None, encrypted=encrypted)
+        row.write_config({"a": 1}, encrypt=None, encrypted=encrypted)
 
-    def test_an_opted_out_payload_needs_no_key(self):
-        row = Component(org_id=_ORG, kind="connection", key="shop_connection")
-
-        row.write_config({"a": 1}, encrypt=None, encrypted=False)
-
+        assert (row.data, row.encrypted) == (b'{"a": 1}', False)
         assert row.read_config(None) == {"a": 1}
+
+    def test_with_encryption_off_asking_for_an_encrypted_payload_is_refused(self):
+        row = Component(org_id=_ORG, kind="connection", key="shop_connection")
+
+        with pytest.raises(ConfigError, match=r"encryption is off \(encryption\.enabled\)"):
+            row.write_config({"a": 1}, encrypt=None, encrypted=True)
 
     def test_any_other_kind_is_stored_in_plain_config(self):
         row = Component(org_id=_ORG, kind="source", key="demo_source")
@@ -80,11 +81,11 @@ class TestConfigPayload:
     def test_no_payload_reads_empty(self):
         assert Component(org_id=_ORG, kind="connection", key="shop_connection").read_config(None) == {}
 
-    def test_an_encrypted_payload_without_a_key_is_an_actionable_error(self):
+    def test_an_encrypted_payload_read_with_encryption_off_is_an_actionable_error(self):
         row = Component(org_id=_ORG, kind="connection", key="shop_connection")
         row.write_config({"a": 1}, encrypt=_fake_encrypt, encrypted=None)
 
-        with pytest.raises(HydrationError, match="INTERLOPER_ENCRYPTION_KEY is not configured"):
+        with pytest.raises(HydrationError, match=r"encrypted but encryption is off \(encryption\.enabled\)"):
             row.read_config(None)
 
     def test_a_payload_the_key_cannot_decrypt_is_an_actionable_error(self):

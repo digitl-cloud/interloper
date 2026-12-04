@@ -1,5 +1,8 @@
 # The local instance's configuration, read by every interloper command run in this directory.
 # interloper dev keeps the instance's state in .interloper/; add a postgres section to keep it in a Postgres you run.
-# The key encrypts what the instance stores, so this file stays out of git.
+# Login and encryption are off: whoever reaches the instance acts as its local developer, and what it stores is
+# plaintext. A deployment leaves both on, its key in INTERLOPER_ENCRYPTION_KEY.
+auth:
+  enabled: false
 encryption:
-  key: "$key"
+  enabled: false

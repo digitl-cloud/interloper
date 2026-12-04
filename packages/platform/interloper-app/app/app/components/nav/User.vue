@@ -38,12 +38,15 @@ const items = computed<DropdownMenuItem[][]>(() => {
             icon: colorMode.value === 'dark' ? appConfig.ui.icons.light : appConfig.ui.icons.dark,
             onSelect: toggleColorMode,
         }],
-        [{
+    ]
+
+    if (userStore.loginEnabled) {
+        groups.push([{
             label: 'Sign out',
             icon: appConfig.icons.signOut,
             onSelect: () => userStore.signOut(),
-        }],
-    ]
+        }])
+    }
 
     if (appVersion) groups.push([{ label: `Interloper v${appVersion}`, type: 'label', class: 'text-xs font-normal text-dimmed' }])
 

@@ -28,7 +28,8 @@ HTTPRoute hostnames: {{ join ", " .Values.httpRoute.hostnames }}
 
 {{- if and (not .Values.secrets.existingSecret) (not .Values.secrets.encryptionKey) }}
 
-⚠  No secrets.encryptionKey set — resource data will NOT be encrypted at rest.
+⚠  No secrets.encryptionKey set: the api, scheduler and mcp refuse to start while login or encryption is on,
+   unless INTERLOPER_ENCRYPTION_KEY reaches them through extraEnv.
    Generate one and re-apply:   openssl rand -base64 32
 {{- end }}
 

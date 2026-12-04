@@ -4,11 +4,13 @@ Regenerates the images under `docs/assets/ui/` from a throwaway database, so the
 the documentation can follow UI changes.
 
 ```sh
-# 1. Throwaway database, seeded, plus the demo content and a session token
+# 1. Throwaway database, seeded, plus the demo content and a session token; login and encryption
+#    on, as a deployment has them (the root interloper.yaml turns both off)
 export INTERLOPER_POSTGRES_HOST=localhost INTERLOPER_POSTGRES_PORT=5432 \
        INTERLOPER_POSTGRES_USER=postgres INTERLOPER_POSTGRES_PASSWORD=postgres \
        INTERLOPER_POSTGRES_DATABASE=interloper_docs INTERLOPER_LAUNCHER_TYPE=in_process \
-       INTERLOPER_RUNNER_TYPE=async INTERLOPER_ENCRYPTION_KEY=docs-throwaway-key
+       INTERLOPER_RUNNER_TYPE=async INTERLOPER_AUTH_ENABLED=true INTERLOPER_ENCRYPTION_ENABLED=true \
+       INTERLOPER_ENCRYPTION_KEY=docs-throwaway-key
 uv run interloper db reset --yes
 uv run python dev/seed.py
 

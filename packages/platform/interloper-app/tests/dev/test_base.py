@@ -105,8 +105,8 @@ def test_it_serves_the_project_then_stops_everything(project: DevProject, served
     (spec,) = built
     assert (spec.port, spec.parent, spec.targets) == (3100, os.getpid(), ["weather.OpenMeteo"])
     assert (spec.root, spec.files) == (str(project.root), [])
-    assert spec.sign_in.organisation == "Weather"
-    assert opened == [spec.sign_in.link(3100)]
+    assert spec.organisation == "Weather"
+    assert opened == [spec.app_url]
     platform.start.assert_called_once_with()
     platform.stop.assert_called_once_with()
 
@@ -290,7 +290,7 @@ def test_the_repository_serves_the_app_from_nuxt_in_front_of_the_api(
     (spec,) = built
     assert (spec.port, spec.spa, spec.public_url) == (45678, False, "http://127.0.0.1:3100")
     assert made == [{"directory": tmp_path / "app", "port": Port(3100), "api_port": Port(45678), "ui_entries": {}}]
-    assert opened == [spec.sign_in.link(3100)]
+    assert opened == [spec.app_url]
     nuxt.start.assert_called_once_with()
     nuxt.stop.assert_called_once_with()
 

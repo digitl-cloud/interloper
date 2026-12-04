@@ -105,8 +105,8 @@ class DeleteImpactResponse(BaseModel):
 class ComponentCreateRequest(BaseModel):
     """Request body for creating a component of any kind.
 
-    ``encrypted`` applies to secret kinds only: None encrypts whenever an
-    encryption key is configured, an explicit bool forces it on or off.
+    ``encrypted`` applies to secret kinds only: None encrypts while
+    encryption is on, an explicit bool forces it on or off.
     ``children`` applies to source kinds only and names the child asset keys
     to enable (None enables all of them). Every relation name listed in
     ``relations`` is replaced wholesale, so an empty list clears that name.

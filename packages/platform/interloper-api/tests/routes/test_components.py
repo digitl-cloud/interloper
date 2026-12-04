@@ -26,7 +26,6 @@ from interloper_db import (
     Page,
     Profile,
     Store,
-    Token,
 )
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
@@ -223,7 +222,7 @@ def _scope(org_id: UUID, role: str | None) -> OrgScope:
     """
     if role is None:
         raise HTTPException(status_code=404, detail=f"Organisation {org_id} not found")
-    caller = CallerCredential(user=cast(Profile, SimpleNamespace(id=_USER_ID)), token=cast(Token, SimpleNamespace()))
+    caller = CallerCredential(user=cast(Profile, SimpleNamespace(id=_USER_ID)))
     return OrgScope(credential=caller, organisation=cast(Organisation, SimpleNamespace(id=org_id)), role=role)
 
 
