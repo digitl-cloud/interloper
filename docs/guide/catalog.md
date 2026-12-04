@@ -29,8 +29,9 @@ everything installed.
 
 **Dependencies come along.** Enabling a source pulls in the target class of every relation it
 declares and, through its assets, theirs, transitively. A catalog therefore never carries a
-relation whose target class it cannot resolve. Framework components (`cron_job`, `trigger_hook`,
-`webhook_hook`) are present in every catalog.
+relation whose target class it cannot resolve. The framework's jobs and hooks (`cron_job`,
+`trigger_hook`, `webhook_hook`) are present in every catalog; its `csv_destination` is enabled like
+any other component.
 
 Paths that fail to import are skipped with a warning. A component whose kind has no registered
 anchor raises `ConfigError`; see [Extensions & registries](../extending/extensions.md).

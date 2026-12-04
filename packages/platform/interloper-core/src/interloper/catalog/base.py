@@ -7,8 +7,8 @@ manifests, and nothing else:
   (read by `interloper.KINDS`).
 - ``components``: what component classes exist, every concrete component an
   installed package provides, framework classes included (core declares its
-  cron job and hooks here, the same way ``interloper-assets`` declares its
-  connectors). An entry names a component class, or a module whose public
+  cron job, hooks and CSV destination here, the same way
+  ``interloper-assets`` declares its connectors). An entry names a component class, or a module whose public
   component classes are all declared. One entry that fails to import is
   skipped and recorded, never failing the catalog.
 
@@ -45,6 +45,8 @@ from pydantic import BaseModel, Field
 
 from interloper.component import KINDS, Component, ComponentDefinition, Relation
 from interloper.errors import ConfigError
+from interloper.hook.base import Hook
+from interloper.job.base import Job
 from interloper.registry import Registry
 from interloper.settings import CatalogSettings
 from interloper.source.base import Source, SourceDefinition
@@ -356,15 +358,18 @@ class Catalog(BaseModel):
     @classmethod
     @cache
     def _framework_definitions(cls) -> dict[str, ComponentDefinition]:
-        """Definitions of the framework's own declared components (cached).
+        """Definitions of the framework's own jobs and hooks (cached).
 
-        The framework is the ``interloper`` package: its declarations (jobs,
-        hooks) are infrastructure every deployment runs on, not content a
-        deployment curates, so they are present in every catalog.
+        The framework is the ``interloper`` package: its jobs and hooks are
+        infrastructure every deployment runs on, not content a deployment
+        curates, so they are present in every catalog. Anything else it
+        declares, such as the CSV destination, is content like any package's.
 
         Returns:
             Mapping from component key to definition.
         """
         return cls._definitions_from(
-            component for component in cls._declared_classes() if component.__module__.partition(".")[0] == "interloper"
+            component
+            for component in cls._declared_classes()
+            if component.__module__.partition(".")[0] == "interloper" and issubclass(component, (Job, Hook))
         )
