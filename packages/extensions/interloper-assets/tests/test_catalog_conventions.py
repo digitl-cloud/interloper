@@ -269,3 +269,11 @@ def test_every_star_schema_is_discriminated_like_the_platform_it_reads():
         field = sources[platform].discriminator_field()
         assert field is not None and star.discriminator_field() == field, star.__name__
         assert star.model_fields[field].default is None, star.__name__
+
+
+def test_every_star_schema_is_grouped_under_the_platform_it_reads():
+    stars = [source for source in _catalog_sources() if source.__name__.endswith("StarSchema")]
+    assert len(stars) == 7
+    for star in stars:
+        (platform,) = star.relations[il.UPSTREAM].keys
+        assert star.definition().group == platform, star.__name__
