@@ -2,6 +2,57 @@
 
 <!-- version list -->
 
+## v0.150.0 (2026-12-04)
+
+### Bug Fixes
+
+- **app**: An extension's utilities rank below the app's
+  ([`7d61f08`](https://github.com/digitl-cloud/interloper/commit/7d61f08fb77d0f217eb5e3ec4e4620e44a980f60))
+
+- **app**: Interloper dev signs in on the organisation, not an extension's page
+  ([`89cafd8`](https://github.com/digitl-cloud/interloper/commit/89cafd811e20ffc2f4d674ee24e311e2d843131c))
+
+### Chores
+
+- Add a review-slop skill for a branch's Python
+  ([`bab9d13`](https://github.com/digitl-cloud/interloper/commit/bab9d137f16ce0097b4db3df13049cb8d00560e2))
+
+- Run the repository with interloper dev alone
+  ([`ff9995e`](https://github.com/digitl-cloud/interloper/commit/ff9995efb518b0a20551254bee590643cf892554))
+
+### Documentation
+
+- A star schema's group names its platform, which cross-platform sources stamp
+  ([`a4c6839`](https://github.com/digitl-cloud/interloper/commit/a4c6839b89037fc0f648279280d19427fb16e193))
+
+### Features
+
+- Settings turn login and encryption off, and interloper dev runs on them
+  ([`a030e11`](https://github.com/digitl-cloud/interloper/commit/a030e11e7ae1649f2ee85ae20c5e1ee053df4292))
+
+- **app**: An extension's UI builds against the checkout's SDK in interloper dev
+  ([`9f5dee0`](https://github.com/digitl-cloud/interloper/commit/9f5dee0cef32593ea99b1a52d996f1d6b442c5fd))
+
+- **app**: Asset UI actions in the modal's header, beside a References switch
+  ([`e508917`](https://github.com/digitl-cloud/interloper/commit/e5089174acd0f9c10868d44facf56326a1cac1aa))
+
+- **app**: Interloper dev --run fires each declared job once at start
+  ([`3acd490`](https://github.com/digitl-cloud/interloper/commit/3acd4905bfc77fc1804f171c68ebf619ee61b60f))
+
+- **app**: Interloper dev serves the app from an editable platform checkout
+  ([`9a2f217`](https://github.com/digitl-cloud/interloper/commit/9a2f217187b86d244d90a5acbfefc4ebd47625ab))
+
+- **core**: The CSV destination is content, enabled like any other component
+  ([`cc550ef`](https://github.com/digitl-cloud/interloper/commit/cc550efb71d05aed383bf06787eb05fdff51ae31))
+
+### Breaking Changes
+
+- Login and encryption are on by default and need INTERLOPER_ENCRYPTION_KEY: the api, the scheduler
+  and the mcp server no longer start without it. The auth settings section moves to interloper-db
+  (interloper_db.settings.AuthSettings). The release invalidates the tokens of runs in flight, so
+  deploy it while no run executes.
+
+
 ## v0.149.0 (2026-12-01)
 
 ### Bug Fixes

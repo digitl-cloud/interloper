@@ -3,7 +3,7 @@
 # ###############
 [project]
 name = "interloper-core"
-version = "0.149.0"
+version = "0.150.0"
 description = "Interloper"
 authors = [{ name = "Guillaume Onfroy", email = "guillaume@digitlcloud.com" }]
 readme = "README.md"
