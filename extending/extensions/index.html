@@ -3128,6 +3128,13 @@ environment references), since nothing made in the app joins a collection served
 partitioned assets backfills its trailing window), so the app opens on its runs; a restart after
 an edit fires nothing. Without them, <code>dev</code> serves the collection you build in the app.
 <code>uv run interloper run weather.paris</code> runs the same instance in the terminal, recording nothing.</p>
+<p>To try an extension against platform code that is not released yet, run <code>dev</code> against a
+checkout of the platform:
+<code>uv run --with-editable &lt;checkout&gt;/packages/platform/interloper-app interloper dev</code>. uv installs
+the checkout's platform packages editable over the project's, leaving its lock alone, and <code>dev</code>
+holds every package installed editable, wherever it is: an edit in the checkout restarts the
+platform as one in the project does, and the app is served from the checkout's Nuxt source with
+hot reload (installing its dependencies with pnpm on first use).</p>
 <p>The SQLite files in <code>.interloper/</code> are never migrated. When a release needs another revision than
 a file is at, <code>dev</code> names the file and both revisions and offers to delete it and start afresh,
 losing the components made in the app and the run history; what the files or targets declare is
