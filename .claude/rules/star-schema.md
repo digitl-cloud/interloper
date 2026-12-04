@@ -6,7 +6,7 @@ A star schema is the platform's **public contract**: Looker, LEA, the cross-plat
 
 ## 1. Every platform publishes the same views
 
-A platform's star schema source (`<platform>/star_schema/`, key `<platform>_star_schema`, `dataset=<platform>`) publishes:
+A platform's star schema source (`<platform>/star_schema/`, key `<platform>_star_schema`, `group=<platform>`, `dataset=<platform>`) publishes:
 
 - **`fact_campaign_performance`** — required. One row per campaign and day.
 - **`dim_accounts`** — required. One row per account.
@@ -15,9 +15,9 @@ A platform's star schema source (`<platform>/star_schema/`, key `<platform>_star
 - **`dim_ads`** — where the platform has ads. One row per ad.
 - **`fact_<grain>_performance`** — optional, at most one, at the platform's native finer grain (`fact_ad_performance` on Facebook with its placement breakdown, `fact_ad_group_performance` on The Trade Desk). It serves platform-internal analysis only.
 
-Every star source is discriminated like the platform it reads, by an optional field of the same name (`account_id` on Facebook, Bing and Snapchat, `advertiser_id` on TikTok and Criteo, `profile_id` on Amazon, `partner_id` on The Trade Desk): unset, its views carry the names above; set, they are `<view>__<value>`, like the raw tables, so several instances of one platform's star (each narrowed to its own accounts, rule 7) share the dataset. `tests/test_catalog_conventions.py` checks the field matches the platform's.
+Every star source is discriminated like the platform it reads, by an optional field of the same name (`account_id` on Facebook, Bing and Snapchat, `advertiser_id` on TikTok and Criteo, `profile_id` on Amazon, `partner_id` on The Trade Desk): unset, its views carry the names above; set, they are `<view>__<value>`, like the raw tables, so several instances of one platform's star (each narrowed to its own accounts, rule 7) share the dataset. `tests/test_catalog_conventions.py` checks the field, and the `group`, match the platform's.
 
-Cross-platform sources (`campaign/`) bind `*.fact_campaign_performance`, `*.dim_campaigns` and `*.dim_accounts`, never the finer fact, and read columns by the names below. They stamp the platform themselves, from the upstream's source key; a platform's views carry no `platform` column. A column one platform does not publish is absent from its view, so the cross-platform source that needs it states in its own code what stands in for it on that platform (`NULL`, or another measure), per upstream. A consumer that guesses a column name (`_first(row, "campaign_name", "name", ...)`) is a contract violation, not a convenience. A consumer reading several instances of one platform's star binds the ones it reads as its upstream sources (rule 7): it otherwise reads them all, and instances over overlapping accounts count those twice.
+Cross-platform sources (`campaign/`) bind `*.fact_campaign_performance`, `*.dim_campaigns` and `*.dim_accounts`, never the finer fact, and read columns by the names below. They stamp each row's platform themselves, as a `platform` column holding the `group` of the star schema it came from (`facebook_ads`), never the star schema's own key; a platform's views carry no `platform` column. A column one platform does not publish is absent from its view, so the cross-platform source that needs it states in its own code what stands in for it on that platform (`NULL`, or another measure), per upstream. A consumer that guesses a column name (`_first(row, "campaign_name", "name", ...)`) is a contract violation, not a convenience. A consumer reading several instances of one platform's star binds the ones it reads as its upstream sources (rule 7): it otherwise reads them all, and instances over overlapping accounts count those twice.
 
 ## 2. Each platform publishes what it fills, under one vocabulary
 
