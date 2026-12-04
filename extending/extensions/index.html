@@ -3124,8 +3124,10 @@ components as they are: an edit updates a component in place, its id and run his
 a spec component an <code>id</code> to keep them across a reordering of the file), and a component the
 files stop declaring is deleted. The files hold everything, credentials included (as
 environment references), since nothing made in the app joins a collection served from files.
-Without them, <code>dev</code> serves the collection you build in the app. <code>uv run interloper run
-weather.paris</code> runs the same instance in the terminal.</p>
+<code>--run</code> fires each job they declare once when <code>dev</code> starts, as its schedule would (a job over
+partitioned assets backfills its trailing window), so the app opens on its runs; a restart after
+an edit fires nothing. Without them, <code>dev</code> serves the collection you build in the app.
+<code>uv run interloper run weather.paris</code> runs the same instance in the terminal, recording nothing.</p>
 <p>The SQLite files in <code>.interloper/</code> are never migrated. When a release needs another revision than
 a file is at, <code>dev</code> names the file and both revisions and offers to delete it and start afresh,
 losing the components made in the app and the run history; what the files or targets declare is

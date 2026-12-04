@@ -2820,7 +2820,8 @@ files passed with -f, put dev in file mode: the collection is served from
 them alone, read-only in the app, from a database of its own; without
 them, the collection is the one made in the app. The extensions the
 project holds are served from source, their UIs from their Vite dev
-servers. The platform restarts when a Python file, a manifest, a spec file
+servers. With --run, each job the files declare fires once when dev starts.
+The platform restarts when a Python file, a manifest, a spec file
 or interloper.yaml changes; open the printed link to sign in. Its state is
 kept in SQLite files in .interloper/, unless interloper.yaml or the
 environment configures a Postgres.</p>
@@ -2839,6 +2840,10 @@ environment configures a Postgres.</p>
 <tr>
 <td><code>-f, --file FILE</code></td>
 <td>A spec file to serve the collection from, read-only in the app (repeatable) Default <code>[]</code>.</td>
+</tr>
+<tr>
+<td><code>--run</code></td>
+<td>Fire each job the files or instances declare once when dev starts, as its schedule would</td>
 </tr>
 <tr>
 <td><code>--port PORT</code></td>
