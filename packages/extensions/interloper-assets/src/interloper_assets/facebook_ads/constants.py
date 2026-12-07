@@ -289,8 +289,10 @@ CURRENCY_OFFSETS = {
 # -- Entity fields -------------------------------------------------------------
 # Airbyte's source-facebook-marketing schemas at 619ba07c08877286d0d70a9379facca82db45471, less the
 # fields Airbyte negotiates per client at runtime (funding_source_details, is_prepay_account, owner),
-# those that depend on whose token asks (user_tasks, user_tos_accepted) and personal data (tax_id,
-# business_street, business_street2, business_zip), plus adsets.status, which the star schema reads.
+# those that depend on whose token asks (user_tasks, user_tos_accepted), personal data (tax_id,
+# business_street, business_street2, business_zip) and failed_delivery_checks, which Meta refuses for
+# some accounts even when asked alone (code 1, "reduce the amount of data"), plus adsets.status, which
+# the star schema reads.
 
 AD_ACCOUNT_ENTITY_FIELDS = [
     "account_id",
@@ -311,7 +313,6 @@ AD_ACCOUNT_ENTITY_FIELDS = [
     "end_advertiser",
     "end_advertiser_name",
     "extended_credit_invoice_group",
-    "failed_delivery_checks",
     "fb_entity",
     "funding_source",
     "has_migrated_permissions",
