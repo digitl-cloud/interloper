@@ -153,6 +153,9 @@ class KubernetesRun(Run):
     def job(self, operation: Operation, name: str) -> client.V1Job:
         """The Job that runs the operation's mini-DAG, once, in the runner's pod settings.
 
+        Its pod is not safe to evict: the Job never restarts it, so the cluster
+        autoscaler must not take its node away while the operation executes.
+
         Args:
             operation: The operation the Job executes.
             name: The Job's name.
@@ -191,7 +194,12 @@ class KubernetesRun(Run):
                 annotations={"interloper.component_id": operation.id},
             ),
             spec=client.V1JobSpec(
-                template=client.V1PodTemplateSpec(metadata=client.V1ObjectMeta(labels=labels), spec=pod),
+                template=client.V1PodTemplateSpec(
+                    metadata=client.V1ObjectMeta(
+                        labels=labels, annotations={"cluster-autoscaler.kubernetes.io/safe-to-evict": "false"}
+                    ),
+                    spec=pod,
+                ),
                 backoff_limit=0,
                 ttl_seconds_after_finished=self.runner.ttl_seconds_after_finished,
             ),

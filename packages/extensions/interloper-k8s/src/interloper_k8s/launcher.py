@@ -186,6 +186,9 @@ class KubernetesLauncher(Launcher):
     def _job(self, run: Run, name: str, labels: dict[str, str]) -> client.V1Job:
         """The suspended Job that executes the run, its token read from its Secret.
 
+        Its pod is not safe to evict: the Job never restarts it, so the cluster
+        autoscaler must not take its node away while the run executes.
+
         Args:
             run: The dispatched run.
             name: The Job's name, which its Secret shares.
@@ -226,7 +229,12 @@ class KubernetesLauncher(Launcher):
             kind="Job",
             metadata=client.V1ObjectMeta(name=name, namespace=self._namespace, labels=labels),
             spec=client.V1JobSpec(
-                template=client.V1PodTemplateSpec(metadata=client.V1ObjectMeta(labels=labels), spec=pod_spec),
+                template=client.V1PodTemplateSpec(
+                    metadata=client.V1ObjectMeta(
+                        labels=labels, annotations={"cluster-autoscaler.kubernetes.io/safe-to-evict": "false"}
+                    ),
+                    spec=pod_spec,
+                ),
                 backoff_limit=0,
                 ttl_seconds_after_finished=self._ttl_seconds_after_finished,
                 suspend=True,

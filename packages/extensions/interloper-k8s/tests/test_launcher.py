@@ -123,6 +123,14 @@ def test_the_job_starts_once_the_secret_it_owns_exists(launcher_factory: Callabl
     assert container.volume_mounts is None
 
 
+def test_the_run_pod_is_not_safe_to_evict(launcher_factory: Callable[..., KubernetesLauncher]) -> None:
+    batch, _core = _launch(launcher_factory())
+    (job,) = batch.jobs
+
+    assert job.spec is not None and job.spec.template.metadata is not None
+    assert job.spec.template.metadata.annotations == {"cluster-autoscaler.kubernetes.io/safe-to-evict": "false"}
+
+
 def test_a_job_whose_secret_cannot_be_created_is_deleted_unstarted(
     launcher_factory: Callable[..., KubernetesLauncher],
 ) -> None:
