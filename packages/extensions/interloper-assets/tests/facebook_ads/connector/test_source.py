@@ -387,3 +387,7 @@ class TestRequests:
         # Facebook answers 400 for the whole account when one of these comes without a page_id
         for name in ("show_checkout_experience", "has_page_authorized_adaccount"):
             assert name not in constants.AD_ACCOUNT_ENTITY_FIELDS
+
+    def test_the_account_requests_no_field_facebook_refuses_alone(self):
+        # Facebook answers 500 "reduce the amount of data" for some accounts even when this field is asked alone
+        assert "failed_delivery_checks" not in constants.AD_ACCOUNT_ENTITY_FIELDS

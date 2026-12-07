@@ -43,9 +43,6 @@ class AdAccounts(Schema):
     extended_credit_invoice_group: str | None = Field(
         default=None, description="JSON of the extended credit invoice group the account bills to."
     )
-    failed_delivery_checks: str | None = Field(
-        default=None, description="JSON array of the delivery checks the account fails."
-    )
     fb_entity: int | None = Field(default=None, description="Code of the Meta legal entity the account contracts with.")
     funding_source: str | None = Field(default=None, description="Id of the account's funding source.")
     has_migrated_permissions: bool | None = Field(
