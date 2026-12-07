@@ -171,6 +171,7 @@ class TestJobRun:
         assert job.metadata.name == "interloper-run-run-1-asset-1-1"
         assert job.metadata.labels == labels
         assert job.spec.template.metadata.labels == labels
+        assert job.spec.template.metadata.annotations == {"cluster-autoscaler.kubernetes.io/safe-to-evict": "false"}
         assert (job.spec.backoff_limit, job.spec.ttl_seconds_after_finished) == (0, 60)
         pod = job.spec.template.spec
         assert pod.restart_policy == "Never"
