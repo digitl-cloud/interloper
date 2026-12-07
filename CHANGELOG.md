@@ -2,6 +2,14 @@
 
 <!-- version list -->
 
+## v0.151.0 (2026-12-07)
+
+### Features
+
+- **k8s**: Run and operation pods are not safe to evict
+  ([`4ebdd74`](https://github.com/digitl-cloud/interloper/commit/4ebdd7492cc1684fed2e0e4743e5f66b534c946a))
+
+
 ## v0.150.0 (2026-12-04)
 
 ### Bug Fixes
