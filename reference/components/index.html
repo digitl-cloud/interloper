@@ -2071,6 +2071,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#interloper.Component.parent_id" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;parent_id
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#interloper.Component.qualified_key" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2130,6 +2141,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;bound
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interloper.Component.bound_ids" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;bound_ids
       </span>
     </span>
   </a>
@@ -2417,6 +2439,17 @@
   
     <nav class="md-nav" aria-label="Relation">
       <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#interloper.Relation.automatic" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;automatic
+      </span>
+    </span>
+  </a>
+  
+</li>
         
           <li class="md-nav__item">
   <a href="#interloper.Relation.has_fallback" class="md-nav__link">
@@ -3697,6 +3730,26 @@ is what <code>identity</code> reads.</p>
 
 
 
+<h3 id="interloper.Component.parent_id" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">parent_id</span>
+
+
+<a href="#interloper.Component.parent_id" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">parent_id</span>
+</span></code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The id of the component that owns this one, <code>None</code> when it stands alone.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
 <h3 id="interloper.Component.qualified_key" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">qualified_key</span>
 
@@ -3820,19 +3873,21 @@ class resolves to the single per-kind authority.</p>
 
 
 <a href="#interloper.Component.bind" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">bind</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="o">*</span><span class="n">targets</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">bind</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="o">*</span><span class="n">targets</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></span> <span class="o">|</span> <span class="n"><span title="interloper.component.ref.ComponentRef">ComponentRef</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
 
         <p>Bind components to one of this component's declared relations.</p>
-<p>A <code>many</code> relation accumulates, skipping targets it already holds; a
-single-valued one replaces what it holds, so repointing it is a second
-<code>bind</code> and needs no <code>unbind</code> first.</p>
+<p>A <code>many</code> relation accumulates, skipping targets it already holds (by
+id); a single-valued one replaces what it holds, so repointing it is a
+second <code>bind</code> and needs no <code>unbind</code> first.</p>
 <p>A target whose kind or key the relation does not accept, this
 component itself, and more than one target at once on a single-valued
 relation are all refused with a <code>ConfigError</code> from
-<code>_replace_binding</code>, which every write path goes through.</p>
+<code>_replace_binding</code>, which every write path goes through. A
+<code>ComponentRef</code> is checked by what it knows of the component and bound
+as it is: the first read of the relation builds it.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -3867,12 +3922,12 @@ relation are all refused with a <code>ConfigError</code> from
                 <code>*targets</code>
             </td>
             <td>
-                  <code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></code>
+                  <code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a> | <span title="interloper.component.ref.ComponentRef">ComponentRef</span></code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The components to bind. Binding nothing is a no-op, so a
-caller may splat an empty list.</p>
+                <p>The components, or refs to them, to bind. Binding nothing
+is a no-op, so a caller may splat an empty list.</p>
               </div>
             </td>
             <td>
@@ -3901,6 +3956,8 @@ caller may splat an empty list.</p>
     <div class="doc doc-contents ">
 
         <p>What is explicitly bound to one of this component's declared relations.</p>
+<p>A read of the own binding only: the refs it holds are built first, and
+an owner's binding is neither read nor built (see <code>resolve</code>).</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -3960,6 +4017,92 @@ caller may splat an empty list.</p>
             <td>
               <div class="doc-md-description">
                 <p>nothing is bound), otherwise the single bound component or <code>None</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="interloper.Component.bound_ids" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">bound_ids</span>
+
+
+<a href="#interloper.Component.bound_ids" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">bound_ids</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="list">list</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">]</span>
+</span></code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The ids of what is explicitly bound to one of this component's relations.</p>
+<p>Reads the binding without building anything, so a caller that only
+needs which components are bound never loads them.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>name</code>
+            </td>
+            <td>
+                  <code><span title="str">str</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The relation name.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="list">list</span>[<span title="str">str</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The ids of the own binding under <em>name</em>, in binding order; empty</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="list">list</span>[<span title="str">str</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>when nothing is bound or the class declares no such relation.</p>
               </div>
             </td>
           </tr>
@@ -4707,7 +4850,8 @@ without a binding. Reading the relation's attribute is the same read.</p>
 <p>A fallback is built by the read that needs it and never bound, so
 each such read builds its own, and one that cannot build (a
 connection whose credentials are neither bound nor in the
-environment) fails the read.</p>
+environment) fails the read. The refs the read reaches are built
+first (see <code>_build_refs</code>).</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -4929,9 +5073,12 @@ settings-configured catalog.</p>
 <p>What a relation holds sits in <code>init</code> under the relation's name, a
 list for a <code>many</code> relation and a single value otherwise, each target
 written as <code>SerializationContext.emit</code> decides; a relation with
-nothing bound is left out. The components this one owns (see
-<code>owned</code>) travel inside this spec, under the field that holds
-them, as a map of key to init carrying the child's id: an owned
+nothing bound is left out. Before a relation is written, the refs it
+holds that the context writes in full (see
+<code>SerializationContext.inlines</code>) are built, one load per collection;
+every other ref is written from its id, unbuilt. The components this
+one owns (see <code>owned</code>) travel inside this spec, under the field that
+holds them, as a map of key to init carrying the child's id: an owned
 component never has a spec of its own.</p>
 
 
@@ -5002,15 +5149,19 @@ component never has a spec of its own.</p>
 
 
 <a href="#interloper.Component.unbind" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">unbind</span><span class="p">(</span><span class="n">name</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="o">*</span><span class="n">targets</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">unbind</span><span class="p">(</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">name</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="o">*</span><span class="n">targets</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></span> <span class="o">|</span> <span class="n"><span title="interloper.component.ref.ComponentRef">ComponentRef</span></span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="kc">None</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
 
         <p>Detach components from one of this component's declared relations.</p>
-<p>Detaching nothing the relation holds is a no-op; otherwise what remains
-goes through the same write path as <code>bind</code>, so the same checks
-apply (a non-optional relation cannot be emptied, <code>ConfigError</code>).</p>
+<p>A target is matched by id, so a built component detaches the ref of the
+same id and the other way round. Detaching nothing the relation holds
+is a no-op; otherwise what remains goes through the same write path as
+<code>bind</code>, so the same checks apply (a non-optional relation cannot be
+emptied, <code>ConfigError</code>).</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -5045,12 +5196,12 @@ apply (a non-optional relation cannot be emptied, <code>ConfigError</code>).</p>
                 <code>*targets</code>
             </td>
             <td>
-                  <code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></code>
+                  <code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a> | <span title="interloper.component.ref.ComponentRef">ComponentRef</span></code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The components to detach; ones the relation does not hold
-are ignored.</p>
+                <p>The components, or refs to them, to detach; ones the
+relation does not hold are ignored.</p>
               </div>
             </td>
             <td>
@@ -5093,7 +5244,8 @@ bound. Without <em>nodes</em> an unbound <code>asset</code>-kind relation only t
 graph can fill is left alone: one reaching outside the owner's own
 source (<code>local</code>), or any one on an owner that
 has no source to fill it from. Nothing before the graph can fill such
-a relation, so nothing before the graph can call it unfilled either.</p>
+a relation, so nothing before the graph can call it unfilled either.
+The check reads refs as they are and builds nothing.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -5806,6 +5958,53 @@ the relation is declared under.</p>
 
 
 
+<h3 id="interloper.Relation.automatic" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">automatic</span>
+
+
+<a href="#interloper.Relation.automatic" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">automatic</span>
+</span></code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Whether this relation, left unbound, reads the assets its keys match.</p>
+<p>An automatic relation accepts assets and declares their keys: while
+nothing is bound to it, it reads every asset of the collection those
+keys match, narrowed by the owner's upstream sources (see <code>matches</code>).
+A relation declaring no key says nothing about which assets fill it,
+so it is never automatic.</p>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>True when the relation accepts assets and declares at least one key.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
 <h3 id="interloper.Relation.has_fallback" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">has_fallback</span>
 
@@ -6295,11 +6494,9 @@ in the environment propagates from the read that needed it.</p>
     <div class="doc doc-contents ">
 
         <p>Whether an asset of this identity fills this relation for an owner asset, siblings aside.</p>
-<p>The half of <code>matches</code> that identities alone decide, so a caller that
-knows its pool only later (the platform, which expands identities to
-an organisation's rows in SQL) asks it once per pair of identities and
-applies the other half itself: a <code>local</code> relation keeps only the
-owner's siblings.</p>
+<p>The half of <code>matches</code> that identities alone decide, which <code>matches</code>
+asks once per distinct identity; siblings and upstream sources are
+its other half.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -6515,25 +6712,25 @@ normally the declaring class's module globals.</p>
 
 <a href="#interloper.Relation.matches" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">matches</span><span class="p">(</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">owner</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a></span><span class="p">,</span>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">candidates</span><span class="p">:</span> <span class="n"><span title="collections.abc.Mapping">Mapping</span></span><span class="p">[</span><span class="n"><span title="interloper.component.relation.K">K</span></span><span class="p">,</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a></span><span class="p">],</span>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">siblings</span><span class="p">:</span> <span class="n"><span title="collections.abc.Collection">Collection</span></span><span class="p">[</span><span class="n"><span title="interloper.component.relation.K">K</span></span><span class="p">],</span>
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="list">list</span></span><span class="p">[</span><span class="n"><span title="interloper.component.relation.K">K</span></span><span class="p">]</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">owner</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></span> <span class="o">|</span> <span class="n"><span title="interloper.component.ref.ComponentRef">ComponentRef</span></span><span class="p">,</span> <span class="n">collection</span><span class="p">:</span> <span class="n"><span title="interloper.collection.base.Collection">Collection</span></span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="list">list</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></span> <span class="o">|</span> <span class="n"><span title="interloper.component.ref.ComponentRef">ComponentRef</span></span><span class="p">]</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
 
-        <p>The candidate assets this relation accepts for an owner asset, the one matching rule.</p>
-<p>What fills an unbound upstream relation is decided here and by its
-identity half, <code>fills</code>: the DAG passes its other nodes here, the
-platform asks <code>fills</code> per pair of identities and keeps siblings in SQL.
-A candidate matches when it <code>fills</code> the relation; a <code>local</code> relation
-also keeps only the owner's siblings, since
-a bare key names an asset of the owner's own source instance. A
-relation declaring no key matches nothing: it says nothing about
-which assets fill it. How many of the matches a relation may hold is
-the caller's to judge.</p>
+        <p>The members of a collection this relation reads for an owner asset, the one automatic rule.</p>
+<p>A member matches when it is an asset other than the owner that <code>fills</code>
+the relation; a <code>local</code> relation keeps only the owner's siblings (the
+assets sharing its parent), since a bare key names an asset of the
+owner's own source instance. The owner's upstream sources narrow the
+rest: its own <code>UPSTREAM</code> binding, else its parent's, keeps only the
+assets of those sources, and never drops a sibling; with neither
+binding, every other match stands. Enabled or not, members match; how
+many of the matches a relation may hold is the caller's to judge.</p>
+<p>Members are read as they are, refs included, so matching builds
+nothing, and <code>fills</code> runs once per distinct identity of the
+collection's assets (see <code>Collection.assets_by_identity</code>); the members
+kept are then put back in collection order.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -6552,11 +6749,11 @@ the caller's to judge.</p>
                 <code>owner</code>
             </td>
             <td>
-                  <code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a></code>
+                  <code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a> | <span title="interloper.component.ref.ComponentRef">ComponentRef</span></code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The identity of the asset declaring this relation.</p>
+                <p>The asset declaring this relation, built or a ref.</p>
               </div>
             </td>
             <td>
@@ -6565,32 +6762,15 @@ the caller's to judge.</p>
           </tr>
           <tr class="doc-section-item">
             <td>
-                <code>candidates</code>
+                <code>collection</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Mapping">Mapping</span>[<span title="interloper.component.relation.K">K</span>, <a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a>]</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The pool, each candidate's handle (an id) mapped to its
-identity. The owner itself is left out by the caller.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>siblings</code>
-            </td>
-            <td>
-                  <code><span title="collections.abc.Collection">Collection</span>[<span title="interloper.component.relation.K">K</span>]</code>
+                  <code><span title="interloper.collection.base.Collection">Collection</span></code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The handles of the candidates owned by the owner's own
-source instance.</p>
+                <p>The pool, which also answers the owner's and its
+parent's upstream sources (see <code>Collection.bound_ids</code>).</p>
               </div>
             </td>
             <td>
@@ -6612,11 +6792,21 @@ source instance.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="list">list</span>[<span title="interloper.component.relation.K">K</span>]</code>
+                  <code><span title="list">list</span>[<a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a> | <span title="interloper.component.ref.ComponentRef">ComponentRef</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The handles of the matching candidates, in the pool's order.</p>
+                <p>The matching members, in collection order; empty unless the</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="list">list</span>[<a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a> | <span title="interloper.component.ref.ComponentRef">ComponentRef</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>relation is <code>automatic</code>.</p>
               </div>
             </td>
           </tr>
@@ -6732,7 +6922,9 @@ asset class before its source collects it) or there is none.</p>
 
 
 <a href="#interloper.Relation.targets_from" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">targets_from</span><span class="p">(</span><span class="n">value</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">targets_from</span><span class="p">(</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">value</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a></span> <span class="o">|</span> <span class="n"><span title="interloper.component.ref.ComponentRef">ComponentRef</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
@@ -6761,8 +6953,8 @@ asset class before its source collects it) or there is none.</p>
             <td>
               <div class="doc-md-description">
                 <p><code>None</code> or an empty sequence for nothing, a list or tuple
-of components, or a single component for a single-valued
-relation.</p>
+of components or refs to them, or a single component or ref
+for a single-valued relation.</p>
               </div>
             </td>
             <td>
@@ -6784,11 +6976,11 @@ relation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="tuple">tuple</span>[<a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a>, ...]</code>
+                  <code><span title="tuple">tuple</span>[<a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="./#interloper.Component">Component</a> | <span title="interloper.component.ref.ComponentRef">ComponentRef</span>, ...]</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The components, in the order given.</p>
+                <p>The components and refs, in the order given.</p>
               </div>
             </td>
           </tr>
@@ -6811,7 +7003,7 @@ relation.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>If a single component is handed to a <code>many</code> relation,
+                <p>If a single component or ref is handed to a <code>many</code> relation,
 which takes a list.</p>
               </div>
             </td>
@@ -7227,7 +7419,7 @@ deprecated whatever its source.</p>
 
 
 <a href="#interloper.component.base.KINDS" class="headerlink" title="Permanent link">&para;</a></h2>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">KINDS</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">registry</span><span class="o">.</span><span class="n">base</span><span class="o">.</span><span class="n">Registry</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x70cf5b985a90</span><span class="o">&gt;</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">KINDS</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">registry</span><span class="o">.</span><span class="n">base</span><span class="o">.</span><span class="n">Registry</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7b9a6354da90</span><span class="o">&gt;</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents first">

@@ -4082,7 +4082,7 @@ the new one.</p>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">spec</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Spec&lt;/span&gt; (&lt;code&gt;interloper.serializable.base.Spec&lt;/code&gt;)" href="./#interloper.Spec">Spec</a></span> <span class="o">|</span> <span class="n"><span title="dict">dict</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">catalog</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Catalog&lt;/span&gt; (&lt;code&gt;interloper.catalog.base.Catalog&lt;/code&gt;)" href="./#interloper.Catalog">Catalog</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">resolve</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[[</span><span class="n"><span title="str">str</span></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="../components/#interloper.Component">Component</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">collection</span><span class="p">:</span> <span class="n"><span title="interloper.collection.base.Collection">Collection</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 </span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="typing.Self">Self</span></span>
 </span></code></pre></div>
 
@@ -4139,15 +4139,16 @@ the settings-configured catalog, built lazily.</p>
           </tr>
           <tr class="doc-section-item">
             <td>
-                <code>resolve</code>
+                <code>collection</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="str">str</span>], <a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="../components/#interloper.Component">Component</a>] | None</code>
+                  <code><span title="interloper.collection.base.Collection">Collection</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Called with the id of a reference the spec itself does
-not carry; <code>None</code> makes such a reference an error.</p>
+                <p>The components that exist beyond the document; a
+reference the document does not carry resolves through its
+<code>get</code>. <code>None</code> makes such a reference an error.</p>
               </div>
             </td>
             <td>
@@ -4221,7 +4222,7 @@ of the receiving class.</p>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">path</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span><span class="p">,</span>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">catalog</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Catalog&lt;/span&gt; (&lt;code&gt;interloper.catalog.base.Catalog&lt;/code&gt;)" href="./#interloper.Catalog">Catalog</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">resolve</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[[</span><span class="n"><span title="str">str</span></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="../components/#interloper.Component">Component</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">collection</span><span class="p">:</span> <span class="n"><span title="interloper.collection.base.Collection">Collection</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 </span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="typing.Self">Self</span></span>
 </span></code></pre></div>
 
@@ -4281,15 +4282,16 @@ the settings-configured catalog, built lazily.</p>
           </tr>
           <tr class="doc-section-item">
             <td>
-                <code>resolve</code>
+                <code>collection</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="str">str</span>], <a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="../components/#interloper.Component">Component</a>] | None</code>
+                  <code><span title="interloper.collection.base.Collection">Collection</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Called with the id of a reference the document itself
-does not carry; <code>None</code> makes such a reference an error.</p>
+                <p>The components that exist beyond the document; a
+reference the document does not carry resolves through its
+<code>get</code>. <code>None</code> makes such a reference an error.</p>
               </div>
             </td>
             <td>
@@ -4969,7 +4971,7 @@ document.</p>
 <div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">reconstruct</span><span class="p">(</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">catalog</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Catalog&lt;/span&gt; (&lt;code&gt;interloper.catalog.base.Catalog&lt;/code&gt;)" href="./#interloper.Catalog">Catalog</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">resolve</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[[</span><span class="n"><span title="str">str</span></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="../components/#interloper.Component">Component</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">collection</span><span class="p">:</span> <span class="n"><span title="interloper.collection.base.Collection">Collection</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 </span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">context</span><span class="p">:</span> <span class="n"><span title="interloper.serializable.base.SerializationContext">SerializationContext</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 </span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Serializable&lt;/span&gt; (&lt;code&gt;interloper.serializable.base.Serializable&lt;/code&gt;)" href="./#interloper.Serializable">Serializable</a></span>
 </span></code></pre></div>
@@ -5023,17 +5025,18 @@ built lazily when a key is first encountered.</p>
           </tr>
           <tr class="doc-section-item">
             <td>
-                <code>resolve</code>
+                <code>collection</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="str">str</span>], <a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;Component&lt;/span&gt; (&lt;code&gt;interloper.component.base.Component&lt;/code&gt;)" href="../components/#interloper.Component">Component</a>] | None</code>
+                  <code><span title="interloper.collection.base.Collection">Collection</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Called with the id of a reference the document itself
-does not carry, to reach a component that lives outside it.
-<code>None</code> makes such a reference an error. Only read when this
-call starts the context; a given <em>context</em> carries its own.</p>
+                <p>The components that exist beyond the document; a
+reference the document does not carry resolves through its
+<code>get</code>. <code>None</code> makes such a reference an error. Only read
+when this call starts the context; a given <em>context</em> carries
+its own.</p>
               </div>
             </td>
             <td>

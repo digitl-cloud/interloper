@@ -2913,7 +2913,7 @@ dumps.</p>
 
 <a href="#interloper.Source.internal_fields" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">internal_fields</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">(</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="p">{</span><span class="s2">"enabled"</span><span class="p">,</span> <span class="s2">"normalizer"</span><span class="p">,</span> <span class="s2">"assets"</span><span class="p">}</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="p">{</span><span class="s2">"normalizer"</span><span class="p">,</span> <span class="s2">"assets"</span><span class="p">,</span> <span class="s2">"enabled"</span><span class="p">}</span>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span>
 </span></code></pre></div>
 
@@ -3445,7 +3445,7 @@ how <code>source(enabled=False)</code> puts a read-only source in a run.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Build the source's assets, own them, check where they land, and wire them to each other.</p>
+        <p>Build the source's assets, refuse undeclared ones, own them, check where they land, and wire them.</p>
 <p>The assets are incomplete when built here: this source's own relation
 kwargs, which they read through it, are bound only after
 <code>model_post_init</code> returns. That is why nothing is validated at

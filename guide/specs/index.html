@@ -2557,13 +2557,16 @@ it:</p>
   and is a <code>{ref: id}</code> at every later one. A destination shared by two sources is inline once
   and referenced once.</li>
 </ul>
-<p>A <code>{ref: id}</code> resolves inside the document first, then through <code>resolve=</code>:</p>
-<div class="language-py highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">il</span><span class="o">.</span><span class="n">Component</span><span class="o">.</span><span class="n">from_spec</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">resolve</span><span class="o">=</span><span class="n">store</span><span class="o">.</span><span class="n">load</span><span class="p">)</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">il</span><span class="o">.</span><span class="n">DAG</span><span class="o">.</span><span class="n">from_spec_file</span><span class="p">(</span><span class="s2">"daily.yaml"</span><span class="p">,</span> <span class="n">resolve</span><span class="o">=</span><span class="n">store</span><span class="o">.</span><span class="n">load</span><span class="p">)</span>
+<p>A <code>{ref: id}</code> resolves inside the document first, then through <code>collection=</code>:</p>
+<div class="language-py highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">il</span><span class="o">.</span><span class="n">Component</span><span class="o">.</span><span class="n">from_spec</span><span class="p">(</span><span class="n">spec</span><span class="p">,</span> <span class="n">collection</span><span class="o">=</span><span class="n">il</span><span class="o">.</span><span class="n">Collection</span><span class="p">(</span><span class="n">shop</span><span class="p">))</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">il</span><span class="o">.</span><span class="n">DAG</span><span class="o">.</span><span class="n">from_spec_file</span><span class="p">(</span><span class="s2">"daily.yaml"</span><span class="p">,</span> <span class="n">collection</span><span class="o">=</span><span class="n">il</span><span class="o">.</span><span class="n">Collection</span><span class="p">(</span><span class="n">shop</span><span class="p">))</span>
 </span></code></pre></div>
-<p>In a hand-written manifest the referenced component has to be in the tree, since there is
-nothing else to ask. In the platform, the store resolves it. A reference nobody answers raises
-<code>SpecError</code>.</p>
+<p>In a hand-written manifest the referenced component has to be in the tree or in the collection
+passed in, since there is nothing else to ask. In the platform, the organisation's collection
+answers it. A reference nobody answers raises <code>SpecError</code>.</p>
+<p><code>DAG.from_spec</code> and <code>DAG.from_spec_file</code> also hand the collection to the DAG they build: its
+automatic relations match the collection after the DAG's own nodes, and a match the document does
+not carry joins the run read-only (see <a href="../dependencies/#how-wiring-works">Dependencies</a>).</p>
 <h2 id="sources-and-their-assets">Sources and their assets<a class="headerlink" href="#sources-and-their-assets" title="Permanent link">&para;</a></h2>
 <p>A source is the unit of reconstruction. Its spec carries the assets as an <strong>override map</strong> keyed
 by asset key rather than as individual specs, which keeps the document compact and lets
@@ -2573,7 +2576,9 @@ per-asset state (its own destinations, <code>enabled</code>, its bound upstreams
 </span></code></pre></div>
 <p>Reconstruction builds each asset class with its overrides. The map is also the list of assets the
 source ends up with: an asset absent from a non-empty map does not exist after reconstruction.
-To restrict what runs while keeping every asset wired, use <code>select</code> instead.</p>
+To restrict what runs while keeping every asset wired, use <code>select</code> instead. A key the source does
+not declare is refused, naming the keys it does declare, and so is an undeclared asset in an
+<code>assets=[...]</code> list given in code.</p>
 <h2 id="spec-files">Spec files<a class="headerlink" href="#spec-files" title="Permanent link">&para;</a></h2>
 <p><code>Spec.from_file(path)</code> loads a YAML document, interpolating <code>${VAR}</code> placeholders from the
 environment in every string value. Unresolved variables are a hard error, so credentials never

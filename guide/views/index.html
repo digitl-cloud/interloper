@@ -2576,8 +2576,8 @@ the default, <code>None</code>, is the author's assertion that the SQL is portab
 no dialect.</p>
 <p>A view is unpartitioned and reads no upstream data, so it may sit on partitioned upstreams: it
 refers to the whole table, and the warehouse resolves the query. It is recreated on every run,
-cheaply and idempotently, so it follows the accounts its relations follow, those added later
-included. Put it in a job after its connectors.</p>
+cheaply and idempotently, so it reads every account its automatic relations match, those added
+later included. Put it in a job after its connectors.</p>
 <p>An upstream the view cannot refer to is left out of what <code>data()</code> receives, with a <code>LOG</code> warning
 naming it: one with no destination, none this destination reaches (<code>reaches</code>, decided from
 configuration: same BigQuery location, same DuckDB database), or no table there yet. A

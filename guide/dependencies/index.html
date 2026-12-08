@@ -2693,10 +2693,10 @@ travels under its own source. See <a href="../specs/">Specs</a> for the format.<
 <li><strong>At construction</strong>, for siblings: <code>Source.sibling_bindings()</code> says which of an asset's
   relations resolve inside the source, and the source binds them to the instances it just built,
   right after building them.</li>
-<li><strong>In the DAG</strong>, for everything a bare key cannot reach: a qualified or wildcard key is matched
-  against the DAG's other assets. A <code>many</code> relation binds every candidate, a single-valued one
-  the only candidate there is. Several candidates for a single-valued relation raise <code>DAGError</code>
-  and ask to be bound by hand.</li>
+<li><strong>In the DAG</strong>, for the automatic relations a bare key cannot reach: a qualified or wildcard key
+  is matched against the DAG's other assets, then against the collection it is given. A <code>many</code>
+  relation binds every candidate, a single-valued one the only candidate there is. Several
+  candidates for a single-valued relation raise <code>DAGError</code> and ask to be bound by hand.</li>
 <li><strong>By hand</strong>, at any point:</li>
 </ul>
 <div class="language-py highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="n">dest</span> <span class="o">=</span> <span class="n">il</span><span class="o">.</span><span class="n">MemoryDestination</span><span class="p">()</span>
@@ -2711,12 +2711,15 @@ travels under its own source. See <a href="../specs/">Specs</a> for the format.<
 </span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="n">fin</span><span class="o">.</span><span class="n">revenue</span><span class="o">.</span><span class="n">unbind</span><span class="p">(</span><span class="s2">"orders"</span><span class="p">,</span> <span class="n">shop</span><span class="o">.</span><span class="n">orders</span><span class="p">)</span>   <span class="c1"># refused if it would empty a non-optional relation</span>
 </span></code></pre></div>
 <p>Binding goes through <code>bind()</code> everywhere, so an explicit binding is never overwritten by the
-DAG, and a hydrated one is never overwritten by construction.</p>
-<p>A binding is a curation; a relation left unbound follows every asset it matches. In the platform
-the pool is the organisation rather than the DAG: a stored binding narrows a relation to exactly
-what it names, and an upstream relation with none reads every matching asset of the organisation,
-accounts added later included, whether the run materializes them or only reads them. Nothing is
-written for it; removing a relation's last binding returns it to following them all.</p>
+DAG, and one loaded from storage is never overwritten by construction.</p>
+<p>A binding is a curation; a relation left unbound is automatic: it reads every asset it matches.
+The DAG matches its own nodes first, then the collection it is given, if any
+(<code>il.DAG(fin, collection=il.Collection(shop))</code>): a node the collection also holds counts once, and
+a match the DAG does not hold as a node joins it read-only. In the platform the pool is the
+organisation: a stored binding narrows a relation to exactly what it names, and an automatic
+relation reads every matching asset of the organisation, accounts added later included, whether
+the run materializes them or only reads them. Nothing is written for it; removing a relation's
+last binding makes it automatic again.</p>
 <p>To narrow a whole source without binding every relation, bind its upstream sources. Every source
 and asset whose relations read another source's assets carries a relation named <code>upstream</code>,
 which the framework adds (no class declares it; the name is reserved). An asset reads what its
@@ -2783,7 +2786,7 @@ does not exist.</p>
 <td><code>DAGError</code></td>
 </tr>
 <tr>
-<td>A single-valued relation matches at most one asset in the DAG</td>
+<td>A single-valued relation matches at most one asset in the DAG or its collection</td>
 <td><code>DAGError</code></td>
 </tr>
 <tr>
