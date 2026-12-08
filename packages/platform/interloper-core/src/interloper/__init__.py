@@ -1,6 +1,21 @@
 """Interloper's public API: assets, sources, destinations, DAGs, and runners."""
 
-from interloper.asset import Asset, AssetDefinition, ExecutionContext, Reference, Upstream, View, asset, reference, view
+from interloper.asset import (
+    Asset,
+    AssetDefinition,
+    Compute,
+    ExecutionContext,
+    External,
+    Python,
+    Sql,
+    Storage,
+    Table,
+    Upstream,
+    View,
+    asset,
+    reference,
+    sql_view,
+)
 from interloper.catalog import Catalog
 from interloper.collection import Collection
 from interloper.component import (
@@ -108,6 +123,7 @@ __all__ = [
     "ComponentDefinition",
     "ComponentIdentity",
     "ComponentRef",
+    "Compute",
     "Config",
     "Connection",
     "ConnectionState",
@@ -120,6 +136,7 @@ __all__ = [
     "EventBus",
     "EventType",
     "ExecutionContext",
+    "External",
     "FetchField",
     "FileDestination",
     "HTTPBearerAuth",
@@ -156,9 +173,9 @@ __all__ = [
     "Partition",
     "PartitionConfig",
     "PartitionWindow",
+    "Python",
     "RESTClient",
     "RangePaginator",
-    "Reference",
     "RefreshTokenOAuthConnection",
     "RefreshTokenResponse",
     "Registry",
@@ -179,6 +196,9 @@ __all__ = [
     "Source",
     "SourceDefinition",
     "Spec",
+    "Sql",
+    "Storage",
+    "Table",
     "TextField",
     "TimeGranularity",
     "TimePartition",
@@ -201,5 +221,5 @@ __all__ = [
     "run",
     "schema",
     "source",
-    "view",
+    "sql_view",
 ]

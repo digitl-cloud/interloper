@@ -3,7 +3,7 @@
 Rows are reached through the asset's destinations and their connections, as
 a run reaches them, never around them: they are read through the default
 destination's `Destination.head`, so a read stops after the rows it needs,
-and an editable `interloper.Reference`'s are rewritten in every
+and those of an asset whose storage is editable are rewritten in every
 destination the asset has. Reading needs the viewer role, writing the
 editor role.
 
@@ -110,9 +110,9 @@ class AssetRows:
         """Whether the API may rewrite the asset's rows.
 
         Returns:
-            True for an editable reference.
+            True for an asset whose storage is editable.
         """
-        return isinstance(self.asset, il.Reference) and self.asset.editable
+        return self.asset.storage.editable
 
     def read(self, limit: int, offset: int, search: str | None) -> AssetRowsResponse:
         """Read one page of the rows, searched when a search is given.

@@ -138,7 +138,7 @@ class TestWiring:
 
     def test_views_are_unpartitioned_and_tagged(self):
         for asset in TiktokAdsStarSchema.asset_types:
-            assert issubclass(asset, il.View)
+            assert isinstance(asset.storage, il.View)
             assert asset.partitioning is None
             assert asset.schema is not None
         assert TiktokAdsStarSchema.fact_campaign_performance.tags == ["Fact"]

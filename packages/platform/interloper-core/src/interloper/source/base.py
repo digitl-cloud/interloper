@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import ConfigDict, Field, model_validator
 
-from interloper.asset import Asset, Reference
+from interloper.asset import Asset
 from interloper.asset.base import AssetDefinition, AssetMeta
 from interloper.component import Component, ComponentDefinition, ComponentIdentity, Maturity, Relation
 from interloper.errors import ConfigError
@@ -429,8 +429,8 @@ class Source(Component, Workload):
     def table(self, asset: Asset) -> str:
         """The physical table name of one of this source's assets.
 
-        A reference's table is its ``table_name`` as written, with this
-        source's fields filled in by `format`. Any other asset's is the asset
+        A table the asset's storage names (see `External`) is that name as
+        written, with this source's fields filled in by `format`. Any other asset's is the asset
         key suffixed with the instance's `discriminator` (the config field
         marked ``discriminator=True``) and coerced to a valid identifier, so
         instances of a multi-account source materialize side by side in one
@@ -438,7 +438,7 @@ class Source(Component, Workload):
         discriminator the asset key is used as-is.
 
         Override for another composition; keep the ``{asset.key}__{suffix}``
-        shape so tables stay wildcard-queryable per asset, leave references
+        shape so tables stay wildcard-queryable per asset, leave named tables
         to ``super()``, and return a valid identifier: the result is
         validated when the source resolves its assets, not coerced.
 
@@ -448,8 +448,8 @@ class Source(Component, Workload):
         Returns:
             The physical table name for the asset.
         """
-        if isinstance(asset, Reference) and asset.table_name is not None:
-            return self.format(asset.table_name)
+        if asset.storage.table is not None:
+            return self.format(asset.storage.table)
         discriminator = self.discriminator
         return to_identifier(f"{asset.key}__{discriminator}" if discriminator else asset.key)
 
@@ -552,7 +552,7 @@ class Source(Component, Workload):
     def format(self, template: str) -> str:
         """Fill a location template with this source's fields.
 
-        An asset's ``dataset`` and a reference's ``table`` may name a field of
+        An asset's ``dataset`` and its storage's ``table`` may name a field of
         the source in braces (``"analytics_{property_id}"``), which is how a
         declaration written once in the class body varies per instance.
 
@@ -577,11 +577,11 @@ class Source(Component, Workload):
 
         This source's dataset and every materializing asset's table must be
         valid identifiers, and every asset's dataset template must name fields
-        of this source. A reference names an existing table verbatim, wildcards
-        included, so its table is not checked.
+        of this source. A table the asset's storage names is an existing one,
+        named verbatim, wildcards included, so it is not checked.
         """
         validate_key(self.dataset or self.key)
         for asset in self.assets:
             _ = asset.dataset  # fills the template, refusing a placeholder that names no field
-            if not isinstance(asset, Reference):
+            if asset.storage.table is None:
                 validate_key(asset.table)

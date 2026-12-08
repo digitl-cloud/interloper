@@ -1,4 +1,4 @@
-"""Tests for references: assets interloper reads but never writes."""
+"""Tests for storages: what a run writes an asset's output as, or that it writes nothing."""
 
 from __future__ import annotations
 
@@ -7,6 +7,9 @@ import datetime as dt
 import pytest
 
 import interloper as il
+from interloper.runner import ExecutionStatus
+
+from .test_compute import RecordingWarehouse, Reporting, Shop
 
 
 class Events(il.Schema):
@@ -22,11 +25,84 @@ class Export(il.Source):
     def events(self) -> None: ...
 
 
-class TestReference:
-    def test_a_reference_is_an_asset_that_reads_no_upstream_data(self):
-        assert issubclass(il.Reference, il.Asset)
-        assert il.Reference.reads_upstream_data is False
-        assert il.Reference.kind == "asset"
+class TestDeclaration:
+    def test_a_table_nothing_computes_is_refused(self):
+        with pytest.raises(TypeError, match="nothing computes"):
+
+            class Orphan(il.Asset):
+                compute = None
+
+    def test_a_table_a_query_computes_is_refused(self):
+        with pytest.raises(TypeError, match="computes a query"):
+
+            class Totals(il.Asset):
+                compute = il.Sql()
+
+    def test_a_view_needs_a_query_compute(self):
+        with pytest.raises(TypeError, match="query"):
+
+            class Rows(il.Asset):
+                storage = il.View()
+
+
+class TestView:
+    def test_a_run_hands_data_references_and_creates_the_view(self):
+        warehouse = RecordingWarehouse(id="warehouse")
+        shop_a = Shop(id="a", destinations=[warehouse], enabled=False)
+        shop_b = Shop(id="b", destinations=[warehouse], enabled=False)
+        reporting = Reporting(destinations=[warehouse])
+
+        il.DAG(shop_a, shop_b, reporting).materialize()
+
+        assert RecordingWarehouse.views == [
+            (
+                "order_totals",
+                "reporting",
+                'SELECT date, total FROM "shop"."orders" UNION ALL SELECT date, total FROM "shop"."orders"',
+            ),
+            (
+                "daily_totals",
+                "reporting",
+                'SELECT date, SUM(total) AS total FROM "reporting"."order_totals" GROUP BY date',
+            ),
+        ]
+
+    def test_a_partitioned_run_recreates_the_same_view(self):
+        warehouse = RecordingWarehouse(id="warehouse")
+        reporting = Reporting(destinations=[warehouse])
+        shop = Shop(destinations=[warehouse], enabled=False)
+        dag = il.DAG(shop, reporting)
+        dag.materialize(il.TimePartition(dt.date(2026, 1, 1)))
+        dag.materialize(il.TimePartition(dt.date(2026, 1, 2)))
+        created = [sql for table, _, sql in RecordingWarehouse.views if table == "order_totals"]
+        assert len(created) == 2 and created[0] == created[1]
+
+    def test_a_failed_creation_fails_the_view(self):
+        class Refusing(RecordingWarehouse):
+            def replace_view(self, table, dataset, sql):
+                raise RuntimeError("column date not found")
+
+        warehouse = Refusing(id="warehouse")
+        reporting = Reporting(destinations=[warehouse])
+        shop = Shop(destinations=[warehouse], enabled=False)
+        result = il.DAG(shop, reporting).materialize()
+        assert result.status is ExecutionStatus.FAILED
+        assert result.executions[reporting.order_totals.id].error == "RuntimeError: column date not found"
+        assert result.executions[reporting.daily_totals.id].status is ExecutionStatus.CANCELED
+
+    def test_a_disabled_view_creates_nothing(self):
+        warehouse = RecordingWarehouse(id="warehouse")
+        reporting = Reporting(destinations=[warehouse], enabled=False)
+        assert il.run(reporting.order_totals.materialize_async(None, None, {})) is None
+        assert RecordingWarehouse.views == []
+
+
+class TestExternal:
+    def test_an_external_asset_is_an_asset_that_reads_no_upstream_data(self):
+        assert Export.events.compute is None
+        assert isinstance(Export.events.storage, il.External)
+        assert Export().events.reads_upstream_data is False
+        assert Export.events.kind == "asset"
 
     def test_the_table_is_the_given_name_as_written(self):
         assert Export(property_id="123").events.table == "events_*"
@@ -43,8 +119,9 @@ class TestReference:
         class Plain(il.Source):
             property_id: str = il.InputField(default="", discriminator=True)
 
-            class Events(il.Reference):
-                pass
+            class Events(il.Asset):
+                compute = None
+                storage = il.External()
 
         assert Plain(property_id="123").events.table == "events__123"
 
@@ -129,9 +206,8 @@ class Matcher(il.Source):
 
 class TestEditable:
     def test_editable_is_a_class_attribute(self):
-        assert issubclass(Matcher.buckets, il.Reference)
-        assert Matcher.buckets.editable is True
-        assert Export.events.editable is False
+        assert Matcher.buckets.storage.editable is True
+        assert Export.events.storage.editable is False
 
     def test_the_definition_says_which_assets_are_editable(self):
         editable = {asset.key: asset.editable for asset in Matcher.definition().assets}
@@ -152,8 +228,9 @@ class TestEditable:
     def test_a_subclass_is_checked_too(self):
         with pytest.raises(TypeError, match="declares no schema"):
 
-            class Notes(il.Reference):
-                editable = True
+            class Notes(il.Asset):
+                compute = None
+                storage = il.External(editable=True)
 
     def test_a_run_writes_nothing_and_downstream_reads_the_rows(self):
         memory = il.MemoryDestination()
@@ -170,5 +247,6 @@ class TestEditable:
 
 
 @pytest.fixture(autouse=True)
-def _clear_memory() -> None:
+def _reset() -> None:
+    RecordingWarehouse.views.clear()
     il.MemoryDestination.clear()

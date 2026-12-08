@@ -251,8 +251,8 @@ def test_the_refusal_does_not_offer_the_identity_field():
 
 def test_the_hint_names_where_a_setting_lives():
     """A setting of another kind is refused with the kind that declares it."""
-    with pytest.raises(TypeError, match=r"'dialect' is a setting of View"):
+    with pytest.raises(TypeError, match=r"'oauth' is a setting of OAuthConnection"):
 
-        @il.asset(dialect="bigquery")
-        def rows() -> list[dict[str, Any]]:
-            return []
+        @il.connection(oauth=None)
+        class Plain(il.Connection):
+            pass

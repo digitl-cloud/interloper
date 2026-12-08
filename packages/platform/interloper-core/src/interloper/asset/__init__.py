@@ -1,25 +1,27 @@
-"""Assets: the core data-producing component, its execution context, and its decorator."""
+"""Assets: the data-producing component, how it computes and is stored, its context, and its decorators."""
 
 from interloper.asset.base import Asset, AssetDefinition
+from interloper.asset.compute import Compute, Python, Sql
 from interloper.asset.context import ExecutionContext
+from interloper.asset.decorator import asset, reference, sql_view
 from interloper.asset.output import Output
-from interloper.asset.reference import Reference
+from interloper.asset.storage import External, Storage, Table, View
 from interloper.asset.upstream import Upstream
-from interloper.asset.view import View
-
-# isort: split
-# Bound after the submodules they share a name with: importing a submodule rebinds its name on the package.
-from interloper.asset.decorator import asset, reference, view
 
 __all__ = [
     "Asset",
     "AssetDefinition",
+    "Compute",
     "ExecutionContext",
+    "External",
     "Output",
-    "Reference",
+    "Python",
+    "Sql",
+    "Storage",
+    "Table",
     "Upstream",
     "View",
     "asset",
     "reference",
-    "view",
+    "sql_view",
 ]

@@ -1,4 +1,4 @@
-"""Tests for views: assets whose definition, not data, is materialized."""
+"""Tests for computes: how an asset refers to its upstreams and what its run returns."""
 
 from __future__ import annotations
 
@@ -69,11 +69,11 @@ class Shop(il.Source):
 
 @il.source
 class Reporting(il.Source):
-    @il.view(relations={"orders": il.Relation("asset", "shop.orders", many=True)})
+    @il.sql_view(relations={"orders": il.Relation("asset", "shop.orders", many=True)})
     def order_totals(self, orders: list[il.Upstream]) -> str:
         return " UNION ALL ".join(f"SELECT date, total FROM {upstream.data.name}" for upstream in orders)
 
-    @il.view
+    @il.sql_view
     def daily_totals(self, order_totals: il.Upstream) -> str:
         return f"SELECT date, SUM(total) AS total FROM {order_totals.data.name} GROUP BY date"
 
@@ -87,10 +87,10 @@ def _reset() -> None:
 
 class TestDefinition:
     def test_a_view_is_an_asset_that_reads_no_upstream_data(self):
-        assert issubclass(il.View, il.Asset)
-        assert il.View.reads_upstream_data is False
-        assert il.View.kind == "asset"
-        assert Reporting.order_totals.dialect is None
+        assert isinstance(Reporting.order_totals.storage, il.View)
+        assert Reporting().order_totals.reads_upstream_data is False
+        assert Reporting.order_totals.kind == "asset"
+        assert Reporting.order_totals.compute == il.Sql()
 
     def test_upstream_relations_are_inferred_as_for_assets(self):
         relation = Reporting.daily_totals.relations["order_totals"]
@@ -110,33 +110,12 @@ class TestRun:
         definition = il.run(reporting.order_totals.run_async(None, il.DAG(unrelated()), {}))
         assert '"orders"' in definition
 
-    def test_a_run_hands_data_references_and_creates_the_view(self):
-        warehouse = RecordingWarehouse(id="warehouse")
-        shop_a = Shop(id="a", destinations=[warehouse], enabled=False)
-        shop_b = Shop(id="b", destinations=[warehouse], enabled=False)
-        reporting = Reporting(destinations=[warehouse])
-
-        il.DAG(shop_a, shop_b, reporting).materialize()
-
-        assert RecordingWarehouse.views == [
-            (
-                "order_totals",
-                "reporting",
-                'SELECT date, total FROM "shop"."orders" UNION ALL SELECT date, total FROM "shop"."orders"',
-            ),
-            (
-                "daily_totals",
-                "reporting",
-                'SELECT date, SUM(total) AS total FROM "reporting"."order_totals" GROUP BY date',
-            ),
-        ]
-
     def test_upstream_data_is_the_destinations_reference(self):
         warehouse = RecordingWarehouse(id="warehouse")
         reporting = Reporting(destinations=[warehouse])
         seen: list[Any] = []
 
-        @il.view(relations={"order_totals": il.Relation("asset", "reporting.order_totals")})
+        @il.sql_view(relations={"order_totals": il.Relation("asset", "reporting.order_totals")})
         def probe(order_totals: il.Upstream) -> str:
             seen.append(order_totals.data)
             return "SELECT 1"
@@ -174,7 +153,7 @@ class TestRun:
         warehouse = TrackingWarehouse(id="warehouse")
         reporting = Reporting(destinations=[warehouse])
 
-        @il.view(relations={"order_totals": il.Relation("asset", "reporting.order_totals")})
+        @il.sql_view(relations={"order_totals": il.Relation("asset", "reporting.order_totals")})
         def probe(order_totals: il.Upstream) -> str:
             return f"SELECT * FROM {order_totals.data.name}"
 
@@ -199,37 +178,8 @@ class TestRun:
         dag.materialize()
         assert time.monotonic() - started < 0.9
 
-    def test_a_partitioned_run_recreates_the_same_view(self):
-        warehouse = RecordingWarehouse(id="warehouse")
-        reporting = Reporting(destinations=[warehouse])
-        shop = Shop(destinations=[warehouse], enabled=False)
-        dag = il.DAG(shop, reporting)
-        dag.materialize(il.TimePartition(dt.date(2026, 1, 1)))
-        dag.materialize(il.TimePartition(dt.date(2026, 1, 2)))
-        created = [sql for table, _, sql in RecordingWarehouse.views if table == "order_totals"]
-        assert len(created) == 2 and created[0] == created[1]
-
-    def test_a_failed_creation_fails_the_view(self):
-        class Refusing(RecordingWarehouse):
-            def replace_view(self, table, dataset, sql):
-                raise RuntimeError("column date not found")
-
-        warehouse = Refusing(id="warehouse")
-        reporting = Reporting(destinations=[warehouse])
-        shop = Shop(destinations=[warehouse], enabled=False)
-        result = il.DAG(shop, reporting).materialize()
-        assert result.status is ExecutionStatus.FAILED
-        assert result.executions[reporting.order_totals.id].error == "RuntimeError: column date not found"
-        assert result.executions[reporting.daily_totals.id].status is ExecutionStatus.CANCELED
-
-    def test_a_disabled_view_creates_nothing(self):
-        warehouse = RecordingWarehouse(id="warehouse")
-        reporting = Reporting(destinations=[warehouse], enabled=False)
-        assert il.run(reporting.order_totals.materialize_async(None, None, {})) is None
-        assert RecordingWarehouse.views == []
-
     def test_a_run_without_exactly_one_destination_is_a_config_error(self):
-        @il.view
+        @il.sql_view
         def constant() -> str:
             return "SELECT 1"
 
@@ -253,7 +203,7 @@ class TestValidation:
             il.DAG(shop, Reporting())
 
     def test_a_raw_ibis_view_must_match_its_destinations_dialect(self):
-        @il.view(dialect="bigquery")
+        @il.sql_view(compute=il.Sql("bigquery"))
         def sharded() -> str:
             return "SELECT * FROM `p.d.events_*`"
 
@@ -265,4 +215,4 @@ class TestValidation:
         reporting = Reporting()
         rebuilt = il.Component.from_spec(reporting.to_spec())
         assert isinstance(rebuilt, Reporting)
-        assert isinstance(rebuilt.order_totals, il.View)
+        assert isinstance(rebuilt.order_totals.storage, il.View)

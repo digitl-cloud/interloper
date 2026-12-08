@@ -1189,6 +1189,7 @@ class Component(Serializable):
 
         cls.relations = {**inherited, **own}
         for name, relation in cls.relations.items():
+            cls._refuse_setting_name(name)
             stamped = relation.model_copy(update={"name": name})
             cls.relations[name] = stamped
             setattr(cls, name, stamped)
@@ -1205,6 +1206,22 @@ class Component(Serializable):
             f"{cls.__name__} declares '{UPSTREAM}', which is a reserved relation name: the framework gives it to "
             f"every component whose assets read another source's assets"
         )
+
+    @classmethod
+    def _refuse_setting_name(cls, name: str) -> None:
+        """Refuse a relation named after a setting: binding it would replace the setting on the class.
+
+        Args:
+            name: The relation's name.
+
+        Raises:
+            TypeError: If a setting of the class has that name.
+        """
+        if name in cls.__class_vars__:
+            raise TypeError(
+                f"{cls.__name__}.{name} is a relation named after the '{name}' setting; "
+                f"a component's relations and settings never share a name"
+            )
 
     @classmethod
     def _carry_upstream(cls, upstream: Relation | None) -> None:
