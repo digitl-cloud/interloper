@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import inspect
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from pydantic import ConfigDict, Field, model_validator
@@ -222,12 +222,15 @@ class Source(Component, Workload):
 
         Supports two shapes for the ``assets`` init kwarg:
 
-        - ``list[Asset]``: a pre-built list; passed through untouched.
+        - ``list[Asset]``: a pre-built list; passed through untouched, and
+          refused in `model_post_init` when it holds an asset no
+          ``asset_types`` entry declares.
         - ``dict[str, dict]``: an override map keyed by asset key, where
           each value is the ``init`` payload for that asset.  The source
           is the unit of reconstruction: for every entry in
           ``asset_types`` the map names we build ``asset_class(**overrides)``;
-          an asset the map leaves out is left out of the source.
+          an asset the map leaves out is left out of the source, and a key
+          no ``asset_types`` entry declares is refused.
 
         This is what ``Source.to_spec()`` emits and what
         ``Spec.reconstruct()`` hands back in after the walker has resolved
@@ -248,6 +251,7 @@ class Source(Component, Workload):
         if not isinstance(assets, dict):
             return data
 
+        cls._refuse_undeclared(assets)
         instances: list[Asset] = []
         for asset_class in cls.asset_types:
             if asset_class.key not in assets:
@@ -256,8 +260,25 @@ class Source(Component, Workload):
         data["assets"] = instances
         return data
 
+    @classmethod
+    def _refuse_undeclared(cls, keys: Iterable[str]) -> None:
+        """Refuse an asset this source does not declare, whichever shape ``assets`` was given in.
+
+        Args:
+            keys: The keys of the assets given: an override map's keys, or the
+                keys of a list's instances.
+
+        Raises:
+            ConfigError: If a key names no ``asset_types`` entry, naming it and
+                the declared keys.
+        """
+        declared = {asset_class.key for asset_class in cls.asset_types}
+        for key in keys:
+            if key not in declared:
+                raise ConfigError(f"{cls.__name__} declares no asset '{key}' (declared: {sorted(declared)})")
+
     def model_post_init(self, context: Any) -> None:
-        """Build the source's assets, own them, check where they land, and wire them to each other.
+        """Build the source's assets, refuse undeclared ones, own them, check where they land, and wire them.
 
         The assets are incomplete when built here: this source's own relation
         kwargs, which they read through it, are bound only after
@@ -276,6 +297,7 @@ class Source(Component, Workload):
         super().model_post_init(context)
         if not self.assets:
             self.assets = [cls() for cls in self.asset_types]
+        self._refuse_undeclared(asset.key for asset in self.assets)
         for asset in self.assets:
             if asset.parent is not None and asset.parent is not self:
                 raise ConfigError(
@@ -503,7 +525,7 @@ class Source(Component, Workload):
         """Bind each asset's sibling relations to this source's own asset instances.
 
         A relation the asset already holds is left alone, so a binding made by
-        hand or hydrated from persistence always wins.
+        hand or loaded from storage always wins.
         """
         by_key = {asset.key: asset for asset in self.assets}
         for asset_key, names in type(self).sibling_bindings().items():
@@ -511,7 +533,7 @@ class Source(Component, Workload):
             if asset is None:
                 continue
             for name, sibling_key in names.items():
-                if not asset.bound(name) and sibling_key in by_key:
+                if not asset.bound_ids(name) and sibling_key in by_key:
                     asset.bind(name, by_key[sibling_key])
 
     def format(self, template: str) -> str:

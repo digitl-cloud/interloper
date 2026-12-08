@@ -17,6 +17,7 @@ from interloper.component.base import (
 )
 from interloper.errors import ConfigError
 from interloper.serializable import SerializationContext, Spec
+from tests.conftest import LazyCollection
 
 # -- Fixtures ------------------------------------------------------------------
 
@@ -534,7 +535,7 @@ class TestBind:
         peer = Peer()
         other = Peer()
 
-        with pytest.raises(ConfigError, match="cannot point at the component itself"):
+        with pytest.raises(ConfigError, match=rf"cannot point at the component itself \(id '{peer.id}'\)"):
             peer.bind("peers", peer)
         peer.bind("peers", other)
         assert peer.peers == [other]
@@ -1058,3 +1059,239 @@ class TestFromInit:
 
         assert context.components[widget.id] is widget
         assert widget.bound("connection") is None
+
+
+# -- Parent and bound ids ------------------------------------------------------
+
+
+class OwningSource(il.Source):
+    """Source owning one asset, for ownership tests."""
+
+    class Item(il.Asset):
+        """One row."""
+
+        sibling: il.Asset | None = il.Relation("asset", "*.item", optional=True)
+
+        def data(self, context: il.ExecutionContext) -> Any:  # pragma: no cover
+            return []
+
+
+class TestParentAndBoundIds:
+    def test_parent_id_is_the_owners_id(self) -> None:
+        source = OwningSource()
+        assert source.assets[0].parent_id == source.id
+        assert source.parent_id is None
+
+    def test_bound_ids_lists_the_own_binding(self) -> None:
+        source, target = OwningSource(), OwningSource()
+        assert source.bound_ids(il.UPSTREAM) == []
+        source.bind(il.UPSTREAM, target)
+        assert source.bound_ids(il.UPSTREAM) == [target.id]
+        assert source.bound_ids("undeclared") == []
+
+
+# -- Lazy bindings -------------------------------------------------------------
+
+
+class LazyShop(il.Source):
+    """Source whose asset reads the source's connection through it."""
+
+    connection: Conn = il.Relation()
+
+    class Orders(il.Asset):
+        """One order row, read with the source's connection."""
+
+        connection: Conn = il.Relation(Conn)
+
+        def data(self, connection: Conn) -> Any:  # pragma: no cover
+            return []
+
+
+class LazyReport(il.Asset):
+    """Standalone asset reading the shop's orders and naming any number of sources."""
+
+    orders: il.Asset = il.Relation("asset", "lazy_shop.orders")
+    sources: list[il.Source] = il.Relation("source", many=True, optional=True)
+
+    def data(self, orders: il.Upstream) -> Any:  # pragma: no cover
+        return []
+
+
+def _ref(lazy: LazyCollection, component: il.Component) -> il.ComponentRef:
+    ref = lazy.get(component.id)
+    assert isinstance(ref, il.ComponentRef)
+    return ref
+
+
+class TestLazyBindings:
+    """A relation holds refs until it is read: a read builds them, one load per collection; a check builds nothing."""
+
+    @pytest.fixture
+    def connection(self) -> Conn:
+        return Conn(api_secret="s")
+
+    @pytest.fixture
+    def shop(self) -> LazyShop:
+        return LazyShop()
+
+    @pytest.fixture
+    def other(self) -> LazyShop:
+        return LazyShop()
+
+    @pytest.fixture
+    def lazy(self, shop: LazyShop, connection: Conn, other: LazyShop) -> LazyCollection:
+        return LazyCollection(shop, connection, other)
+
+    def test_binding_a_ref_builds_nothing(self, lazy: LazyCollection, shop: LazyShop) -> None:
+        orders = shop.assets[0]
+        report = LazyReport()
+
+        report.bind("orders", _ref(lazy, orders))
+
+        assert lazy.loads == []
+        assert report.bound_ids("orders") == [orders.id]
+
+    def test_reading_a_relation_builds_its_refs_in_one_load(self) -> None:
+        shop_one, shop_two, shop_three = LazyShop(), LazyShop(), LazyShop()
+        lazy = LazyCollection(shop_one, shop_two, shop_three)
+        report = LazyReport()
+        report.bind("sources", _ref(lazy, shop_one), _ref(lazy, shop_two), _ref(lazy, shop_three))
+
+        bound = report.bound("sources")
+
+        assert isinstance(bound, list)
+        assert len(bound) == 3
+        assert all(built is held for built, held in zip(bound, (shop_one, shop_two, shop_three), strict=True))
+        assert lazy.loads == [(shop_one.id, shop_two.id, shop_three.id)]
+        report.bound("sources")
+        assert lazy.loads == [(shop_one.id, shop_two.id, shop_three.id)]
+
+    def test_attribute_access_and_resolve_build_like_bound(self, lazy: LazyCollection, shop: LazyShop) -> None:
+        orders = shop.assets[0]
+        report = LazyReport()
+        report.bind("orders", _ref(lazy, orders))
+
+        assert report.orders is orders
+        assert lazy.loads == [(orders.id,)]
+        assert report.resolve("orders") is orders
+        assert lazy.loads == [(orders.id,)]
+
+    def test_checks_build_nothing(
+        self, lazy: LazyCollection, shop: LazyShop, connection: Conn, other: LazyShop
+    ) -> None:
+        orders = shop.assets[0]
+        report = LazyReport()
+        peer = Peer()
+        peers = LazyCollection(peer)
+
+        with pytest.raises(ConfigError, match="does not accept"):
+            report.bind("orders", _ref(lazy, connection))
+        with pytest.raises(ConfigError, match="cannot point at the component itself"):
+            peer.bind("peers", _ref(peers, peer))
+        report.bind("orders", _ref(lazy, orders))
+        report.bind("sources", _ref(lazy, shop), _ref(lazy, other))
+        shop.bind("connection", _ref(lazy, connection))
+
+        report.validate_relations()
+        report.validate_relations({orders.id: orders})
+        with pytest.raises(ConfigError, match="not in the DAG"):
+            report.validate_relations({})
+        shop.validate_relations()
+        orders.validate_relations()
+        assert lazy.loads == []
+        assert peers.loads == []
+
+    def test_a_read_through_the_owner_builds_the_owners_refs(
+        self, lazy: LazyCollection, shop: LazyShop, connection: Conn
+    ) -> None:
+        shop.bind("connection", _ref(lazy, connection))
+
+        assert shop.assets[0].resolve("connection") is connection
+        assert lazy.loads == [(connection.id,)]
+        assert shop.bound("connection") is connection
+        assert lazy.loads == [(connection.id,)]
+
+    def test_a_load_returning_no_instance_for_a_requested_id_is_a_config_error(
+        self, shop: LazyShop, other: LazyShop
+    ) -> None:
+        class ForgetfulCollection(LazyCollection):
+            """A collection whose load leaves out the first id it is asked for."""
+
+            def load(self, *component_ids: str) -> list[il.Component]:
+                """Load every id but the first.
+
+                Args:
+                    *component_ids: The ids to load.
+
+                Returns:
+                    The held components of every id but the first.
+                """
+                return super().load(*component_ids)[1:]
+
+        forgetful = ForgetfulCollection(shop, other)
+        report = LazyReport()
+        report.bind("sources", _ref(forgetful, shop), _ref(forgetful, other))
+
+        with pytest.raises(ConfigError, match=f"loaded no component with id {shop.id}$"):
+            report.bound("sources")
+
+    def test_bound_builds_only_the_own_binding(self, lazy: LazyCollection, shop: LazyShop, connection: Conn) -> None:
+        shop.bind("connection", _ref(lazy, connection))
+
+        assert shop.assets[0].bound("connection") is None
+        assert lazy.loads == []
+
+    def test_bindings_dedupe_by_id(self, lazy: LazyCollection, shop: LazyShop) -> None:
+        report = LazyReport()
+
+        report.bind("sources", _ref(lazy, shop))
+        report.bind("sources", shop)
+
+        assert report.bound_ids("sources") == [shop.id]
+
+    def test_a_built_component_bound_after_its_ref_takes_the_refs_place(
+        self, lazy: LazyCollection, shop: LazyShop, other: LazyShop
+    ) -> None:
+        report = LazyReport()
+
+        report.bind("sources", _ref(lazy, shop), _ref(lazy, other))
+        report.bind("sources", shop)
+
+        bound = report.bound("sources")
+        assert isinstance(bound, list)
+        assert bound[0] is shop
+        assert bound[1] is other
+        assert lazy.loads == [(other.id,)]
+
+    def test_unbind_matches_by_id(self, lazy: LazyCollection, shop: LazyShop, other: LazyShop) -> None:
+        report = LazyReport()
+        report.bind("sources", _ref(lazy, shop), _ref(lazy, other))
+
+        report.unbind("sources", shop)
+
+        assert report.bound_ids("sources") == [other.id]
+        assert lazy.loads == []
+
+    def test_unbinding_a_ref_detaches_the_built_component_of_its_id(
+        self, lazy: LazyCollection, shop: LazyShop, other: LazyShop
+    ) -> None:
+        report = LazyReport()
+        report.bind("sources", shop, other)
+
+        report.unbind("sources", _ref(lazy, shop))
+
+        assert report.bound_ids("sources") == [other.id]
+        assert lazy.loads == []
+
+    def test_refs_from_two_collections_load_once_per_collection_in_binding_order(self) -> None:
+        shop_one, shop_two, shop_three = LazyShop(), LazyShop(), LazyShop()
+        first, second = LazyCollection(shop_one, shop_two), LazyCollection(shop_three)
+        report = LazyReport()
+        report.bind("sources", _ref(first, shop_one), _ref(second, shop_three), _ref(first, shop_two))
+
+        bound = report.bound("sources")
+
+        assert isinstance(bound, list)
+        assert all(built is held for built, held in zip(bound, (shop_one, shop_three, shop_two), strict=True))
+        assert first.loads == [(shop_one.id, shop_two.id)]
+        assert second.loads == [(shop_three.id,)]

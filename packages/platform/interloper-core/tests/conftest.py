@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
 
+import interloper as il
 from interloper.representation import REPRESENTATIONS, Representation, RowsRepresentation
 from interloper.schema import Schema
 
@@ -65,3 +67,68 @@ def columnar(monkeypatch: pytest.MonkeyPatch) -> type[Columnar]:
     """
     monkeypatch.setitem(REPRESENTATIONS._entries, ColumnarRepresentation.key, ColumnarRepresentation())
     return Columnar
+
+
+class LazyCollection(il.Collection):
+    """A collection answering refs, as one over a database does: `load` is the only build, and it is recorded."""
+
+    def __init__(self, *components: il.Component) -> None:
+        """Hold *components* as `il.Collection` does, with no load recorded yet.
+
+        Args:
+            *components: The components to hold, answered as refs until loaded.
+        """
+        super().__init__(*components)
+        self.loads: list[tuple[str, ...]] = []
+
+    def _ref(self, component: il.Component) -> il.ComponentRef:
+        """The ref this collection answers for one held component.
+
+        Args:
+            component: The held component.
+
+        Returns:
+            A ref carrying the component's ids, kind and key, made by this collection.
+        """
+        return il.ComponentRef(
+            id=component.id,
+            kind=component.kind,
+            key=component.key,
+            source_key=component.identity.source_key,
+            parent_id=component.parent_id,
+            enabled=getattr(component, "enabled", True),
+            collection=self,
+        )
+
+    def get(self, component_id: str) -> il.Component | il.ComponentRef | None:
+        """Look one component up as a ref, building nothing.
+
+        Args:
+            component_id: The component's id.
+
+        Returns:
+            A ref to the held component, ``None`` when none is held under the id.
+        """
+        held = self._held.get(component_id)
+        return self._ref(held) if held is not None else None
+
+    def __iter__(self) -> Iterator[il.Component | il.ComponentRef]:
+        """Iterate a ref per held component.
+
+        Yields:
+            A ref for each held component.
+        """
+        for component in list(self._held.values()):
+            yield self._ref(component)
+
+    def load(self, *component_ids: str) -> list[il.Component]:
+        """Record the load, then return the held components.
+
+        Args:
+            *component_ids: The ids to load.
+
+        Returns:
+            The held components, in argument order.
+        """
+        self.loads.append(component_ids)
+        return [self._held[component_id] for component_id in component_ids]

@@ -5,6 +5,7 @@
 # strings) for ``Asset._collect`` to infer their relations.
 
 import datetime as dt
+from pathlib import Path
 from typing import Any, ClassVar, cast
 
 import pytest
@@ -20,6 +21,7 @@ from interloper.errors import (
 from interloper.partitioning import ListPartitionConfig, PartitionConfig
 from interloper.runner import ExecutionStatus
 from interloper.serializable import Spec
+from tests.conftest import LazyCollection
 
 # -- Minimal asset/source fixtures used by small-topology tests ----------------
 
@@ -266,6 +268,38 @@ class FakeRollup(il.Source):
         campaigns: list[il.Asset] = il.Relation("asset", "*.campaigns", many=True, optional=True)
         orders: il.Asset | None = il.Relation("asset", "shop_a.orders", optional=True)
         base: il.Asset | None = il.Relation("asset", "base", optional=True)
+
+        def data(self, context: il.ExecutionContext) -> Any:  # pragma: no cover
+            return []
+
+
+class FbLikeStar(il.Source):
+    """Star schema over the campaigns of every ``fb_like`` instance."""
+
+    class DimCampaigns(il.Asset):
+        """One row per campaign of every instance."""
+
+        campaigns: list[il.Asset] = il.Relation("asset", "fb_like.campaigns", many=True, optional=True)
+
+        def data(self, context: il.ExecutionContext) -> Any:  # pragma: no cover
+            return []
+
+    class FactCampaigns(il.Asset):
+        """One row per campaign and day of every instance, over the same campaigns."""
+
+        campaigns: list[il.Asset] = il.Relation("asset", "fb_like.campaigns", many=True, optional=True)
+
+        def data(self, context: il.ExecutionContext) -> Any:  # pragma: no cover
+            return []
+
+
+class FbLikeLatest(il.Source):
+    """Source whose asset reads the campaigns of a single ``fb_like`` instance."""
+
+    class LatestCampaigns(il.Asset):
+        """The campaigns of one instance."""
+
+        campaigns: il.Asset | None = il.Relation("asset", "fb_like.campaigns", optional=True)
 
         def data(self, context: il.ExecutionContext) -> Any:  # pragma: no cover
             return []
@@ -710,7 +744,7 @@ class TestDeclaredResolution:
 
     def test_qualified_key_with_two_matches_is_ambiguous(self):
         shop_one, shop_two, finance = FakeShop(), FakeShop(), FakeFinance()
-        with pytest.raises(DAGError, match="2 matching assets"):
+        with pytest.raises(DAGError, match="matches 2 assets"):
             DAG(shop_one, shop_two, finance)
 
     def test_unbound_slot_fails_at_build(self):
@@ -728,6 +762,13 @@ class TestDeclaredResolution:
         assert {leg.id for leg in matcher.campaigns} == {a.campaigns.id, b.campaigns.id}
         assert set(dag.predecessors[matcher.id]) == {a.campaigns.id, b.campaigns.id}
         assert [op.key for op in dag.topological_generations()[-1]] == ["fake_matcher"]
+
+    def test_a_many_relation_binds_in_collection_order(self):
+        fb1, tt, fb2, rollup = FbLike(), TtLike(), FbLike(), FakeRollup()
+        dag = DAG(fb1, tt, fb2, rollup)
+        campaigns = [fb1.campaigns.id, tt.campaigns.id, fb2.campaigns.id]
+        assert rollup.totals.bound_ids("campaigns") == campaigns
+        assert [upstream for upstream in dag.predecessors[rollup.totals.id] if upstream in campaigns] == campaigns
 
     def test_many_slot_without_match_fails_unless_optional(self):
         with pytest.raises(ConfigError, match="unbound"):
@@ -763,7 +804,7 @@ class TestDeclaredResolution:
 
 
 class TestUpstreamSources:
-    def test_a_sources_upstream_sources_narrow_what_its_assets_follow(self) -> None:
+    def test_a_sources_upstream_sources_narrow_its_assets_automatic_relations(self) -> None:
         a, b = FbLike(), TtLike()
         rollup = FakeRollup()
         rollup.bind(il.UPSTREAM, a)
@@ -792,29 +833,19 @@ class TestUpstreamSources:
         DAG(a, rollup)
         assert rollup.totals.bound("base") is rollup.base
 
-    def test_without_upstream_sources_relations_follow_the_dag(self) -> None:
+    def test_without_upstream_sources_automatic_relations_match_the_whole_dag(self) -> None:
         a, b = FbLike(), TtLike()
         rollup = FakeRollup()
         DAG(a, b, rollup)
         assert {asset.id for asset in rollup.totals.bound("campaigns")} == {a.campaigns.id, b.campaigns.id}
 
-    def test_unbinding_every_upstream_source_follows_the_dag_again(self) -> None:
+    def test_unbinding_every_upstream_source_matches_the_whole_dag_again(self) -> None:
         a, b = FbLike(), TtLike()
         rollup = FakeRollup()
         rollup.bind(il.UPSTREAM, a)
         rollup.unbind(il.UPSTREAM, a)
         DAG(a, b, rollup)
         assert {asset.id for asset in rollup.totals.bound("campaigns")} == {a.campaigns.id, b.campaigns.id}
-
-    def test_upstream_sources_reads_the_asset_then_its_source(self) -> None:
-        a, b = FbLike(), TtLike()
-        rollup = FakeRollup()
-        assert rollup.totals.upstream_sources() is None
-        rollup.bind(il.UPSTREAM, a)
-        assert rollup.totals.upstream_sources() == [a]
-        rollup.totals.bind(il.UPSTREAM, b)
-        assert rollup.totals.upstream_sources() == [b]
-        assert rollup.base.upstream_sources() is None
 
 
 class TestUpstreamSourceSpecs:
@@ -845,8 +876,8 @@ class TestUpstreamSourceSpecs:
 
         assert len(self._specs_of(document, a.id)) == 1
         totals = self._totals(DAG.from_spec(DAGSpec.model_validate(document)))
-        campaigns = totals.bound("campaigns")
-        assert [source.id for source in totals.upstream_sources() or []] == [a.id]
+        campaigns, source = totals.bound("campaigns"), totals.source
+        assert source is not None and source.bound_ids(il.UPSTREAM) == [a.id]
         assert isinstance(campaigns, list) and [asset.id for asset in campaigns] == [a.campaigns.id]
 
     def test_an_upstream_source_outside_the_graph_is_written_without_its_relations_or_assets(self) -> None:
@@ -860,7 +891,8 @@ class TestUpstreamSourceSpecs:
         assert "connection" not in (written.get("init") or {}) and "assets" not in (written.get("init") or {})
         assert "secret" not in str(document)
         totals = self._totals(DAG.from_spec(DAGSpec.model_validate(document)))
-        assert [source.id for source in totals.upstream_sources() or []] == [upstream.id]
+        source = totals.source
+        assert source is not None and source.bound_ids(il.UPSTREAM) == [upstream.id]
         assert totals.bound("campaigns") == []
 
 
@@ -888,6 +920,92 @@ class TestReadOnlyUpstreams:
     def test_required_unbound_after_resolution_fails(self):
         with pytest.raises(ConfigError, match="unbound"):
             DAG(FinanceSingle())
+
+
+class TestCollection:
+    def test_a_dag_without_a_collection_matches_its_nodes_only(self) -> None:
+        star = FbLikeStar()
+        dag = DAG(star)
+        assert star.dim_campaigns.bound_ids("campaigns") == []
+        assert star.fact_campaigns.bound_ids("campaigns") == []
+        assert {operation.id for operation in dag.operations} == {star.dim_campaigns.id, star.fact_campaigns.id}
+
+    def test_a_dag_matches_its_nodes_first_then_its_collection(self) -> None:
+        fb1, fb2, star = FbLike(), FbLike(), FbLikeStar()
+        dag = DAG(star, collection=il.Collection(fb1, fb2))
+        assert star.dim_campaigns.bound_ids("campaigns") == [fb1.campaigns.id, fb2.campaigns.id]
+        assert dag.operation_map[fb1.campaigns.id].enabled is False
+        assert dag.operation_map[fb2.campaigns.id].enabled is False
+        assert dag.get_predecessors(star.dim_campaigns.id) == [fb1.campaigns.id, fb2.campaigns.id]
+
+    def test_a_node_comes_before_the_collection_whatever_the_collection_order(self) -> None:
+        fb1, fb2, star = FbLike(), FbLike(), FbLikeStar()
+        dag = DAG(star, fb2, collection=il.Collection(fb1, fb2))
+        assert star.dim_campaigns.bound_ids("campaigns") == [fb2.campaigns.id, fb1.campaigns.id]
+        assert dag.operation_map[fb2.campaigns.id] is fb2.campaigns
+        assert dag.operation_map[fb1.campaigns.id].enabled is False
+        assert dag.get_predecessors(star.dim_campaigns.id) == [fb2.campaigns.id, fb1.campaigns.id]
+
+    def test_a_node_the_collection_also_holds_counts_once(self) -> None:
+        fb1, fb2, star, latest = FbLike(), FbLike(), FbLikeStar(), FbLikeLatest()
+        lazy = LazyCollection(fb1, fb2)
+        dag = DAG(star, fb1, collection=lazy)
+        bound = star.dim_campaigns.bound("campaigns")
+        assert isinstance(bound, list) and [asset.id for asset in bound] == [fb1.campaigns.id, fb2.campaigns.id]
+        assert bound[0] is fb1.campaigns
+        assert dag.operation_map[fb1.campaigns.id] is fb1.campaigns
+        assert all(fb1.campaigns.id not in load for load in lazy.loads)
+
+        DAG(latest, fb1, collection=LazyCollection(fb1))
+        assert latest.latest_campaigns.bound("campaigns") is fb1.campaigns
+
+    def test_a_dag_binds_each_collection_match_once(self) -> None:
+        fb1, fb2, star = FbLike(), FbLike(), FbLikeStar()
+        lazy = LazyCollection(fb1, fb2)
+        DAG(star, collection=lazy)
+        dimension, fact = star.dim_campaigns.bound("campaigns"), star.fact_campaigns.bound("campaigns")
+        assert isinstance(dimension, list) and isinstance(fact, list)
+        assert [asset.id for asset in dimension] == [fb1.campaigns.id, fb2.campaigns.id]
+        assert all(read is other for read, other in zip(dimension, fact, strict=True))
+        assert lazy.loads
+        assert all(len(load) == len(set(load)) for load in lazy.loads)
+
+    def test_disabled_nodes_bind_nothing(self) -> None:
+        fb1, fb2, star = FbLike(), FbLike(), FbLikeStar(enabled=False)
+        lazy = LazyCollection(fb1, fb2)
+        DAG(star, collection=lazy)
+        assert star.dim_campaigns.bound_ids("campaigns") == []
+        assert star.fact_campaigns.bound_ids("campaigns") == []
+        assert lazy.loads == []
+
+    @pytest.mark.parametrize("collection_class", [il.Collection, LazyCollection])
+    def test_a_single_valued_relation_with_two_collection_matches_is_a_dag_error(
+        self, collection_class: type[il.Collection]
+    ) -> None:
+        fb1, fb2 = FbLike(), FbLike()
+        with pytest.raises(DAGError, match="matches 2 assets") as raised:
+            DAG(FbLikeLatest(), collection=collection_class(fb1, fb2))
+        assert f"fb_like.campaigns#{fb1.campaigns.id[:8]}" in str(raised.value)
+        assert f"fb_like.campaigns#{fb2.campaigns.id[:8]}" in str(raised.value)
+
+    def test_from_spec_hands_its_collection_to_the_dag(self) -> None:
+        fb1, star = FbLike(), FbLikeStar()
+        dag = DAG.from_spec(DAG(star).to_spec(), collection=il.Collection(fb1))
+        node = dag.operation_map[fb1.campaigns.id]
+        assert node.enabled is False
+        assert dag.get_predecessors(star.dim_campaigns.id) == [fb1.campaigns.id]
+
+    def test_from_spec_file_hands_its_collection_to_the_dag(self, tmp_path: Path) -> None:
+        import yaml
+
+        fb1, star = FbLike(), FbLikeStar()
+        file = tmp_path / "star.yaml"
+        items = DAG(star).to_spec().items
+        file.write_text(yaml.safe_dump_all([item.model_dump(mode="json", exclude_none=True) for item in items]))
+        dag = DAG.from_spec_file(file, collection=il.Collection(fb1))
+        node = dag.operation_map[fb1.campaigns.id]
+        assert node.enabled is False
+        assert dag.get_predecessors(star.dim_campaigns.id) == [fb1.campaigns.id]
 
 
 # -- Traversal -----------------------------------------------------------------

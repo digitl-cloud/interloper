@@ -18,7 +18,7 @@ import inspect
 import os
 import re
 import uuid
-from collections.abc import Callable, Collection, Iterable
+from collections import abc
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
@@ -31,7 +31,9 @@ if TYPE_CHECKING:
     from types import FunctionType
 
     from interloper.catalog.base import Catalog
+    from interloper.collection import Collection
     from interloper.component.base import Component
+    from interloper.component.ref import ComponentRef
     from interloper.serializable.body import ClassBody
 
 
@@ -247,7 +249,7 @@ class Spec(BaseModel):
         self,
         catalog: Catalog | None = None,
         *,
-        resolve: Callable[[str], Component] | None = None,
+        collection: Collection | None = None,
         context: SerializationContext | None = None,
     ) -> Serializable:
         """Import the class and rebuild the instance, walking nested specs.
@@ -271,10 +273,11 @@ class Spec(BaseModel):
             catalog: Catalog used to resolve ``key`` references, passed down
                 to nested specs. Defaults to the settings-configured catalog,
                 built lazily when a key is first encountered.
-            resolve: Called with the id of a reference the document itself
-                does not carry, to reach a component that lives outside it.
-                ``None`` makes such a reference an error. Only read when this
-                call starts the context; a given *context* carries its own.
+            collection: The components that exist beyond the document; a
+                reference the document does not carry resolves through its
+                ``get``. ``None`` makes such a reference an error. Only read
+                when this call starts the context; a given *context* carries
+                its own.
             context: The state shared by every spec of a multi-root document.
                 ``None`` starts one for this spec alone and binds its
                 references before returning.
@@ -283,7 +286,7 @@ class Spec(BaseModel):
             The reconstructed instance.
         """
         owns = context is None
-        context = SerializationContext(resolve=resolve) if context is None else context
+        context = SerializationContext(collection=collection) if context is None else context
         cls = self._resolve(catalog)
         init: dict[str, Any] = {"id": self.id} if self.id else {}
         init.update({name: self._load(value, catalog, context) for name, value in (self.init or {}).items()})
@@ -355,22 +358,22 @@ class SerializationContext:
 
     def __init__(
         self,
-        components: Iterable[Component] = (),
+        components: abc.Iterable[Component] = (),
         *,
-        resolve: Callable[[str], Component] | None = None,
+        collection: Collection | None = None,
     ) -> None:
         """Start a context, closed over *components* when any are given.
 
         Args:
             components: The components this context carries from the start,
                 a graph's nodes. Given, the context is closed; empty, open.
-            resolve: Called with the id of a reference the context does not
-                carry when reading, to reach a component that lives outside
-                the document. ``None`` makes such a reference an error.
+            collection: The components that exist beyond the document; a
+                reference the document does not carry resolves through its
+                ``get``. ``None`` makes such a reference an error.
         """
         self.components: dict[str, Component] = {component.id: component for component in components}
         self.closed = bool(self.components)
-        self._resolve = resolve
+        self._collection = collection
         self._owed: list[tuple[str, str, list[Any]]] = []
 
     # -- Both directions -------------------------------------------------------
@@ -393,7 +396,7 @@ class SerializationContext:
             for child in instance.owned:
                 self.components.setdefault(child.id, child)
 
-    def carried(self, components: Iterable[Component]) -> list[Component]:
+    def carried(self, components: abc.Iterable[Component]) -> list[Component]:
         """The instances a writer should write for some owned components.
 
         A closed context writes only the owned components it carries, and
@@ -412,7 +415,23 @@ class SerializationContext:
         return [self.components[component.id] for component in components if component.id in self.components]
 
     # -- Writing ---------------------------------------------------------------
-    def emit(self, target: Component) -> dict[str, Any] | None:
+    def inlines(self, target: Component | ComponentRef) -> bool:
+        """Whether `emit` writes a bound target in full rather than as a reference.
+
+        A target that has no owner and that the context does not carry yet is
+        written in full; any other is written as a reference, or not at all
+        (see `emit`). Read from the target's ids alone, so a ref is answered
+        without being built.
+
+        Args:
+            target: The bound component, or the ref to it, about to be written.
+
+        Returns:
+            True when the target has no owner and the context does not carry it.
+        """
+        return target.parent_id is None and target.id not in self.components
+
+    def emit(self, target: Component | ComponentRef) -> dict[str, Any] | None:
         """Write one bound target: in full, as a reference, or not at all.
 
         The manifest rule in one place. A target that has an owner travels
@@ -420,23 +439,23 @@ class SerializationContext:
         context that does not carry it drops it instead, since nothing in
         the document would answer the reference. A target without an owner
         is written in full the first time the traversal reaches it and as a
-        reference afterwards.
+        reference afterwards. Only the targets `inlines` answers true for are
+        written from their instance, so a writer builds those refs first (see
+        `Component.to_spec`) and hands every other ref as it is.
 
         Args:
-            target: The bound component to write.
+            target: The bound component, or the ref to it, to write.
 
         Returns:
             The target's spec as a JSON-able mapping, the ``{"ref": id}``
             standing in for it, or ``None`` when the document cannot carry
             it.
         """
-        if target.parent is not None:
-            if self.closed and target.id not in self.components:
-                return None
-            return Spec.reference(target.id)
-        if target.id in self.components:
-            return Spec.reference(target.id)
-        return target.to_spec(context=self).model_dump(mode="json", exclude_defaults=True)
+        if self.inlines(target):
+            return cast("Component", target).to_spec(context=self).model_dump(mode="json", exclude_defaults=True)
+        if target.parent_id is not None and self.closed and target.id not in self.components:
+            return None
+        return Spec.reference(target.id)
 
     # -- Reading ---------------------------------------------------------------
     def hold(self, init: dict[str, Any]) -> dict[str, Any]:
@@ -479,13 +498,15 @@ class SerializationContext:
         """Bind every held reference, then check each root.
 
         The second pass of reading. A reference resolves against the context
-        first and through *resolve* only when the context does not carry it.
-        Validation comes last, once nothing is missing, on every root: a
-        parent cascades into the children it owns.
+        first and through the collection only when the context does not
+        carry it; a ref the collection answers is bound as it is, built by
+        the first read of the relation. Validation comes last, once nothing
+        is missing, on every root: a parent cascades into the children it
+        owns.
 
         Raises:
             SpecError: If a pinned init built no component, or a reference
-                names one that neither the context nor *resolve* supplies.
+                names one that neither the context nor the collection supplies.
         """
         from interloper.errors import SpecError
 
@@ -499,23 +520,24 @@ class SerializationContext:
             if component.parent is None:
                 component.validate_relations()
 
-    def _lookup(self, reference: str) -> Component:
-        """Find the component a reference names.
+    def _lookup(self, reference: str) -> Component | ComponentRef:
+        """Find the component a reference names, without building it.
 
         Args:
             reference: The referenced component's id.
 
         Returns:
-            The referenced component.
+            The component the context carries, else the collection's answer:
+            a component, or a ref to one.
 
         Raises:
-            SpecError: If neither the context nor *resolve* supplies it.
+            SpecError: If neither the context nor the collection supplies it.
         """
         from interloper.errors import SpecError
 
-        target = self.components.get(reference)
-        if target is None and self._resolve is not None:
-            target = self._resolve(reference)
+        target: Component | ComponentRef | None = self.components.get(reference)
+        if target is None and self._collection is not None:
+            target = self._collection.get(reference)
         if target is None:
             raise SpecError(f"unresolved reference '{reference}'")
         return target
@@ -788,7 +810,7 @@ class Serializable(BaseModel):
         """
         return Spec(path=self.path(), init=init)
 
-    def _fields_init(self, *, without: Collection[str] = ()) -> dict[str, Any]:
+    def _fields_init(self, *, without: abc.Collection[str] = ()) -> dict[str, Any]:
         """Serialize this instance's fields into a spec init payload.
 
         Stored values are read, not attributes, so an inherited setting left
@@ -855,7 +877,7 @@ class Serializable(BaseModel):
         spec: Spec | dict[str, Any],
         catalog: Catalog | None = None,
         *,
-        resolve: Callable[[str], Component] | None = None,
+        collection: Collection | None = None,
     ) -> Self:
         """Reconstruct an instance from a spec.
 
@@ -866,8 +888,9 @@ class Serializable(BaseModel):
             spec: The spec (or its dict payload) to reconstruct.
             catalog: Catalog used to resolve ``key`` references. Defaults to
                 the settings-configured catalog, built lazily.
-            resolve: Called with the id of a reference the spec itself does
-                not carry; ``None`` makes such a reference an error.
+            collection: The components that exist beyond the document; a
+                reference the document does not carry resolves through its
+                ``get``. ``None`` makes such a reference an error.
 
         Returns:
             The reconstructed instance.
@@ -878,7 +901,7 @@ class Serializable(BaseModel):
         """
         if isinstance(spec, dict):
             spec = Spec(**spec)
-        instance = spec.reconstruct(catalog, resolve=resolve)
+        instance = spec.reconstruct(catalog, collection=collection)
         if not isinstance(instance, cls):
             raise TypeError(f"'{spec.key or spec.path}' does not reconstruct to a {cls.__name__}")
         return instance
@@ -902,7 +925,7 @@ class Serializable(BaseModel):
         path: str | Path,
         catalog: Catalog | None = None,
         *,
-        resolve: Callable[[str], Component] | None = None,
+        collection: Collection | None = None,
     ) -> Self:
         """Reconstruct an instance from a spec file.
 
@@ -916,10 +939,11 @@ class Serializable(BaseModel):
                 ``Path``.
             catalog: Catalog used to resolve ``key`` references. Defaults to
                 the settings-configured catalog, built lazily.
-            resolve: Called with the id of a reference the document itself
-                does not carry; ``None`` makes such a reference an error.
+            collection: The components that exist beyond the document; a
+                reference the document does not carry resolves through its
+                ``get``. ``None`` makes such a reference an error.
 
         Returns:
             The reconstructed instance.
         """
-        return cls.from_spec(Spec.from_file(path), catalog, resolve=resolve)
+        return cls.from_spec(Spec.from_file(path), catalog, collection=collection)

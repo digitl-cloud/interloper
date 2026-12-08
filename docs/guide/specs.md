@@ -43,16 +43,20 @@ it:
   and is a `{ref: id}` at every later one. A destination shared by two sources is inline once
   and referenced once.
 
-A `{ref: id}` resolves inside the document first, then through `resolve=`:
+A `{ref: id}` resolves inside the document first, then through `collection=`:
 
 ```py
-il.Component.from_spec(spec, resolve=store.load)
-il.DAG.from_spec_file("daily.yaml", resolve=store.load)
+il.Component.from_spec(spec, collection=il.Collection(shop))
+il.DAG.from_spec_file("daily.yaml", collection=il.Collection(shop))
 ```
 
-In a hand-written manifest the referenced component has to be in the tree, since there is
-nothing else to ask. In the platform, the store resolves it. A reference nobody answers raises
-`SpecError`.
+In a hand-written manifest the referenced component has to be in the tree or in the collection
+passed in, since there is nothing else to ask. In the platform, the organisation's collection
+answers it. A reference nobody answers raises `SpecError`.
+
+`DAG.from_spec` and `DAG.from_spec_file` also hand the collection to the DAG they build: its
+automatic relations match the collection after the DAG's own nodes, and a match the document does
+not carry joins the run read-only (see [Dependencies](dependencies.md#how-wiring-works)).
 
 ## Sources and their assets
 
@@ -67,7 +71,9 @@ Shop(account_id="act_1").to_spec().init
 
 Reconstruction builds each asset class with its overrides. The map is also the list of assets the
 source ends up with: an asset absent from a non-empty map does not exist after reconstruction.
-To restrict what runs while keeping every asset wired, use `select` instead.
+To restrict what runs while keeping every asset wired, use `select` instead. A key the source does
+not declare is refused, naming the keys it does declare, and so is an undeclared asset in an
+`assets=[...]` list given in code.
 
 ## Spec files
 

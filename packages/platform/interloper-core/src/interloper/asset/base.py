@@ -366,28 +366,6 @@ class Asset(Operation, metaclass=AssetMeta):
         """
         return cast("Source | None", self.parent)
 
-    def upstream_sources(self) -> list[Source] | None:
-        """The sources this asset's relations reading other sources are narrowed to.
-
-        Its own `UPSTREAM` sources when it binds any, else all of its
-        source's: unlike a relation read through the owner, a source's
-        upstream sources are not filtered per asset, so one none of whose
-        assets this asset reads leaves its relations reading nothing.
-
-        Returns:
-            The upstream sources, or ``None`` when the asset reads no other
-            source, or when neither it nor its source binds any: its relations
-            then match the whole pool.
-        """
-        if UPSTREAM not in type(self).relations:
-            return None
-        for holder in (self, self.source):
-            if holder is not None and UPSTREAM in type(holder).relations:
-                bound = holder.bound(UPSTREAM)
-                if bound:
-                    return cast("list[Source]", bound)
-        return None
-
     @property
     def table(self) -> str:
         """The physical table (or leaf) name this asset materializes to, or refers to.
@@ -652,7 +630,7 @@ class Asset(Operation, metaclass=AssetMeta):
                 continue
             elif "asset" in relations[name].kinds:
                 # Bind-time validation is what makes this cast sound: only an asset is accepted here.
-                targets = cast("list[Asset]", self._bound.get(name, []))
+                targets = cast("list[Asset]", self._built_binding(name))
                 if targets and dag is None:
                     raise AssetError(
                         f"Asset '{self.key}' has upstreams but no DAG provided. "
