@@ -32,8 +32,10 @@ def app_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INTERLOPER_TIKTOK_CLIENT_SECRET", "app-secret")
 
 
-def _connection(handler: Callable[[httpx2.Request], httpx2.Response]) -> TiktokAdsConnection:
-    connection = TiktokAdsConnection(access_token="access-token")
+def _connection(
+    handler: Callable[[httpx2.Request], httpx2.Response], connection: TiktokAdsConnection | None = None
+) -> TiktokAdsConnection:
+    connection = connection or TiktokAdsConnection(access_token="access-token")
     connection.__dict__["client"] = il.AsyncRESTClient(
         BASE_URL, headers={"Access-Token": "access-token"}, transport=httpx2.MockTransport(handler)
     )
@@ -47,6 +49,21 @@ def _advertisers(_: httpx2.Request) -> httpx2.Response:
         {"advertiser_id": "1", "advertiser_name": "Alpha"},
     ]
     return httpx2.Response(200, json={"code": 0, "message": "OK", "data": {"list": advertisers}})
+
+
+class TestDefinition:
+    def test_the_manual_form_asks_for_the_app_credentials(self):
+        schema = TiktokAdsConnection.definition().config_schema
+
+        assert schema["x-oauth"]["fields"] == {
+            "client_id": "app_id",
+            "client_secret": "app_secret",
+            "refresh_token": "access_token",
+        }
+        assert {"access_token", "app_id", "app_secret"} <= set(schema["required"])
+
+    def test_the_connection_has_no_renewal(self):
+        assert TiktokAdsConnection.renewable() is False
 
 
 class TestApi:
@@ -72,6 +89,19 @@ class TestAdvertisers:
         (request,) = requests
         assert request.url.path.endswith("/oauth2/advertiser/get/")
         assert dict(request.url.params) == {"app_id": "app-id", "secret": "app-secret"}
+
+    async def test_a_connection_entered_by_hand_lists_as_its_own_app(self):
+        requests: list[httpx2.Request] = []
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            requests.append(request)
+            return _advertisers(request)
+
+        connection = TiktokAdsConnection(access_token="access-token", app_id="own-app-id", app_secret="own-app-secret")
+        await _connection(handler, connection).advertisers()
+
+        (request,) = requests
+        assert dict(request.url.params) == {"app_id": "own-app-id", "secret": "own-app-secret"}
 
     async def test_a_rejected_lookup_raises_tiktoks_message(self):
         connection = _connection(lambda _: httpx2.Response(200, json=APP_MISMATCH))
