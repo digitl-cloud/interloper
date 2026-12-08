@@ -33,7 +33,7 @@ def warehouse(tmp_path: Path):
 
 
 def _advertiser(advertiser_id: str, warehouse) -> il.Source:
-    connection = TiktokAdsConnection(id="tt", access_token="x")
+    connection = TiktokAdsConnection(id="tt", access_token="x", app_id="1", app_secret="x")
     return TiktokAds(advertiser_id=advertiser_id, connection=connection, destinations=[warehouse], enabled=False)
 
 

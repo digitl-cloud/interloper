@@ -33,7 +33,9 @@ from interloper_assets.tiktok_ads.connector.source import TiktokAds
 
 
 def _source() -> Any:
-    return TiktokAds(id="src-1", advertiser_id="123", connection=TiktokAdsConnection(access_token="x"))
+    return TiktokAds(
+        id="src-1", advertiser_id="123", connection=TiktokAdsConnection(access_token="x", app_id="1", app_secret="x")
+    )
 
 
 class TestSourceNormalizer:
@@ -151,7 +153,7 @@ class TestAdgroups:
             page = {"list": [{"adgroup_id": "7"}], "page_info": {"total_page": 1}}
             return httpx2.Response(200, json={"code": 0, "data": page})
 
-        connection = TiktokAdsConnection(id="tt", access_token="x")
+        connection = TiktokAdsConnection(id="tt", access_token="x", app_id="1", app_secret="x")
         connection.__dict__["client"] = il.AsyncRESTClient(constants.BASE_URL, transport=httpx2.MockTransport(handler))
         source = TiktokAds(id="src-1", advertiser_id="123", connection=connection)
         asset = next(a for a in source.assets if type(a).key == "adgroups")
@@ -171,7 +173,7 @@ class TestAdgroups:
             requests.append(request)
             return httpx2.Response(200, json={"code": 0, "data": {"list": [], "page_info": {"total_page": 1}}})
 
-        connection = TiktokAdsConnection(id="tt", access_token="x")
+        connection = TiktokAdsConnection(id="tt", access_token="x", app_id="1", app_secret="x")
         connection.__dict__["client"] = il.AsyncRESTClient(constants.BASE_URL, transport=httpx2.MockTransport(handler))
         asset = next(
             a for a in TiktokAds(id="src-1", advertiser_id="123", connection=connection).assets if type(a).key == key
@@ -189,7 +191,7 @@ class TestRequests:
             requests.append(request)
             return httpx2.Response(200, json=response)
 
-        connection = TiktokAdsConnection(id="tt", access_token="x")
+        connection = TiktokAdsConnection(id="tt", access_token="x", app_id="1", app_secret="x")
         connection.__dict__["client"] = il.AsyncRESTClient(constants.BASE_URL, transport=httpx2.MockTransport(handler))
         source = TiktokAds(id="src-1", advertiser_id="123", connection=connection)
         asset = next(a for a in source.assets if type(a).key == key)

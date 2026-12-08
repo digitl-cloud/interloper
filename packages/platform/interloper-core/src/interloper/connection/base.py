@@ -344,9 +344,16 @@ class OAuthConnection(Connection):
     ``OAuthConfig.fields`` mapping:
 
     ```py
-    @connection(oauth=OAuthConfig("tiktok", fields={"refresh_token": "access_token"}))
+    @connection(
+        oauth=OAuthConfig(
+            "tiktok",
+            fields={"client_id": "app_id", "client_secret": "app_secret", "refresh_token": "access_token"},
+        )
+    )
     class TiktokAdsConnection(OAuthConnection):
         access_token: str = SecretField()
+        app_id: str = InputField()
+        app_secret: str = SecretField()
     ```
 
     ``OAuthConfig.fields`` maps the OAuth roles (``client_id`` /
