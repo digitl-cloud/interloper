@@ -3322,7 +3322,7 @@ The class bool is a subclass of the class int, and cannot be subclassed.</p>
 
 
 <a href="#interloper.Connection.enabled" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">enabled</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7b9a62d44d00</span><span class="o">&gt;</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">enabled</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7da8bd640d00</span><span class="o">&gt;</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
@@ -3500,7 +3500,7 @@ Arguments may be integers or floats, and may be positive or negative.</p>
 
 
 <a href="#interloper.Connection.retry" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">retry</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7b9a62d74d50</span><span class="o">&gt;</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">retry</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7da8bd66cd50</span><span class="o">&gt;</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4322,9 +4322,16 @@ dict(**kwargs) -&gt; new dictionary initialized with the name=value pairs
 directly when the connection's credential fields are named differently from
 the standard trio, declaring its own fields and a matching
 <code>OAuthConfig.fields</code> mapping:</p>
-<div class="language-py highlight"><pre><span></span><code><span id="interloper.OAuthConnection--__span-0-1"><a id="interloper.OAuthConnection--__codelineno-0-1" name="interloper.OAuthConnection--__codelineno-0-1" href="#interloper.OAuthConnection--__codelineno-0-1"></a><span class="nd">@connection</span><span class="p">(</span><span class="n">oauth</span><span class="o">=</span><span class="n">OAuthConfig</span><span class="p">(</span><span class="s2">"tiktok"</span><span class="p">,</span> <span class="n">fields</span><span class="o">=</span><span class="p">{</span><span class="s2">"refresh_token"</span><span class="p">:</span> <span class="s2">"access_token"</span><span class="p">}))</span>
-</span><span id="interloper.OAuthConnection--__span-0-2"><a id="interloper.OAuthConnection--__codelineno-0-2" name="interloper.OAuthConnection--__codelineno-0-2" href="#interloper.OAuthConnection--__codelineno-0-2"></a><span class="k">class</span><span class="w"> </span><span class="nc">TiktokAdsConnection</span><span class="p">(</span><span class="n">OAuthConnection</span><span class="p">):</span>
-</span><span id="interloper.OAuthConnection--__span-0-3"><a id="interloper.OAuthConnection--__codelineno-0-3" name="interloper.OAuthConnection--__codelineno-0-3" href="#interloper.OAuthConnection--__codelineno-0-3"></a>    <span class="n">access_token</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">SecretField</span><span class="p">()</span>
+<div class="language-py highlight"><pre><span></span><code><span id="interloper.OAuthConnection--__span-0-1"><a id="interloper.OAuthConnection--__codelineno-0-1" name="interloper.OAuthConnection--__codelineno-0-1" href="#interloper.OAuthConnection--__codelineno-0-1"></a><span class="nd">@connection</span><span class="p">(</span>
+</span><span id="interloper.OAuthConnection--__span-0-2"><a id="interloper.OAuthConnection--__codelineno-0-2" name="interloper.OAuthConnection--__codelineno-0-2" href="#interloper.OAuthConnection--__codelineno-0-2"></a>    <span class="n">oauth</span><span class="o">=</span><span class="n">OAuthConfig</span><span class="p">(</span>
+</span><span id="interloper.OAuthConnection--__span-0-3"><a id="interloper.OAuthConnection--__codelineno-0-3" name="interloper.OAuthConnection--__codelineno-0-3" href="#interloper.OAuthConnection--__codelineno-0-3"></a>        <span class="s2">"tiktok"</span><span class="p">,</span>
+</span><span id="interloper.OAuthConnection--__span-0-4"><a id="interloper.OAuthConnection--__codelineno-0-4" name="interloper.OAuthConnection--__codelineno-0-4" href="#interloper.OAuthConnection--__codelineno-0-4"></a>        <span class="n">fields</span><span class="o">=</span><span class="p">{</span><span class="s2">"client_id"</span><span class="p">:</span> <span class="s2">"app_id"</span><span class="p">,</span> <span class="s2">"client_secret"</span><span class="p">:</span> <span class="s2">"app_secret"</span><span class="p">,</span> <span class="s2">"refresh_token"</span><span class="p">:</span> <span class="s2">"access_token"</span><span class="p">},</span>
+</span><span id="interloper.OAuthConnection--__span-0-5"><a id="interloper.OAuthConnection--__codelineno-0-5" name="interloper.OAuthConnection--__codelineno-0-5" href="#interloper.OAuthConnection--__codelineno-0-5"></a>    <span class="p">)</span>
+</span><span id="interloper.OAuthConnection--__span-0-6"><a id="interloper.OAuthConnection--__codelineno-0-6" name="interloper.OAuthConnection--__codelineno-0-6" href="#interloper.OAuthConnection--__codelineno-0-6"></a><span class="p">)</span>
+</span><span id="interloper.OAuthConnection--__span-0-7"><a id="interloper.OAuthConnection--__codelineno-0-7" name="interloper.OAuthConnection--__codelineno-0-7" href="#interloper.OAuthConnection--__codelineno-0-7"></a><span class="k">class</span><span class="w"> </span><span class="nc">TiktokAdsConnection</span><span class="p">(</span><span class="n">OAuthConnection</span><span class="p">):</span>
+</span><span id="interloper.OAuthConnection--__span-0-8"><a id="interloper.OAuthConnection--__codelineno-0-8" name="interloper.OAuthConnection--__codelineno-0-8" href="#interloper.OAuthConnection--__codelineno-0-8"></a>    <span class="n">access_token</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">SecretField</span><span class="p">()</span>
+</span><span id="interloper.OAuthConnection--__span-0-9"><a id="interloper.OAuthConnection--__codelineno-0-9" name="interloper.OAuthConnection--__codelineno-0-9" href="#interloper.OAuthConnection--__codelineno-0-9"></a>    <span class="n">app_id</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">InputField</span><span class="p">()</span>
+</span><span id="interloper.OAuthConnection--__span-0-10"><a id="interloper.OAuthConnection--__codelineno-0-10" name="interloper.OAuthConnection--__codelineno-0-10" href="#interloper.OAuthConnection--__codelineno-0-10"></a>    <span class="n">app_secret</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="n">SecretField</span><span class="p">()</span>
 </span></code></pre></div>
 <p><code>OAuthConfig.fields</code> maps the OAuth roles (<code>client_id</code> /
 <code>client_secret</code> / <code>refresh_token</code>) to the connection's field names, and
@@ -4361,7 +4368,7 @@ drives the whole form: those fields are hidden in sign-in mode, the
 
 
 <a href="#interloper.OAuthConnection.enabled" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">enabled</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7b9a62d70290</span><span class="o">&gt;</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">enabled</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7da8bd668290</span><span class="o">&gt;</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4468,7 +4475,7 @@ dict(**kwargs) -&gt; new dictionary initialized with the name=value pairs
 
 
 <a href="#interloper.OAuthConnection.retry" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">retry</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7b9a62d44fa0</span><span class="o">&gt;</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">retry</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7da8bd640fa0</span><span class="o">&gt;</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
@@ -4960,7 +4967,7 @@ app; when neither the caller nor env supplies one, the required check fails.</p>
 
 
 <a href="#interloper.RefreshTokenOAuthConnection.enabled" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">enabled</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7b9a62d5a4e0</span><span class="o">&gt;</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">enabled</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7da8bd6524e0</span><span class="o">&gt;</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5067,7 +5074,7 @@ dict(**kwargs) -&gt; new dictionary initialized with the name=value pairs
 
 
 <a href="#interloper.RefreshTokenOAuthConnection.retry" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">retry</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7b9a62d703b0</span><span class="o">&gt;</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">retry</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">component</span><span class="o">.</span><span class="n">inherited</span><span class="o">.</span><span class="n">InheritedSetting</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7da8bd6683b0</span><span class="o">&gt;</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents ">
