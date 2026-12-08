@@ -6,8 +6,9 @@ each page making the requests the app makes for it, together as the app fires
 them: the catalog once on arrival, the overview (overview, coverage, the
 components it names and the timeline's runs, refreshed every minute while it
 stays open), the assets page (every component, their relations, the latest
-executions and the runs list), the collection's runs list, a run's page and a
-component's page.
+executions and the runs list), the collection's runs list, a run's page, a
+component's page and an asset's panel (its partition row counts when partitioned,
+fetched as the panel opens, then its first rows, read as the Rows modal opens).
 
 Each user also holds its organisation's realtime socket and does with it what
 the app's runs store does: a run arriving over the socket enters the store,
@@ -17,7 +18,7 @@ production's traffic, and it grows with the runs open in an organisation
 times the browsers open on it, so run ``scheduler.py`` alongside to have runs
 open.
 
-Users ramp in stages. Each stage reports every route's latency and errors,
+Users ramp in stages. Each stage reports every route's latency, errors and statuses,
 the socket messages delivered, the containers' CPU and memory, and the
 database's transactions, cache hits and costliest statements
 (``pg_stat_statements``, reset at each stage)::
@@ -38,7 +39,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -51,7 +52,7 @@ from websockets.asyncio.client import connect
 STATE = Path(__file__).parent / "state"
 SESSIONS = STATE / "sessions.json"
 CONTAINER_PREFIX = "interloper-scale-"
-PAGE_WEIGHTS = {"overview": 0.35, "collection": 0.25, "run": 0.2, "assets": 0.1, "component": 0.1}
+PAGE_WEIGHTS = {"overview": 0.35, "collection": 0.25, "run": 0.2, "asset": 0.1, "assets": 0.1, "component": 0.1}
 OVERVIEW_KINDS = "kind=job&kind=source&kind=asset&kind=connection"
 TIMELINE_REFRESH = 60.0
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -97,7 +98,7 @@ class Stage:
 
         Returns:
             One row per route: requests per second, latency percentiles in
-            milliseconds, mean response size and errors.
+            milliseconds, mean response size, errors and the count of each status.
         """
         rows = []
         for route, samples in self.samples.items():
@@ -113,6 +114,7 @@ class Stage:
                     "max_ms": round(durations[-1] * 1000),
                     "kb": round(statistics.mean(sample.size for sample in samples) / 1024, 1),
                     "errors": sum(not 200 <= sample.status < 300 for sample in samples),
+                    "statuses": dict(sorted(Counter(str(sample.status) for sample in samples).items())),
                 }
             )
         return sorted(rows, key=lambda row: -row["count"])
@@ -172,6 +174,8 @@ class Visitor:
         self._stale: set[str] = set()
         self._flush: asyncio.Task[None] | None = None
         self._components: list[str] = []
+        self._partitioned: set[str] = set()
+        self._held_assets: dict[str, list[tuple[str, str]]] = {}
         self._client: httpx.AsyncClient | None = None
 
     async def run(self, stop: asyncio.Event) -> None:
@@ -212,11 +216,21 @@ class Visitor:
 
     async def _shell(self) -> None:
         """Load what the app loads once on entering the organisation: the catalog."""
-        await asyncio.gather(
+        catalog, _, _ = await asyncio.gather(
             self._get(f"{self._org}/catalog"),
             self._get(f"{self._org}/catalog/resource-kinds"),
             self._get("/api/oauth/providers"),
         )
+        self._partitioned = set()
+        for definition in (catalog or {}).values():
+            if definition["kind"] == "source":
+                self._partitioned.update(
+                    f"{definition['key']}.{asset['key']}"
+                    for asset in definition.get("assets", [])
+                    if asset.get("partitioning")
+                )
+            elif definition["kind"] == "asset" and definition.get("partitioning"):
+                self._partitioned.add(definition["key"])
 
     async def _overview(self) -> None:
         """Load the overview page: the overview, its coverage, its components and the timeline."""
@@ -240,13 +254,36 @@ class Visitor:
         self._hold(components)
 
     def _hold(self, roots: list[dict[str, Any]]) -> None:
-        """Keep the ids a components listing returned, for the component page to pick from.
+        """Keep the ids a components listing returned, for the component page and the asset panel to pick from.
 
         Args:
             roots: The listing's items, each with its children nested.
         """
         if roots:
             self._components = [member["id"] for root in roots for member in (root, *root["children"])]
+            held: dict[str, list[tuple[str, str]]] = defaultdict(list)
+            for root in roots:
+                if root["kind"] == "asset":
+                    held[""].append((root["id"], root["key"]))
+                else:
+                    held[root["key"]].extend(
+                        (child["id"], f"{root['key']}.{child['key']}")
+                        for child in root["children"]
+                        if child["kind"] == "asset"
+                    )
+            self._held_assets = {group: assets for group, assets in held.items() if assets}
+
+    async def _asset(self) -> None:
+        """Open one held asset's panel: its partition row counts when partitioned, then its first rows."""
+        if not self._held_assets:
+            await self._assets()
+        if not self._held_assets:
+            return
+        group = self._random.choice(sorted(self._held_assets))
+        asset_id, qualified_key = self._random.choice(self._held_assets[group])
+        if qualified_key in self._partitioned:
+            await self._get(f"{self._org}/components/{asset_id}/partition-row-counts")
+        await self._get(f"{self._org}/assets/{asset_id}/rows?limit=100&offset=0")
 
     async def _timeline(self) -> None:
         """Load the timeline's window of runs, the last sixteen hours."""
