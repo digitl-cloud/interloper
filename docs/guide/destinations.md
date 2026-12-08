@@ -210,6 +210,11 @@ it from the partition, so a backend only renders `column = value` or
 `column >= start AND column < end` in its dialect. `transaction()` is an optional context
 manager around each delete-then-insert, a no-op by default.
 
+A backend that runs [queries](views.md) names its `dialect` and adds two hooks:
+`replace_view(table, dataset, sql)`, which `create_view` calls for a view, and
+`insert_query(table, dataset, sql, context)`, which `write_query` calls for a query stored as a
+table, after deleting the window's rows as `write` does. The query never leaves the database.
+
 Behaviour the base class owns:
 
 - **Replacing**: a partition's rows are deleted before its data is inserted; a window deletes

@@ -123,8 +123,8 @@ source a row came from.
 
 A star schema fans in one level below, with a qualified key: `FacebookAdsStarSchema` declares
 `facebook_ads.ads_stats` with `many=True` on its `fact_ad_performance`, one leg per Facebook Ads
-account. Facebook Ads and Amazon Ads materialize their star schemas as views; the other platforms
-declare the same wiring and materialize nothing yet.
+account. Every platform's star schema publishes its facts as views and its dimensions as tables
+that each star run rebuilds.
 
 Building a DAG over the sources wires every `orders` asset held into the `orders` relation, one
 leg per source:

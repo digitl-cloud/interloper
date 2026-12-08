@@ -218,20 +218,28 @@ class Sql(Compute):
         return Output(result)
 
     def check(self, asset: Asset) -> None:
-        """Check the asset has one destination, speaking this compute's dialect when one is declared.
+        """Check the asset has one destination that runs queries, in this compute's dialect when one is declared.
+
+        A destination runs queries when it speaks a dialect, so a query asset
+        over one that does not is refused here, before any run reaches it.
 
         Args:
             asset: The asset declaring this compute.
 
         Raises:
-            ConfigError: If the asset does not have exactly one destination, or
-                that destination speaks another dialect than the one declared.
+            ConfigError: If the asset does not have exactly one destination,
+                that destination runs no queries, or it speaks another dialect
+                than the one declared.
         """
         destinations: list[Destination] = asset.destinations
         if len(destinations) != 1:
             raise ConfigError(f"Asset '{asset.qualified_key}' needs exactly one destination, has {len(destinations)}")
         destination = destinations[0]
         declared = getattr(destination, "dialect", None)
+        if declared is None:
+            raise ConfigError(
+                f"Asset '{asset.qualified_key}' is a query, but destination '{destination.key}' runs no queries"
+            )
         if self.dialect is not None and declared != self.dialect:
             raise ConfigError(
                 f"Asset '{asset.qualified_key}' is written in dialect '{self.dialect}' "

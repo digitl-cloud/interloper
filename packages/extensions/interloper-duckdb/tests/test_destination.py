@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from typing import Any
 
+import duckdb
 import interloper as il
 import pandas as pd
 import pytest
@@ -44,6 +45,12 @@ class Everything(Schema):
 class DayRow(Schema):
     day: datetime.date | None
     value: int | None
+
+
+class NotedDayRow(Schema):
+    day: datetime.date | None
+    value: int | None
+    note: str | None
 
 
 class RegionRow(Schema):
@@ -449,6 +456,51 @@ class TestViews:
 
     def test_reaches_only_duckdb_destinations(self, destination):
         assert not destination.reaches(il.MemoryDestination(id="memory"))
+
+
+class TestQuery:
+    """A query's result is run into a table typed by the declared schema."""
+
+    def test_a_query_written_table_keeps_the_declared_schema(self, destination):
+        destination.write_query(_ctx(plain(), schema=DayRow), "SELECT 7 AS value, DATE '2024-01-01' AS day")
+        assert _column_types(destination, "main", "plain") == {"day": "DATE", "value": "BIGINT"}
+        assert _query(destination, 'SELECT * FROM "main"."plain"') == [(datetime.date(2024, 1, 1), 7)]
+
+    def test_an_unpartitioned_query_replaces_every_row(self, destination):
+        destination.write_query(_ctx(plain(), schema=DayRow), "SELECT DATE '2024-01-01' AS day, 1 AS value")
+        destination.write_query(_ctx(plain(), schema=DayRow), "SELECT DATE '2024-01-02' AS day, 2 AS value")
+        assert _query(destination, 'SELECT * FROM "main"."plain"') == [(datetime.date(2024, 1, 2), 2)]
+
+    def test_a_windowed_query_replaces_only_its_window(self, destination):
+        destination.write(_ctx(daily(), schema=DayRow), _days(1, 2))
+        destination.write_query(
+            _ctx(daily(), TimePartition(datetime.date(2024, 1, 1)), DayRow),
+            "SELECT DATE '2024-01-01' AS day, 10 AS value",
+        )
+        assert _query(destination, 'SELECT "value" FROM "main"."daily" ORDER BY "day"') == [(10,), (2,)]
+
+    def test_a_query_replaces_a_view_of_the_same_name(self, destination):
+        destination.replace_view("plain", None, "SELECT DATE '2024-01-01' AS day, 1 AS value")
+        destination.write_query(_ctx(plain(), schema=DayRow), "SELECT DATE '2024-01-02' AS day, 2 AS value")
+        assert _query(
+            destination,
+            "SELECT table_type FROM information_schema.tables WHERE table_schema = 'main' AND table_name = 'plain'",
+        ) == [("BASE TABLE",)]
+        assert _query(destination, 'SELECT * FROM "main"."plain"') == [(datetime.date(2024, 1, 2), 2)]
+
+    def test_a_query_adds_the_declared_columns_the_table_lacks(self, destination):
+        destination.write_query(_ctx(plain(), schema=DayRow), "SELECT DATE '2024-01-01' AS day, 1 AS value")
+        destination.write_query(
+            _ctx(plain(), schema=NotedDayRow), "SELECT DATE '2024-01-02' AS day, 2 AS value, 'new' AS note"
+        )
+        assert _column_types(destination, "main", "plain") == {"day": "DATE", "value": "BIGINT", "note": "VARCHAR"}
+        assert _query(destination, 'SELECT * FROM "main"."plain"') == [(datetime.date(2024, 1, 2), 2, "new")]
+
+    def test_a_failed_query_keeps_the_previous_rows(self, destination):
+        destination.write_query(_ctx(plain(), schema=DayRow), "SELECT DATE '2024-01-01' AS day, 1 AS value")
+        with pytest.raises(duckdb.Error):
+            destination.write_query(_ctx(plain(), schema=DayRow), "SELECT day, value FROM missing")
+        assert _query(destination, 'SELECT * FROM "main"."plain"') == [(datetime.date(2024, 1, 1), 1)]
 
 
 class TestHasTable:

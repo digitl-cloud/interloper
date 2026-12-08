@@ -235,6 +235,26 @@ class DatabaseDestination(Destination):
         """
         raise ConfigError(f"Destination '{self.key}' does not support views")
 
+    def insert_query(self, table: str, dataset: str | None, sql: str, context: IOContext) -> None:
+        """Insert a query's result into a table, as `insert` inserts rows.
+
+        A backend running queries into tables creates the table from
+        ``context.schema`` when it is missing, replacing a view of the same
+        name, so the table carries the declared columns and types (and
+        descriptions, where the backend stores any) rather than the query's
+        own.
+
+        Args:
+            table: The table's name.
+            dataset: The asset's dataset, or ``None`` for the destination's default.
+            sql: The query, in this destination's dialect.
+            context: IO context carrying the target asset, the window and the declared schema.
+
+        Raises:
+            ConfigError: Always; this backend cannot run a query into a table.
+        """
+        raise ConfigError(f"Destination '{self.key}' cannot store a query's result")
+
     def reaches(self, other: Destination) -> bool:
         """Whether a view in this destination may query tables in *other*.
 
@@ -298,18 +318,8 @@ class DatabaseDestination(Destination):
             asset: The view being materialized.
             definition: SQL text in this destination's dialect, or a
                 `Compilable` rendered for it.
-
-        Raises:
-            ConfigError: If a `Compilable` is given and this destination
-                declares no dialect.
         """
-        if isinstance(definition, str):
-            sql = definition
-        elif self.dialect is None:
-            raise ConfigError(f"Destination '{self.key}' declares no dialect to compile a view for")
-        else:
-            sql = definition.compile(self.dialect)
-        self.replace_view(asset.table, asset.dataset or None, sql)
+        self.replace_view(asset.table, asset.dataset or None, self._sql(definition))
 
     # -- Destination interface -------------------------------------------------
 
@@ -336,6 +346,23 @@ class DatabaseDestination(Destination):
             for partition in context.partitions:
                 self.delete(table, dataset, self._filter(context, partition))
             self.insert(table, dataset, data, context)
+
+    def write_query(self, context: IOContext, query: str | Compilable) -> None:
+        """Replace every partition the context covers with a query's result, run in the database.
+
+        The window's rows are deleted as `write` deletes them, then `insert_query`
+        runs the query into the table, the rows never leaving the database.
+
+        Args:
+            context: IO context carrying the target asset, the window and the declared schema.
+            query: SQL text in this destination's dialect, or a `Compilable` rendered for it.
+        """
+        sql = self._sql(query)
+        table, dataset = self._target(context)
+        with self.transaction():
+            for partition in context.partitions:
+                self.delete(table, dataset, self._filter(context, partition))
+            self.insert_query(table, dataset, sql, context)
 
     def write_partition(self, context: IOContext, partition: Partition | None, data: Any) -> None:
         """Replace one partition's rows: `write` over the partition's own window.
@@ -401,6 +428,26 @@ class DatabaseDestination(Destination):
         return self.count(table, dataset, self._partition_column(context))
 
     # -- Internals -------------------------------------------------------------
+
+    def _sql(self, definition: str | Compilable) -> str:
+        """Render a query as SQL text in this destination's dialect.
+
+        Args:
+            definition: SQL text, passed through, or a `Compilable` rendered
+                for the destination's ``dialect``.
+
+        Returns:
+            The SQL text.
+
+        Raises:
+            ConfigError: If a `Compilable` is given and this destination
+                declares no dialect.
+        """
+        if isinstance(definition, str):
+            return definition
+        if self.dialect is None:
+            raise ConfigError(f"Destination '{self.key}' declares no dialect to compile a query for")
+        return definition.compile(self.dialect)
 
     @staticmethod
     def _target(context: IOContext) -> tuple[str, str | None]:

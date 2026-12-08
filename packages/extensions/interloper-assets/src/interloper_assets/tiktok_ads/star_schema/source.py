@@ -5,7 +5,7 @@ from __future__ import annotations
 import ibis
 import interloper as il
 from interloper.errors import ConfigError
-from interloper_sql import ibis_view, latest, local_date, union
+from interloper_sql import ibis_asset, ibis_view, latest, local_date, union
 
 from interloper_assets.tiktok_ads.star_schema import schemas
 
@@ -55,7 +55,7 @@ class TiktokAdsStarSchema(il.Source):
     its rows from the entity snapshot where one is collected, else from the
     ad report's names, else from the facts' keys, so every key a fact carries
     resolves. TikTok schedules the ad group, in UTC; its dates are read in the
-    advertiser's own timezone. Views are recreated on every run
+    advertiser's own timezone. Facts are views and dimensions tables, both rebuilt on every run
     over every advertiser of the organisation, an advertiser added later included;
     one with no table yet is skipped with a warning.
     """
@@ -137,7 +137,7 @@ class TiktokAdsStarSchema(il.Source):
             revenue=summed["revenue"],
         )
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAccounts,
         tags=["Dimension"],
         relations={"advertisers": il.Relation("asset", "tiktok_ads.advertisers", many=True, optional=True)},
@@ -174,7 +174,7 @@ class TiktokAdsStarSchema(il.Source):
         )
         return latest(rows, "account_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimCampaigns,
         tags=["Dimension"],
         relations={
@@ -266,7 +266,7 @@ class TiktokAdsStarSchema(il.Source):
             "effective_status",
         )
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAdGroups,
         tags=["Dimension"],
         relations={
@@ -369,7 +369,7 @@ class TiktokAdsStarSchema(il.Source):
         )
         return latest(rows, "ad_group_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAds,
         tags=["Dimension"],
         relations={

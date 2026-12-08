@@ -222,6 +222,14 @@ class TestValidation:
             il.DAG(sharded(destinations=[RecordingWarehouse(id="duck")]))
         il.DAG(sharded(destinations=[BigQueryLike(id="bq")]))
 
+    def test_a_query_needs_a_destination_that_runs_queries(self):
+        @il.sql_view
+        def constant() -> str:
+            return "SELECT 1"
+
+        with pytest.raises(ConfigError, match="destination 'memory_destination' runs no queries"):
+            il.DAG(constant(destinations=[il.MemoryDestination(id="memory")]))
+
     def test_a_view_source_round_trips_through_specs_without_a_destination(self):
         reporting = Reporting()
         rebuilt = il.Component.from_spec(reporting.to_spec())

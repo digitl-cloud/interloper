@@ -160,12 +160,13 @@ run keeps it as:
 | Attribute | Methods | Values |
 |-----------|---------|--------|
 | `compute` | `upstreams(reader, name, targets, dag, window, metadata)`, `output(asset, result)`, `check(asset)` | `il.Python()` (the default: reads each upstream's data, shapes rows with `Output.from_result`), `il.Sql(dialect)` (refers to each upstream, keeps the query, checks one destination speaking `dialect`), `interloper_sql.Ibis()` (types each reference as an Ibis table, checks the expression against the schema), `None` (nothing computes the asset) |
-| `storage` | `check(asset)`, `write(asset, output, window, metadata)` | `il.Table()` (the default: writes to every destination, one observed step each), `il.View()` (creates the view in the one destination), `il.External(table, editable)` (a run writes nothing) |
+| `storage` | `check(asset)`, `write(asset, output, window, metadata)` | `il.Table()` (the default: writes to every destination, one observed step each; a destination runs a query into the table), `il.View()` (creates the view in the one destination), `il.External(table, editable)` (a run writes nothing) |
 
 The decorators are presets of the two, named for the compute, then the storage, `asset` standing
-for the default table: `@il.sql_view` is `compute=il.Sql()` with `storage=il.View()`, and
-`interloper_sql.ibis_view` is `compute=Ibis()` with `storage=il.View()`. `@il.reference`, which
-nothing computes, is `compute=None` with `storage=il.External(...)`. Another kind is a subclass of
+for the default table: `@il.sql_asset` and `@il.sql_view` are `compute=il.Sql()` with
+`storage=il.Table()` and `storage=il.View()`, and `interloper_sql.ibis_asset` and
+`interloper_sql.ibis_view` are `compute=Ibis()` with the same two. `@il.reference`, which nothing
+computes, is `compute=None` with `storage=il.External(...)`. Another kind is a subclass of
 `Compute` or `Storage`.
 
 A relation name is also a constructor keyword and an assignable attribute; assignment goes

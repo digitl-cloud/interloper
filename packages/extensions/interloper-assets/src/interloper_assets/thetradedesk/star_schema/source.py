@@ -5,7 +5,7 @@ from __future__ import annotations
 import ibis
 import interloper as il
 from interloper.errors import ConfigError
-from interloper_sql import ibis_view, latest, local_date, union
+from interloper_sql import ibis_asset, ibis_view, latest, local_date, union
 
 from interloper_assets.thetradedesk.constants import REPORT_TIMEZONE
 from interloper_assets.thetradedesk.star_schema import schemas
@@ -97,7 +97,7 @@ class TheTradeDeskStarSchema(il.Source):
     tracking tag, none of them primary and none known to be purchases, so the
     facts publish no conversions or purchases. Dimensions take their rows from
     the entity snapshots, then the report, then the facts' keys, so every key
-    a fact carries resolves. Views are recreated on every run
+    a fact carries resolves. Facts are views and dimensions tables, both rebuilt on every run
     over every partner of the organisation, a partner added later included;
     one with no table yet is skipped with a warning.
     """
@@ -141,7 +141,7 @@ class TheTradeDeskStarSchema(il.Source):
             "date", "account_id", "campaign_id", "ad_group_id", "impressions", "clicks", "cost", "currency"
         )
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAccounts,
         tags=["Dimension"],
         relations={"ad_groups_stats": il.Relation("asset", "the_trade_desk.ad_groups_stats", many=True, optional=True)},
@@ -163,7 +163,7 @@ class TheTradeDeskStarSchema(il.Source):
         )
         return latest(accounts, "account_id", accounts["as_of_date"].desc())
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimCampaigns,
         tags=["Dimension"],
         relations={
@@ -248,7 +248,7 @@ class TheTradeDeskStarSchema(il.Source):
         )
         return latest(rows, "campaign_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAdGroups,
         tags=["Dimension"],
         relations={

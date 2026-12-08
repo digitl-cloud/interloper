@@ -3,7 +3,7 @@
 from interloper.asset.base import Asset, AssetDefinition
 from interloper.asset.compute import Compute, Python, Sql
 from interloper.asset.context import ExecutionContext
-from interloper.asset.decorator import asset, reference, sql_view
+from interloper.asset.decorator import asset, reference, sql_asset, sql_view
 from interloper.asset.output import Output
 from interloper.asset.storage import External, Storage, Table, View
 from interloper.asset.upstream import Upstream
@@ -23,5 +23,6 @@ __all__ = [
     "View",
     "asset",
     "reference",
+    "sql_asset",
     "sql_view",
 ]

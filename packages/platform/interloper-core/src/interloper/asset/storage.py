@@ -80,18 +80,19 @@ class Table(Storage):
     """Store the output as a table, written to every destination."""
 
     def check(self, asset: type[Asset]) -> None:
-        """Refuse a table nothing computes, or one a query computes.
+        """Refuse a table nothing computes, or a query's table whose columns nothing declares.
 
         Args:
             asset: The asset class declaring this storage.
 
         Raises:
-            TypeError: If the asset declares no compute, or a query compute.
+            TypeError: If the asset declares no compute, or a query compute
+                and no schema to create its table from.
         """
         if asset.compute is None:
             raise TypeError(f"Asset '{asset.key}' stores a table nothing computes: declare storage=il.External()")
-        if isinstance(asset.compute, Sql):
-            raise TypeError(f"Asset '{asset.key}' stores a table but computes a query: declare storage=il.View()")
+        if isinstance(asset.compute, Sql) and asset.schema is None:
+            raise TypeError(f"Asset '{asset.key}' stores a query's result but declares no schema to create its table")
 
     async def write(
         self, asset: Asset, output: Output, window: PartitionWindow | None, metadata: dict[str, Any]
@@ -101,7 +102,9 @@ class Table(Storage):
         An empty output is still handed to each destination, with a warning:
         it is this run's answer, and a destination that keeps tables clears
         the run's partitions and creates the table (see
-        `DatabaseDestination.write`).
+        `DatabaseDestination.write`). A query compute's output goes to
+        `Destination.write_query` instead, which runs it into the table: it
+        is never empty and counts no rows.
 
         Args:
             asset: The asset that ran.
@@ -112,7 +115,8 @@ class Table(Storage):
         destinations: list[Destination] = asset.destinations
         if not destinations:
             return
-        if is_empty(output.data):
+        query = isinstance(asset.compute, Sql)
+        if not query and is_empty(output.data):
             EventBus.emit(
                 EventType.LOG,
                 metadata=asset.event_metadata(
@@ -123,7 +127,7 @@ class Table(Storage):
                 ),
             )
         context = IOContext(asset=asset, window=window, metadata=metadata, schema=output.schema or asset.schema)
-        rows = len(output.data) if isinstance(output.data, Sized) else None
+        rows = len(output.data) if not query and isinstance(output.data, Sized) else None
         for destination in destinations:
             step = Step(
                 StepKind.DEST_WRITE,
@@ -131,7 +135,7 @@ class Table(Storage):
                 subject=f"'{asset.key}'",
             )
             with step:
-                await invoke(destination.write, context, output.data)
+                await invoke(destination.write_query if query else destination.write, context, output.data)
                 step.record(rows=rows)
 
 

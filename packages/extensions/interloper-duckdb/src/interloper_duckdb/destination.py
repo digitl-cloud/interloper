@@ -57,7 +57,8 @@ class DuckDBDestination(DatabaseDestination):
 
     A dataset is a DuckDB schema: the asset's dataset, else ``default_dataset``,
     else ``main``. Tables are created on first write with typed columns and
-    are never altered afterwards.
+    are never altered afterwards, but for a query's table, which gains the
+    columns its declared schema gains.
     """
 
     dialect: ClassVar[str | None] = "duckdb"
@@ -132,6 +133,24 @@ class DuckDBDestination(DatabaseDestination):
             [self._schema(dataset), table],
         ).fetchall()
         return dict(rows)
+
+    def _table_type(self, cursor: duckdb.DuckDBPyConnection, table: str, dataset: str | None) -> str | None:
+        """Read whether a name holds a table or a view.
+
+        Args:
+            cursor: The cursor to query through.
+            table: Table name.
+            dataset: The schema, or ``None`` for the destination's default.
+
+        Returns:
+            ``"BASE TABLE"`` or ``"VIEW"``, ``None`` when nothing holds the name.
+        """
+        row = cursor.execute(
+            "SELECT table_type FROM information_schema.tables "
+            "WHERE table_catalog = current_database() AND table_schema = ? AND table_name = ?",
+            [self._schema(dataset), table],
+        ).fetchone()
+        return row[0] if row is not None else None
 
     def _select(
         self, table: str, dataset: str | None, where: PartitionFilter | None, limit: int | None = None
@@ -272,7 +291,8 @@ class DuckDBDestination(DatabaseDestination):
     def delete(self, table: str, dataset: str | None, where: PartitionFilter | None) -> None:
         """Delete the rows a filter selects, or every row.
 
-        A table that does not exist has nothing to delete.
+        A table that does not exist has nothing to delete, nor has a view,
+        which a query's write replaces with a table.
 
         Args:
             table: Target table name.
@@ -280,9 +300,9 @@ class DuckDBDestination(DatabaseDestination):
             where: The rows to delete; ``None`` for the whole table.
         """
         with self._cursor() as cursor:
-            types = self._columns(cursor, table, dataset)
-            if not types:
+            if self._table_type(cursor, table, dataset) != "BASE TABLE":
                 return
+            types = self._columns(cursor, table, dataset)
             self._begin()
             ref = self.qualified_name(table, dataset)
             if where is None:
@@ -290,6 +310,41 @@ class DuckDBDestination(DatabaseDestination):
                 return
             predicate, parameters = self._predicate(where, types)
             cursor.execute(f"DELETE FROM {ref} WHERE {predicate}", parameters)
+
+    def insert_query(self, table: str, dataset: str | None, sql: str, context: IOContext) -> None:
+        """Insert a query's result into the table, created from the declared schema.
+
+        A view of the same name is dropped and the table created before the
+        write's transaction begins, as `insert` creates a missing table; an
+        existing table gains the declared columns it lacks. The columns are
+        named from the schema, so the query's are matched by name, never by
+        position.
+
+        Args:
+            table: Target table name.
+            dataset: The schema, or ``None`` for the destination's default.
+            sql: The query, in DuckDB's dialect.
+            context: IO context carrying the asset and its declared schema.
+        """
+        assert context.schema is not None
+        specs = context.schema.field_specs()
+        ref = self.qualified_name(table, dataset)
+        with self._cursor() as cursor:
+            table_type = self._table_type(cursor, table, dataset)
+            if table_type == "VIEW":
+                with _DDL_LOCK:
+                    cursor.execute(f"DROP VIEW {ref}")
+            if table_type != "BASE TABLE":
+                self._create_table(cursor, table, dataset, specs)
+            else:
+                present = self._columns(cursor, table, dataset)
+                with _DDL_LOCK:
+                    for spec in specs:
+                        if spec.name not in present:
+                            cursor.execute(f"ALTER TABLE {ref} ADD COLUMN {_quote(spec.name)} {column_type(spec)}")
+            columns = ", ".join(_quote(spec.name) for spec in specs)
+            self._begin()
+            cursor.execute(f"INSERT INTO {ref} ({columns}) SELECT {columns} FROM ({sql})")
 
     def select(self, table: str, dataset: str | None, where: PartitionFilter | None) -> pd.DataFrame:
         """Select the rows a filter selects, or every row, as a DataFrame.

@@ -343,6 +343,22 @@ class BigQueryDestination(DatabaseDestination):
         table, dataset = self._target(context)
         self._load_rows(table, dataset, data, context, replace=True)
 
+    def write_query(self, context: IOContext, query: Any) -> None:
+        """Write a query's result: a window as `DatabaseDestination.write_query` does, the whole table in one statement.
+
+        The whole table is replaced by one statement that BigQuery applies
+        whole or not at all, as a load job replaces it (see `_query_rows`).
+
+        Args:
+            context: IO context carrying the target asset, the window and the declared schema.
+            query: SQL text in BigQuery's dialect, or a `Compilable` rendered for it.
+        """
+        if context.window is not None:
+            super().write_query(context, query)
+            return
+        table, dataset = self._target(context)
+        self._query_rows(table, dataset, self._sql(query), context, replace=True)
+
     def insert(self, table: str, dataset: str | None, data: Any, context: IOContext) -> None:
         """Append data to a table through one Parquet load job, whatever its representation (see `_load_rows`).
 
@@ -353,6 +369,90 @@ class BigQueryDestination(DatabaseDestination):
             context: IO context carrying the asset and effective schema.
         """
         self._load_rows(table, dataset, data, context, replace=False)
+
+    def insert_query(self, table: str, dataset: str | None, sql: str, context: IOContext) -> None:
+        """Insert a query's result into a table through one statement (see `_query_rows`).
+
+        Args:
+            table: Target table name.
+            dataset: The BigQuery dataset, or ``None`` for the destination's default.
+            sql: The query, in BigQuery's dialect.
+            context: IO context carrying the asset and its declared schema.
+        """
+        self._query_rows(table, dataset, sql, context, replace=False)
+
+    def _query_rows(self, table: str, dataset: str | None, sql: str, context: IOContext, *, replace: bool) -> None:
+        """Run a query into the declared table as one statement, inserting its result or replacing every row.
+
+        A view of the same name is dropped once the query compiles (a dry
+        run), so a query that cannot run leaves the view in place. A missing
+        table is created from the declared schema with the asset's
+        partitioning and description; an existing one gains the declared
+        columns it lacks. The statement inserts by the schema's column names,
+        so the table keeps the declared types, modes and descriptions rather
+        than taking the query's. Replacing is one ``MERGE`` that deletes every
+        row and inserts the query's, which BigQuery applies whole or not at all.
+
+        Args:
+            table: Target table name.
+            dataset: The BigQuery dataset, or ``None`` for the destination's default.
+            sql: The query, in BigQuery's dialect.
+            context: IO context carrying the asset and its declared schema.
+            replace: Whether the statement replaces every row rather than
+                inserting next to them.
+        """
+        assert context.schema is not None
+        specs = context.schema.field_specs()
+        bq_schema = to_fields(specs)
+        description = _asset_description(context.asset)
+        columns = ", ".join(f"`{spec.name}`" for spec in specs)
+        select = f"SELECT {columns} FROM ({sql})"
+
+        bq_table = self._get_table(table, dataset)
+        if bq_table is not None and bq_table.table_type == "VIEW":
+            self.client.query(select, job_config=bigquery.QueryJobConfig(dry_run=True))
+            self.client.delete_table(bq_table, not_found_ok=True)
+            bq_table = None
+        if bq_table is None:
+            self._ensure_dataset(dataset)
+            time_partitioning = _time_partitioning(context.asset.partitioning, bq_schema)
+            self._create_table(table, dataset, bq_schema, time_partitioning=time_partitioning, description=description)
+        else:
+            self._sync_table_metadata(self._add_columns(bq_table, bq_schema), bq_schema, description)
+
+        target = self.qualified_name(table, dataset)
+        if replace:
+            statement = (
+                f"MERGE {target} USING ({select}) ON FALSE "
+                f"WHEN NOT MATCHED BY SOURCE THEN DELETE WHEN NOT MATCHED THEN INSERT ({columns}) VALUES ({columns})"
+            )
+        else:
+            statement = f"INSERT INTO {target} ({columns}) {select}"
+        self.client.query(statement).result()
+
+    def _add_columns(self, bq_table: bigquery.Table, bq_schema: list[bigquery.SchemaField]) -> bigquery.Table:
+        """Add the declared columns a table lacks, each as ``NULLABLE``.
+
+        BigQuery adds a column to an existing table only as ``NULLABLE``: the
+        rows already there have no value for it.
+
+        Args:
+            bq_table: The existing table.
+            bq_schema: The declared field definitions.
+
+        Returns:
+            The table as updated, or as it was when it lacked no column.
+        """
+        present = {field.name for field in bq_table.schema}
+        missing = [
+            bigquery.SchemaField.from_api_repr({**field.to_api_repr(), "mode": "NULLABLE"})
+            for field in bq_schema
+            if field.name not in present
+        ]
+        if not missing:
+            return bq_table
+        bq_table.schema = [*bq_table.schema, *missing]
+        return self.client.update_table(bq_table, ["schema"])
 
     def _load_rows(self, table: str, dataset: str | None, data: Any, context: IOContext, *, replace: bool) -> None:
         """Load data into a table through one Parquet load job, appending it or replacing every row.
@@ -480,7 +580,8 @@ class BigQueryDestination(DatabaseDestination):
     def delete(self, table: str, dataset: str | None, where: PartitionFilter | None) -> None:
         """Delete the rows a filter selects, or truncate the table.
 
-        A table that does not exist has nothing to delete.
+        A table that does not exist has nothing to delete, nor has a view,
+        which a query's write replaces with a table.
 
         Args:
             table: Target table name.
@@ -488,7 +589,7 @@ class BigQueryDestination(DatabaseDestination):
             where: The rows to delete; ``None`` for the whole table.
         """
         bq_table = self._get_table(table, dataset)
-        if bq_table is None:
+        if bq_table is None or bq_table.table_type == "VIEW":
             return
         ref = self._table_ref(table, dataset)
         if where is None:

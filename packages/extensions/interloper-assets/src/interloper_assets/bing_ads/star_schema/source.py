@@ -5,7 +5,7 @@ from __future__ import annotations
 import ibis
 import interloper as il
 from interloper.errors import ConfigError
-from interloper_sql import ibis_view, latest, union
+from interloper_sql import ibis_asset, ibis_view, latest, union
 
 from interloper_assets.bing_ads import constants
 from interloper_assets.bing_ads.star_schema import schemas
@@ -54,7 +54,7 @@ class BingAdsStarSchema(il.Source):
     and when anything last changed; Bing gives no creation time, so nothing
     publishes one. An ad's campaign comes from its ad group, since the ad's
     own snapshot names only the ad group.
-    Views are recreated on every run
+    Facts are views and dimensions tables, both rebuilt on every run
     over every account of the organisation, an account added later included;
     one with no table yet is skipped with a warning.
     """
@@ -136,7 +136,7 @@ class BingAdsStarSchema(il.Source):
             conversion_value=summed["conversion_value"],
         )
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAccounts,
         tags=["Dimension"],
         relations={
@@ -204,7 +204,7 @@ class BingAdsStarSchema(il.Source):
         )
         return latest(rows, "account_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimCampaigns,
         tags=["Dimension"],
         relations={
@@ -287,7 +287,7 @@ class BingAdsStarSchema(il.Source):
         )
         return latest(rows, "campaign_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAdGroups,
         tags=["Dimension"],
         relations={
@@ -366,7 +366,7 @@ class BingAdsStarSchema(il.Source):
         )
         return latest(rows, "ad_group_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAds,
         tags=["Dimension"],
         relations={

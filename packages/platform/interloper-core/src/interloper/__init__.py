@@ -14,6 +14,7 @@ from interloper.asset import (
     View,
     asset,
     reference,
+    sql_asset,
     sql_view,
 )
 from interloper.catalog import Catalog
@@ -221,5 +222,6 @@ __all__ = [
     "run",
     "schema",
     "source",
+    "sql_asset",
     "sql_view",
 ]
