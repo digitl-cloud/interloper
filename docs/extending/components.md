@@ -153,13 +153,20 @@ reads in one method, `inherited(child, name, own)`: the base returns `own` when 
 owner's own value under that name. `Source` overrides it to fill a dataset's `{field}` template
 and to disable its assets while it is disabled. Specs and configs carry stored values only.
 
-**Asset kinds** vary through three hooks, and override nothing else of the pipeline:
+**Assets** vary through two class attributes, and override nothing else of the pipeline.
+`compute` says how `data()` receives its upstreams and what its result is; `storage` says what a
+run keeps it as:
 
-| Hook | `Asset` does | Overridden by |
-|------|--------------|---------------|
-| `_upstream(target, window, metadata)` | reads the upstream's data (`Upstream.read`), or refers to it when the class sets `reads_upstream_data = False` | `IbisView`, to type the reference as an Ibis table |
-| `_output(result)` | shapes, normalizes and conforms what `data()` returned (`Output.from_result`) | `View`, to keep the definition as it is; `IbisView`, to check and wrap it |
-| `_land(output, window, metadata)` | writes to every destination, one observed step each | `View`, to create the view |
+| Attribute | Methods | Values |
+|-----------|---------|--------|
+| `compute` | `upstreams(reader, name, targets, dag, window, metadata)`, `output(asset, result)`, `check(asset)` | `il.Python()` (the default: reads each upstream's data, shapes rows with `Output.from_result`), `il.Sql(dialect)` (refers to each upstream, keeps the query, checks one destination speaking `dialect`), `interloper_sql.Ibis()` (types each reference as an Ibis table, checks the expression against the schema), `None` (nothing computes the asset) |
+| `storage` | `check(asset)`, `write(asset, output, window, metadata)` | `il.Table()` (the default: writes to every destination, one observed step each), `il.View()` (creates the view in the one destination), `il.External(table, editable)` (a run writes nothing) |
+
+The decorators are presets of the two, named for the compute, then the storage, `asset` standing
+for the default table: `@il.sql_view` is `compute=il.Sql()` with `storage=il.View()`, and
+`interloper_sql.ibis_view` is `compute=Ibis()` with `storage=il.View()`. `@il.reference`, which
+nothing computes, is `compute=None` with `storage=il.External(...)`. Another kind is a subclass of
+`Compute` or `Storage`.
 
 A relation name is also a constructor keyword and an assignable attribute; assignment goes
 through `Relation.__set__`, which shares `bind`'s single write path: the replacement is checked

@@ -12,12 +12,19 @@ respect, with lineage, relations, a schema and a place in the catalog.
 | A run | conforms and writes | creates or replaces the view | does nothing |
 | `upstream.data` | the data read | the destination's reference to the upstream | |
 
+All three are one `il.Asset` declaring two settings: `compute`, how `data()` receives its upstreams
+and what its result is, and `storage`, what a run keeps it as. An asset is `compute=il.Python()`
+with `storage=il.Table()`, the defaults; a view `compute=il.Sql()` with `storage=il.View()`, which
+`@il.sql_view` declares; a reference `compute=None` with `storage=il.External(table, editable)`, which
+`@il.reference` declares. A preset is named for its compute, then its storage, `asset` standing for
+the default table.
+
 ## Views
 
 ```py
 @il.source
 class Reporting(il.Source):
-    @il.view(relations={"orders": il.Relation("asset", "shop.orders", many=True)})
+    @il.sql_view(relations={"orders": il.Relation("asset", "shop.orders", many=True)})
     def order_totals(self, orders: list[il.Upstream]) -> str:
         return " UNION ALL ".join(f"SELECT date, total FROM {upstream.data.name}" for upstream in orders)
 ```
@@ -27,9 +34,9 @@ the destination's reference to that upstream in `data`: on a SQL warehouse a `Ta
 whose `name` is the qualified table, quoted for the dialect. The function composes the definition
 from those references; a many-valued relation is a list, and the author writes the `UNION ALL`.
 
-A raw-SQL view is written in one dialect. `dialect="bigquery"` pins it to BigQuery destinations;
-the default, `None`, is the author's assertion that the SQL is portable, and it is checked against
-no dialect.
+A raw-SQL view is written in one dialect. `@il.sql_view(compute=il.Sql("bigquery"))` pins it to
+BigQuery destinations; `il.Sql()`, the default, is the author's assertion that the SQL is portable,
+and it is checked against no dialect.
 
 A view is unpartitioned and reads no upstream data, so it may sit on partitioned upstreams: it
 refers to the whole table, and the warehouse resolves the query. It is recreated on every run,

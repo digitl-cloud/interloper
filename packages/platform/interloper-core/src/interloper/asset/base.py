@@ -7,14 +7,15 @@ import datetime as dt
 import functools
 import inspect
 import warnings
-from collections.abc import Sized
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, get_args, get_origin, get_type_hints, overload
 
 from pydantic import Field
 from pydantic._internal._model_construction import ModelMetaclass
 
+from interloper.asset.compute import Compute, Python
 from interloper.asset.context import ExecutionContext
 from interloper.asset.output import Output
+from interloper.asset.storage import Storage, Table
 from interloper.asset.upstream import Upstream
 from interloper.component import (
     UPSTREAM,
@@ -30,7 +31,7 @@ from interloper.errors import (
     ConfigError,
     PartitionError,
 )
-from interloper.events import EventBus, EventType, Step, StepKind
+from interloper.events import Step, StepKind
 from interloper.normalizer import MaterializationStrategy, Normalizer
 from interloper.operation import Operation, OperationContext, OperationResult
 from interloper.partitioning import Partition, PartitionWindow
@@ -41,11 +42,11 @@ from interloper.telemetry import attributes as telemetry_attributes
 from interloper.telemetry.tracer import tracer
 from interloper.utils import concurrency
 from interloper.utils.concurrency import invoke
-from interloper.utils.data import is_empty
 from interloper.utils.imports import get_object_path
 from interloper.utils.text import to_identifier
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from types import FunctionType
 
     from interloper.dag import DAG
@@ -66,8 +67,8 @@ class AssetDefinition(ComponentDefinition):
     Cross-entity references travel as keys: ``relations`` names the kinds and
     keys that may fill each declared link. Same-entity data is inlined:
     ``asset_schema`` is the asset's own output schema and ``partitioning`` its
-    own partition config. ``editable`` says the asset is an editable
-    `Reference`, whose rows the app may rewrite whole.
+    own partition config. ``editable`` says the asset's storage is an
+    editable `External` table, whose rows the app may rewrite whole.
 
     Asset keys come in three forms:
 
@@ -171,6 +172,8 @@ class Asset(Operation, metaclass=AssetMeta):
     kind: ClassVar[str] = "asset"
     destinations: list[Destination] = Relation("destination", many=True, optional=True)
     schema: ClassVar[type[Schema] | None] = None  # ty: ignore[incompatible-attribute-override]
+    compute: ClassVar[Compute | None] = Python()
+    storage: ClassVar[Storage] = Table()
     internal_fields: ClassVar[frozenset[str]] = frozenset({"normalizer"})
     tags: ClassVar[list[str]] = []
 
@@ -217,10 +220,13 @@ class Asset(Operation, metaclass=AssetMeta):
         An asset whose relations read another source's assets then carries
         the `UPSTREAM` relation (see `Relation.upstream_source_relation`); its own source
         is not known yet, so `Source` recomputes it once it collects the class.
+
+        The storage then checks what it needs of the class (see `Storage.check`).
         """
         super()._collect()
         cls._infer_relations()
         cls._carry_upstream(Relation.upstream_source_relation(cls.relations.values(), None))
+        cls.storage.check(cls)
 
     @classmethod
     def _infer_relations(cls) -> None:
@@ -245,6 +251,7 @@ class Asset(Operation, metaclass=AssetMeta):
                 cls._refuse_upstream()
             if name in _RESERVED_PARAMETERS or name in cls.relations:
                 continue
+            cls._refuse_setting_name(name)
             hint = hints.get(name, parameter.annotation)
             relation = cls._infer_relation(name, hint, optional=parameter.default is None)
             inferred[name] = relation.model_copy(update={"name": name})
@@ -410,7 +417,40 @@ class Asset(Operation, metaclass=AssetMeta):
         has_schema = cls.schema is not None and hasattr(cls.schema, "json_schema")
         asset_schema = cls.schema.json_schema() if has_schema else None
         partitioning = cls.partitioning.to_definition() if cls.partitioning is not None else None
-        return AssetDefinition(**dict(super().definition()), asset_schema=asset_schema, partitioning=partitioning)
+        return AssetDefinition(
+            **dict(super().definition()),
+            asset_schema=asset_schema,
+            partitioning=partitioning,
+            editable=cls.storage.editable,
+        )
+
+    @property
+    def reads_upstream_data(self) -> bool:
+        """Whether a run reads the upstreams' data: only when something computes the asset, from data.
+
+        Returns:
+            ``True`` when the compute reads upstream data, ``False`` for a
+            query or when nothing computes the asset.
+        """
+        return self.compute is not None and self.compute.reads_upstream_data
+
+    def validate_relations(self, nodes: Mapping[str, Component] | None = None) -> None:
+        """Check the relations as any component, then what the compute needs of the wiring.
+
+        The compute's checks need the graph (a query's one destination and
+        its dialect). They run at graph build, where the DAG supplies
+        ``nodes``, and not when a component is rebuilt from its spec, so a
+        source can be loaded from storage before a job supplies its
+        destination. A manifest
+        loaded through ``DAG.from_spec_file`` still gets them because it
+        builds a DAG.
+
+        Args:
+            nodes: Every node materializing in the same run, keyed by id, or ``None``.
+        """
+        super().validate_relations(nodes)
+        if nodes is not None and self.compute is not None:
+            self.compute.check(self)
 
     # -- Execution -------------------------------------------------------------
 
@@ -532,7 +572,7 @@ class Asset(Operation, metaclass=AssetMeta):
         metadata = metadata or {}
         window = self.effective_window(PartitionWindow.of(window), metadata)
         output = await self._produce(window, dag, metadata)
-        await self._land(output, window, metadata)
+        await self.storage.write(self, output, window, metadata)
         return output.data
 
     def data(self, **kwargs: Any) -> Any:
@@ -594,13 +634,14 @@ class Asset(Operation, metaclass=AssetMeta):
         context: ExecutionContext,
         window: PartitionWindow | None,
         dag: DAG | None,
+        compute: Compute,
     ) -> dict[str, Any]:
         """Build the keyword arguments ``data()`` is called with.
 
         One value per recorded parameter (see `_collect`): ``context`` and ``source`` are injected
-        directly, an ``asset``-kind relation is handed over through
-        `_upstreams` (every upstream when it is many-valued, the single
-        one or ``None`` otherwise), and any other relation resolves to what is
+        directly, an ``asset``-kind relation is handed over through the
+        compute's `Compute.upstreams` (every upstream when it is many-valued,
+        the single one or ``None`` otherwise), and any other relation resolves to what is
         bound to it, or to what it can fill itself with (see
         `resolve`).
 
@@ -609,13 +650,14 @@ class Asset(Operation, metaclass=AssetMeta):
             window: Scope the upstreams are read at.
             dag: DAG the upstream assets are looked up in. ``None`` is allowed
                 only when no relation has an upstream to read.
+            compute: The asset's compute, handing the upstreams over.
 
         Returns:
             Keyword arguments to pass to ``data()``.
 
         Raises:
             AssetError: If an upstream is bound but no DAG was provided.
-            ConfigError: If a kind that only refers to its upstreams is left
+            ConfigError: If a compute that only refers to its upstreams is left
                 with nothing for a required single-valued relation.
         """
         kwargs: dict[str, Any] = {}
@@ -636,9 +678,9 @@ class Asset(Operation, metaclass=AssetMeta):
                         f"Asset '{self.key}' has upstreams but no DAG provided. "
                         "Pass a DAG to run() or materialize() for upstream resolution."
                     )
-                upstreams = await self._upstreams(name, targets, dag, window, context.metadata)
+                upstreams = await compute.upstreams(self, name, targets, dag, window, context.metadata)
                 relation = relations[name]
-                # A kind that only refers to its upstreams has nothing to hand a required single one it left out.
+                # A compute that only refers to its upstreams has nothing to hand a required single one it left out.
                 if targets and not upstreams and not (relation.many or relation.optional or self.reads_upstream_data):
                     raise ConfigError(f"Asset '{self.qualified_key}': '{name}' has no readable upstream")
                 kwargs[name] = upstreams if relation.many else (upstreams[0] if upstreams else None)
@@ -652,80 +694,10 @@ class Asset(Operation, metaclass=AssetMeta):
 
         return kwargs
 
-    async def _upstreams(
-        self,
-        name: str,
-        targets: list[Asset],
-        dag: DAG | None,
-        window: PartitionWindow | None,
-        metadata: dict[str, Any],
-    ) -> list[Upstream]:
-        """Hand every upstream bound to one relation to `_upstream`, through the DAG's own nodes.
-
-        DAG membership is by id, so each upstream is taken from the DAG's node
-        when it is there: for a mini-DAG that node is a read-only copy of the
-        binding. An upstream absent from the DAG is skipped with a warning when
-        this asset reads data, since there is no run to read it for; a kind
-        that only refers to its upstreams refers to the binding itself, asks
-        about every upstream at once (each answer is a metadata call), and
-        drops one it can find nothing to refer to (the warning is already
-        out), so its ``data()`` only ever sees upstreams it can query.
-
-        Args:
-            name: The ``data()`` parameter the upstreams are for.
-            targets: The bound upstream assets.
-            dag: The DAG the upstreams are looked up in, ``None`` when the run
-                was given none.
-            window: The run's window.
-            metadata: Run-level metadata carried onto the emitted events.
-
-        Returns:
-            One `Upstream` per upstream handed over, in binding order.
-        """
-        nodes: list[Asset] = []
-        for target in targets:
-            node = dag.operation_map.get(target.id) if dag is not None else target
-            if node is None and self.reads_upstream_data:
-                EventBus.emit(
-                    EventType.LOG,
-                    metadata=self.event_metadata(
-                        metadata,
-                        window,
-                        level="WARNING",
-                        message=(
-                            f"Asset '{self.key}' upstream '{target.qualified_key}' for parameter '{name}' "
-                            "is not in the DAG; it is skipped"
-                        ),
-                    ),
-                )
-                continue
-            nodes.append(cast("Asset", node or target))
-        if self.reads_upstream_data:
-            return [await self._upstream(name, node, window, metadata) for node in nodes]
-        referred = await asyncio.gather(*(self._upstream(name, node, window, metadata) for node in nodes))
-        return [upstream for upstream in referred if upstream.data is not None]
-
-    async def _upstream(
-        self, name: str, target: Asset, window: PartitionWindow | None, metadata: dict[str, Any]
-    ) -> Upstream:
-        """Hand one upstream to ``data()``: its data, or a reference to it for a kind that reads none.
-
-        Args:
-            name: The ``data()`` parameter the upstream is bound to.
-            target: The upstream asset, the DAG's node when it has one.
-            window: The run's window.
-            metadata: Run-level metadata carried onto the emitted events.
-
-        Returns:
-            The upstream as ``data()`` receives it.
-        """
-        if self.reads_upstream_data:
-            return await Upstream.read(target, self, window, metadata, parameter=name)
-        return await Upstream.reference(target, self, window, metadata, parameter=name)
-
     async def _produce(self, window: PartitionWindow | None, dag: DAG | None, metadata: dict[str, Any]) -> Output:
-        """Run ``data()`` over the resolved inputs and shape what it returned.
+        """Run ``data()`` over the resolved inputs and shape what it returned, through the asset's compute.
 
+        An asset nothing computes produces nothing and never calls ``data()``.
         A generator is consumed inside the observed step, so a failure while
         it yields fails the step; the rest of the shaping is CPU-bound
         (pandas, pyarrow) and runs off the event loop.
@@ -738,64 +710,16 @@ class Asset(Operation, metaclass=AssetMeta):
         Returns:
             The run's output.
         """
+        compute = self.compute
+        if compute is None:
+            return Output(None)
+        compute.check(self)
         self._check_window(window)
         context = ExecutionContext(self, window, metadata)
-        kwargs = await self._build_kwargs(context, window, dag)
+        kwargs = await self._build_kwargs(context, window, dag, compute)
         with Step(StepKind.ASSET_DATA, self.event_metadata(metadata, window), subject=f"'{self.key}'"):
             result = Output._rows(await invoke(self.data, **kwargs))
-        return await asyncio.to_thread(self._output, result)
-
-    def _output(self, result: Any) -> Output:
-        """Shape what ``data()`` returned into this asset's output (see `Output.from_result`).
-
-        A kind whose output is not data overrides it (see `View`).
-
-        Args:
-            result: The value ``data()`` returned.
-
-        Returns:
-            The output.
-        """
-        return Output.from_result(result, self)
-
-    async def _land(self, output: Output, window: PartitionWindow | None, metadata: dict[str, Any]) -> None:
-        """Write the output to every destination, one observed step each.
-
-        An empty output is still handed to each destination, with a warning:
-        it is this run's answer, and a destination that keeps tables clears
-        the run's partitions and creates the table (see
-        `DatabaseDestination.write`). A kind that lands elsewhere overrides it
-        (see `View`).
-
-        Args:
-            output: The run's output.
-            window: The window the asset consumed, ``None`` for an unpartitioned asset.
-            metadata: Run-level metadata carried onto the emitted events.
-        """
-        destinations: list[Destination] = self.destinations
-        if not destinations:
-            return
-        if is_empty(output.data):
-            EventBus.emit(
-                EventType.LOG,
-                metadata=self.event_metadata(
-                    metadata,
-                    window,
-                    level="WARNING",
-                    message=f"Asset '{self.key}' produced no data; its destinations keep no rows for this run",
-                ),
-            )
-        context = IOContext(asset=self, window=window, metadata=metadata, schema=output.schema or self.schema)
-        rows = len(output.data) if isinstance(output.data, Sized) else None
-        for destination in destinations:
-            step = Step(
-                StepKind.DEST_WRITE,
-                self.event_metadata(metadata, window, destination_key=destination.key),
-                subject=f"'{self.key}'",
-            )
-            with step:
-                await invoke(destination.write, context, output.data)
-                step.record(rows=rows)
+        return await asyncio.to_thread(compute.output, self, result)
 
     def _check_window(self, window: PartitionWindow | None) -> None:
         """Check a run's window against this asset's partitioning.

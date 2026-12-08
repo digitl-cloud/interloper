@@ -1,4 +1,4 @@
-"""Tests for IbisView: Ibis tables in, a compiled definition out."""
+"""Tests for the Ibis compute: Ibis tables in, a compiled definition out."""
 
 from __future__ import annotations
 
@@ -14,8 +14,8 @@ from interloper.errors import ConfigError
 from interloper.runner import ExecutionStatus
 
 from interloper_sql import ibis_view, latest, union
-from interloper_sql.view.base import IbisDefinition
-from interloper_sql.view.types import IBIS_DIALECTS
+from interloper_sql.query.base import IbisDefinition
+from interloper_sql.query.types import IBIS_DIALECTS
 
 
 class RecordingWarehouse(DatabaseDestination):
@@ -87,7 +87,7 @@ def test_upstreams_arrive_as_typed_ibis_tables_and_the_definition_compiles_for_t
     sql = _run(Reporting(destinations=[warehouse]), Shop(account_id="1", destinations=[warehouse], enabled=False))
     assert '"shop"."orders__1"' in sql
     assert "SUM(" in sql
-    assert isinstance(Reporting.totals, type) and issubclass(Reporting.totals, il.View)
+    assert isinstance(Reporting.totals.storage, il.View)
 
 
 def test_union_stamps_a_column_per_upstream():

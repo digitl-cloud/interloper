@@ -51,9 +51,10 @@ class FakePartitionedAsset(il.Asset):
 
 
 class FakeDefinitionAsset(il.Asset):
-    """Asset that reads no upstream data, the shape of a view."""
+    """Asset that reads no upstream data, the shape of a reference."""
 
-    reads_upstream_data: ClassVar[bool] = False
+    compute = None
+    storage = il.External()
     feed: il.Asset | None = il.Relation("asset", optional=True)
 
 
@@ -695,7 +696,8 @@ class TestSnapshotEdges:
     @staticmethod
     def _reader(partitioning: PartitionConfig | None, reads: bool = True) -> type[il.Asset]:
         class Reader(il.Asset):
-            reads_upstream_data: ClassVar[bool] = reads
+            compute = il.Python() if reads else None
+            storage = il.Table() if reads else il.External()
             entities: FakeSnapshot = il.Relation("asset", "fake_snapshot")
 
             def data(self, entities: il.Upstream) -> Any:  # pragma: no cover

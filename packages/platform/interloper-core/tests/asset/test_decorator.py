@@ -253,8 +253,8 @@ class TestReferenceDecorator:
         def events() -> None:
             """The raw export."""
 
-        assert issubclass(events, il.Reference)
-        assert events.table_name == "events_*"
+        assert isinstance(events.storage, il.External)
+        assert events.storage.table == "events_*"
         assert events.key == "events"
         assert events.tags == ["Event"]
         assert events.__doc__ == "The raw export."

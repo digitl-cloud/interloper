@@ -63,7 +63,7 @@ def test_the_events_reference_lives_in_the_property_dataset():
     assert source.events.table == "events_*"
     assert source.events.dataset == "analytics_123"
     assert source.fact_daily_events.dataset == "google_analytics4_export"
-    assert isinstance(source.events, il.Reference)
+    assert isinstance(source.events.storage, il.External)
 
 
 def test_the_view_is_pinned_to_bigquery_and_reads_the_export():

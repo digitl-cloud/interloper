@@ -481,6 +481,13 @@ class TestCollect:
             class Local(il.Source):
                 connection: LocalConn
 
+    def test_a_relation_named_after_a_setting_is_a_definition_error(self):
+        with pytest.raises(TypeError, match="relation named after the 'storage' setting"):
+
+            @il.asset(relations={"storage": il.Relation("asset", "files")})
+            def stored() -> list:  # pragma: no cover
+                return []
+
     def test_annotation_naming_a_later_class_is_a_definition_error(self):
         with pytest.raises(TypeError, match="could not be resolved"):
 

@@ -32,9 +32,9 @@ class Upstream:
             partition at all); a ``LOG`` warning names the upstream. An existing
             but empty partition is not this case: it arrives as whatever the
             destination returns for an empty read (an empty list or frame),
-            not ``None``. For a view, the destination's reference to the
-            upstream (a `TableReference` on a SQL warehouse) rather than
-            data: a view reads nothing.
+            not ``None``. For an asset computed by a query (see `Sql`), the
+            destination's reference to the upstream (a `TableReference` on a
+            SQL warehouse) rather than data: a query reads nothing.
     """
 
     asset: Asset
@@ -125,7 +125,7 @@ class Upstream:
         *,
         parameter: str,
     ) -> Upstream:
-        """Refer to an upstream's table instead of reading it, for a kind that reads no data.
+        """Refer to an upstream's table instead of reading it, for an asset computed by a query.
 
         The reference comes from the reader's own destination, which is where
         the reader's definition will query it. An upstream that destination

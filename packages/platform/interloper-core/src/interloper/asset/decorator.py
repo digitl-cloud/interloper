@@ -1,12 +1,12 @@
-"""The asset decorators: an Asset, View or Reference subclass from a decorated function."""
+"""The asset decorators: an Asset subclass from a decorated function, computed and stored as each says."""
 
 from __future__ import annotations
 
 from typing import Any
 
 from interloper.asset.base import Asset
-from interloper.asset.reference import Reference
-from interloper.asset.view import View
+from interloper.asset.compute import Sql
+from interloper.asset.storage import External, View
 from interloper.component.decorator import Decorator
 
 
@@ -41,39 +41,31 @@ class AssetDecorator(Decorator[Asset]):
     Every other keyword is definition metadata or behaviour: the public ClassVars and
     field defaults `Asset` declares (``key``, ``name``, ``icon``, ``tags``,
     ``schema``, ``partitioning``, ``dataset``, ``normalizer``,
-    ``materialization_strategy``, ...). An unknown name is a ``TypeError`` at
-    decoration. The result is an Asset subclass with the function as its ``data()``.
+    ``materialization_strategy``, ``compute``, ``storage``, ...). An unknown name
+    is a ``TypeError`` at decoration. The result is an Asset subclass with the
+    function as its ``data()``.
+
+    The presets are named compute first, then storage, ``asset`` standing for
+    the default table. ``sql_view`` is this decorator computing by query and
+    storing a view: the function returns SQL text in the destination's
+    dialect, or anything the destination compiles, and each upstream parameter
+    receives the destination's reference to that upstream in ``data``.
+    ``compute=il.Sql("bigquery")`` pins raw SQL to one warehouse dialect:
+
+    ```py
+    @il.sql_view(relations={"orders": il.Relation("asset", "shop.orders", many=True)})
+    def order_totals(orders: list[il.Upstream]) -> str:
+        return " UNION ALL ".join(f"SELECT date, total FROM {upstream.data.name}" for upstream in orders)
+    ```
     """
 
 
 asset = AssetDecorator(Asset)
+sql_view = AssetDecorator(Asset, compute=Sql(), storage=View())
 
 
-class ViewDecorator(Decorator[View]):
-    """Create a View subclass from a decorated function.
-
-    Like `asset`, but the function returns the view's definition instead of its
-    rows: SQL text in the destination's dialect, or anything the destination
-    compiles. Each upstream parameter receives the destination's reference to that
-    upstream in ``data``:
-
-    ```py
-    @il.view(relations={"orders": il.Relation("asset", "shop.orders", many=True)})
-    def order_totals(orders: list[il.Upstream]) -> str:
-        return " UNION ALL ".join(f"SELECT date, total FROM {upstream.data.name}" for upstream in orders)
-    ```
-
-    It takes the settings `asset` takes, plus ``dialect`` to pin raw SQL to one
-    warehouse dialect, and returns a View subclass with the function as its
-    ``data()``.
-    """
-
-
-view = ViewDecorator(View)
-
-
-def reference(*, table: str | None = None, editable: bool = False, **overrides: Any) -> Decorator[Reference]:
-    """Create a Reference subclass from a decorated function: an asset over a table no run computes.
+def reference(*, table: str | None = None, editable: bool = False, **overrides: Any) -> Decorator[Asset]:
+    """Create an Asset subclass from a decorated function: an asset over a table no run computes.
 
     Like ``il.asset``, but the function has nothing to compute: its name is
     the asset key and its docstring the description, and its body stays
@@ -111,6 +103,7 @@ def reference(*, table: str | None = None, editable: bool = False, **overrides: 
             (``schema``, ``tags``, ``dataset``, ``partitioning``, ...).
 
     Returns:
-        A decorator turning the function into a Reference subclass.
+        A decorator turning the function into an Asset subclass nothing
+        computes, stored as an `External` table.
     """
-    return Decorator(Reference, table_name=table, editable=editable, **overrides)
+    return AssetDecorator(Asset, compute=None, storage=External(table, editable), **overrides)

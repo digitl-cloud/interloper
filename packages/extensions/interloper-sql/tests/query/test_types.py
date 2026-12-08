@@ -7,7 +7,7 @@ import datetime as dt
 import ibis
 import interloper as il
 
-from interloper_sql.view.types import IBIS_DIALECTS, ibis_schema
+from interloper_sql.query.types import IBIS_DIALECTS, ibis_schema
 
 
 class Rows(il.Schema):

@@ -12,7 +12,19 @@ An asset is a unit of data: a function or class that produces it, the context it
 
 ::: interloper.Asset
 
-::: interloper.Reference
+::: interloper.Compute
+
+::: interloper.Python
+
+::: interloper.Sql
+
+::: interloper.Storage
+
+::: interloper.Table
+
+::: interloper.View
+
+::: interloper.External
 
 ::: interloper.AssetDefinition
 

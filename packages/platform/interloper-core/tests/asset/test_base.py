@@ -159,6 +159,31 @@ class TestKind:
         assert il.Asset.__dict__["kind"] == "asset"
 
 
+class TestComputeAndStorage:
+    def test_an_asset_defaults_to_python_and_table(self):
+        assert il.Asset.compute == il.Python()
+        assert isinstance(il.Asset.storage, il.Table)
+
+    def test_compute_and_storage_are_declared_in_a_class_body(self):
+        class Dim(il.Asset):
+            compute = il.Sql()
+            storage = il.View()
+
+        assert Dim.compute == il.Sql()
+        assert isinstance(Dim.storage, il.View)
+        assert Dim().reads_upstream_data is False
+
+    def test_running_an_asset_nothing_computes_returns_none(self):
+        called: list[bool] = []
+
+        @il.reference()
+        def buckets() -> None:
+            called.append(True)
+
+        assert buckets().run() is None
+        assert called == []
+
+
 class TestIdentity:
     def test_key_auto_derived_from_class_name(self):
         assert FakeAsset.key == "fake_asset"
@@ -287,6 +312,19 @@ class TestDefinition:
 
 
 class TestInference:
+    def test_a_parameter_named_after_a_setting_is_a_definition_error(self):
+        with pytest.raises(TypeError, match="relation named after the 'compute' setting"):
+
+            class Costs(il.Asset):
+                def data(self, compute: il.Upstream) -> Any:  # pragma: no cover
+                    return compute.data
+
+        with pytest.raises(TypeError, match="relation named after the 'storage' setting"):
+
+            class Files(il.Asset):
+                def data(self, storage: il.Upstream) -> Any:  # pragma: no cover
+                    return storage.data
+
     def test_component_annotation_becomes_relation(self):
         class A(il.Asset):
             def data(self, context: il.ExecutionContext, connection: Conn) -> Any:  # pragma: no cover

@@ -1,16 +1,16 @@
-"""Interloper SQL integration: portable views, and a SQLAlchemy-backed destination behind the postgres extra."""
+"""Interloper SQL integration: portable Ibis queries, and a SQLAlchemy-backed destination behind the postgres extra."""
 
-from interloper_sql.view import IbisView, ibis_view, latest, local_date, union
+from interloper_sql.query import Ibis, ibis_view, latest, local_date, union
 
 try:
     from interloper_sql.connection import SQLConnection
     from interloper_sql.destination import SQLDestination
 except ModuleNotFoundError as error:
-    # the destination and its connection need the postgres extra; the views do not
+    # the destination and its connection need the postgres extra; the queries do not
     if error.name != "sqlalchemy":
         raise
     __all__ = [
-        "IbisView",
+        "Ibis",
         "ibis_view",
         "latest",
         "local_date",
@@ -18,7 +18,7 @@ except ModuleNotFoundError as error:
     ]
 else:
     __all__ = [
-        "IbisView",
+        "Ibis",
         "SQLConnection",
         "SQLDestination",
         "ibis_view",

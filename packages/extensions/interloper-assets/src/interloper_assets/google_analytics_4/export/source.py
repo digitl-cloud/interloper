@@ -34,7 +34,7 @@ class GoogleAnalytics4Export(il.Source):
     def events(self) -> None:
         """The property's raw export: one events_YYYYMMDD table per day, read and never written."""
 
-    @il.view(schema=schemas.FactDailyEvents, tags=["Fact"], dialect="bigquery")
+    @il.sql_view(schema=schemas.FactDailyEvents, tags=["Fact"], compute=il.Sql("bigquery"))
     def fact_daily_events(self, events: il.Upstream) -> str:
         """Events and distinct users per day and event name, intraday tables left out."""
         return (

@@ -1,30 +1,32 @@
-"""IbisView: a view authored as an Ibis expression over its upstreams' declared schemas."""
+"""Ibis: a query authored as an Ibis expression over its upstreams' declared schemas."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import ibis
-from interloper.asset import Output, Upstream, View
+from interloper.asset import Output, Sql, Upstream
 from interloper.destination import TableReference
 from interloper.errors import ConfigError
 
-from interloper_sql.view.types import IBIS_DIALECTS, ibis_schema
+from interloper_sql.query.types import IBIS_DIALECTS, ibis_schema
 
 if TYPE_CHECKING:
     from interloper.asset import Asset
+    from interloper.dag import DAG
     from interloper.partitioning import PartitionWindow
 
 
 class IbisDefinition:
-    """A view definition that compiles an Ibis expression for a dialect."""
+    """A query definition that compiles an Ibis expression for a dialect."""
 
     def __init__(self, expression: ibis.Table) -> None:
         """Wrap an expression.
 
         Args:
-            expression: The view's query as an Ibis table expression.
+            expression: The query as an Ibis table expression.
         """
         self.expression = expression
 
@@ -45,38 +47,88 @@ class IbisDefinition:
         return str(ibis.to_sql(self.expression, dialect=IBIS_DIALECTS[dialect]))
 
 
-class IbisView(View):
-    """A view whose ``data()`` receives Ibis tables and returns an Ibis expression.
+@dataclass(frozen=True)
+class Ibis(Sql):
+    """Compute as an Ibis expression: ``data()`` receives Ibis tables and returns an Ibis expression.
 
     Each upstream's ``data`` is an ``ibis.Table`` named after the table the
     destination references and typed from the upstream's declared schema,
     so the expression is checked as it is built. The result must carry the
-    view's declared columns with their declared types; the destination then
+    asset's declared columns with their declared types; the destination then
     compiles it for its own dialect.
     """
 
-    async def _upstream(
-        self, name: str, target: Asset, window: PartitionWindow | None, metadata: dict[str, Any]
-    ) -> Upstream:
+    async def upstreams(
+        self,
+        reader: Asset,
+        name: str,
+        targets: list[Asset],
+        dag: DAG | None,
+        window: PartitionWindow | None,
+        metadata: dict[str, Any],
+    ) -> list[Upstream]:
+        """Refer to every upstream bound to one relation, each as a typed Ibis table.
+
+        Args:
+            reader: The asset whose ``data()`` receives the upstreams.
+            name: The ``data()`` parameter the upstreams are for.
+            targets: The bound upstream assets.
+            dag: The DAG the upstreams are looked up in, ``None`` when the run
+                was given none.
+            window: The run's window.
+            metadata: Run-level metadata carried onto the emitted events.
+
+        Returns:
+            One `Upstream` per upstream the destination can refer to, its
+            ``data`` an ``ibis.Table``, in binding order.
+        """
+        referred = await super().upstreams(reader, name, targets, dag, window, metadata)
+        return [self._typed(upstream) for upstream in referred]
+
+    def output(self, asset: Asset, result: Any) -> Output:
+        """Check the expression against the declared schema and wrap it.
+
+        Args:
+            asset: The asset that ran.
+            result: The value ``data()`` returned.
+
+        Returns:
+            The output, its data the compilable definition.
+
+        Raises:
+            ConfigError: If the result is not an Ibis table, the asset
+                declares no schema, or the expression's columns differ from
+                the declared ones.
+        """
+        if not isinstance(result, ibis.Table):
+            raise ConfigError(f"Asset '{asset.qualified_key}' returned {type(result).__name__}, not an Ibis table")
+        if asset.schema is None:
+            raise ConfigError(f"Asset '{asset.qualified_key}' declares no schema")
+        declared = {name: str(dtype) for name, dtype in ibis_schema(asset.schema).items()}
+        produced = {name: str(dtype) for name, dtype in result.schema().items()}
+        if declared != produced:
+            missing = sorted(set(declared) - set(produced))
+            extra = sorted(set(produced) - set(declared))
+            retyped = sorted(name for name in declared.keys() & produced.keys() if declared[name] != produced[name])
+            raise ConfigError(
+                f"Asset '{asset.qualified_key}' declares columns its expression does not produce: "
+                f"missing {missing}, extra {extra}, retyped {retyped}"
+            )
+        return Output(IbisDefinition(result))
+
+    def _typed(self, upstream: Upstream) -> Upstream:
         """Turn the upstream's table reference into a typed Ibis table.
 
         Args:
-            name: The ``data()`` parameter the upstream is bound to.
-            target: The upstream asset.
-            window: Forwarded; a reference has no scope.
-            metadata: Forwarded.
+            upstream: The upstream, its ``data`` the destination's reference to it.
 
         Returns:
-            The upstream, its ``data`` an ``ibis.Table``, or ``None`` when the
-            destination holds nothing to refer to (the view then leaves it out).
+            The upstream, its ``data`` an ``ibis.Table``.
 
         Raises:
             ConfigError: If the upstream declares no schema, or its reference is not a table.
         """
-        upstream = await super()._upstream(name, target, window, metadata)
         reference = upstream.data
-        if reference is None:
-            return upstream
         if not isinstance(reference, TableReference):
             raise ConfigError(f"Upstream '{upstream.asset.qualified_key}' is not a table: {reference!r}")
         if reference.schema is None:
@@ -88,36 +140,6 @@ class IbisView(View):
         if len(outer) > 1:
             location["catalog"] = outer[-2]
         return Upstream(asset=upstream.asset, data=ibis.table(ibis_schema(reference.schema), name=table, **location))
-
-    def _output(self, result: Any) -> Output:
-        """Check the expression against the declared schema and wrap it.
-
-        Args:
-            result: The value ``data()`` returned.
-
-        Returns:
-            The output, its data the compilable definition.
-
-        Raises:
-            ConfigError: If the result is not an Ibis table, the view
-                declares no schema, or the expression's columns differ from
-                the declared ones.
-        """
-        if not isinstance(result, ibis.Table):
-            raise ConfigError(f"View '{self.qualified_key}' returned {type(result).__name__}, not an Ibis table")
-        if self.schema is None:
-            raise ConfigError(f"View '{self.qualified_key}' declares no schema")
-        declared = {name: str(dtype) for name, dtype in ibis_schema(self.schema).items()}
-        produced = {name: str(dtype) for name, dtype in result.schema().items()}
-        if declared != produced:
-            missing = sorted(set(declared) - set(produced))
-            extra = sorted(set(produced) - set(declared))
-            retyped = sorted(name for name in declared.keys() & produced.keys() if declared[name] != produced[name])
-            raise ConfigError(
-                f"View '{self.qualified_key}' declares columns its expression does not produce: "
-                f"missing {missing}, extra {extra}, retyped {retyped}"
-            )
-        return Output(IbisDefinition(result))
 
 
 def union(upstreams: Sequence[Upstream], *columns: str, **stamps: Callable[[Upstream], Any]) -> ibis.Table:
