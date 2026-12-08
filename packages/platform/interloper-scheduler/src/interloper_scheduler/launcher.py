@@ -203,7 +203,7 @@ class InProcessLauncher(Launcher):
             server: Server settings, unused: the run reports through the shared store.
             runner: Runner settings each run's runner is built from.
             reaper: Run liveness settings the runs' recorders follow.
-            catalog: Catalog the store hydrates against, unused here.
+            catalog: Catalog the store builds components against, unused here.
             store: An existing Store to reuse. Defaults to ``None``, which
                 builds one from settings.
 

@@ -15,7 +15,7 @@ from interloper.partitioning import TimeGranularity
 from sqlalchemy import Engine, event
 from sqlmodel import Session, select
 
-from interloper_db import ComponentDriftError, HydrationError, InUseError, NotFoundError, ReadOnlyError
+from interloper_db import InUseError, NotFoundError, ReadOnlyError
 from interloper_db.models import Component, ComponentRelation, table_of
 from interloper_db.settings import QuotaSettings
 from interloper_db.store import ComponentQuery, RelationQuery, Store
@@ -155,18 +155,6 @@ class WireDownSource(il.Source):
         rows = il.Relation("asset", "wire_up_source.rows")
 
         def data(self, context: il.ExecutionContext, rows: il.Upstream) -> list[dict]:
-            return []
-
-
-class WireUpNarrowedSource(il.Source):
-    """``wire_up_source`` as a later release declares it: no ``totals``."""
-
-    key = "wire_up_source"
-
-    class Rows(il.Asset):
-        """The one asset the narrowed class still declares."""
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
             return []
 
 
@@ -314,6 +302,20 @@ class TestCrud:
         repaired = store.components.update(row_id, name="Renamed", relations={"connection": [connection.id]})
         assert repaired.name == "Renamed"
 
+    def test_a_job_is_stored_with_its_config_as_given_and_its_targets(self, store: Store):
+        target = store.components.create(_ORG, kind="asset", key="guard_upstream")
+        config = {"cron": "0 6 * * *", "tags": ["daily"], "enabled": True}
+
+        job = store.components.create(
+            _ORG, kind="job", key="cron_job", name="Daily", config=dict(config), relations={"targets": [target.id]}
+        )
+
+        assert (job.name, job.config, job.state) == ("Daily", config, None)
+        assert [relation.to_id for relation in job.out_relations] == [target.id]
+        jobs = store.components.list(_ORG, ComponentQuery(kind=["job"], roots_only=False, limit=None)).items
+        assert [listed.id for listed in jobs] == [job.id]
+        assert store.components.get(job.id, kind="job").config == config
+
     def test_create_with_relations_by_name(self, store: Store, connection: Component):
         destination = store.components.create(_ORG, kind="destination", key="dest")
 
@@ -354,7 +356,7 @@ class TestCrud:
         store.relations.add(job.id, relation="targets", to_id=asset.id)
 
         store.components.delete(job.id)
-        assert store.relations.list(_ORG, RelationQuery(limit=None)).items == []
+        assert store.collection(_ORG).edges(RelationQuery()).items == []
 
     def test_list_filters_org_and_kinds(self, store: Store):
         store.components.create(_ORG, kind="destination", key="mine")
@@ -561,11 +563,11 @@ class TestServedCollection:
 
         store.components.apply(_ORG, [up, narrowed])
 
-        rows = store.relations.list(_ORG, RelationQuery(relation=il.UPSTREAM)).items
+        rows = store.collection(_ORG).edges(RelationQuery(relation=il.UPSTREAM)).items
         assert [(edge.from_id, edge.to_id) for edge in rows] == [(down.id, up.id)]
         reader = Declaration.child_id(down.id, "reader")
-        followed = store.relations.list(_ORG, RelationQuery(relation="rows")).items
-        assert {edge.to_id for edge in followed if edge.from_id == reader} == {Declaration.child_id(up.id, "rows")}
+        matched = store.collection(_ORG).edges(RelationQuery(relation="rows")).items
+        assert {edge.to_id for edge in matched if edge.from_id == reader} == {Declaration.child_id(up.id, "rows")}
 
     def test_a_declaration_creates_its_rows_with_their_ids(self, store: Store):
         source = self._source()
@@ -751,7 +753,7 @@ class TestDeleteInUseGuard:
 
         store.components.delete(asset.id)
         assert store.components.get(job.id).id == job.id
-        assert store.relations.list(_ORG, RelationQuery(limit=None)).items == []
+        assert store.collection(_ORG).edges(RelationQuery()).items == []
 
     def test_hook_watches_detach(self, store: Store):
         asset = store.components.create(_ORG, kind="asset", key="guard_upstream")
@@ -759,7 +761,7 @@ class TestDeleteInUseGuard:
 
         store.components.delete(asset.id)
         assert store.components.get(hook.id).id == hook.id
-        assert store.relations.list(_ORG, RelationQuery(limit=None)).items == []
+        assert store.collection(_ORG).edges(RelationQuery()).items == []
 
     def test_blocking_relation_wins_over_detaching(self, store: Store):
         upstream = store.components.create(_ORG, kind="asset", key="guard_upstream", name="Up")
@@ -789,7 +791,7 @@ class TestDeleteInUseGuard:
     def test_intra_subtree_relations_do_not_block(self, store: Store):
         source = store.components.create(_ORG, kind="source", key="wire_up_source")
         # the source's own sibling edge
-        assert store.relations.list(_ORG, RelationQuery(relation="rows", limit=None)).items != []
+        assert store.collection(_ORG).edges(RelationQuery(relation="rows")).items != []
 
         store.components.delete(source.id)
         with pytest.raises(NotFoundError):
@@ -816,7 +818,7 @@ class TestUpstreamDeleteSemantics:
         store.components.delete(upstream.id)
 
         assert store.components.get(detaching.id).id == detaching.id
-        assert store.relations.list(_ORG, RelationQuery(relation="up", limit=None)).items == []
+        assert store.collection(_ORG).edges(RelationQuery(relation="up")).items == []
 
     def test_an_optional_relation_keeping_the_default_policy_blocks(self, store: Store):
         upstream = store.components.create(_ORG, kind="asset", key="guard_upstream", name="Up")
@@ -925,21 +927,42 @@ class TestIntraSourceWiring:
     def test_create_source_binds_sibling_relations(self, store: Store):
         source = store.components.create(_ORG, kind="source", key="wire_up_source")
 
-        rows = store.relations.list(_ORG, RelationQuery(from_kind="asset", to_kind="asset", limit=None)).items
+        rows = store.collection(_ORG).edges(RelationQuery(from_kind="asset", to_kind="asset")).items
         assert {(row.relation, row.to_id) for row in rows} == {("rows", _child(source, "rows").id)}
 
     def test_full_dag_wired_on_create(self, demo_store: Store):
-        demo_store.components.create(_ORG, kind="source", key="demo_source")
-        edges = demo_store.relations.list(_ORG, RelationQuery(from_kind="asset", to_kind="asset", limit=None)).items
-        assert len(edges) == 6  # b,c,d -> a and e -> b,c,d
+        source = demo_store.components.create(_ORG, kind="source", key="demo_source")
+        assert sorted(child.key for child in source.children) == ["a", "b", "c", "d", "e"]
+
+        keys = {child.id: child.key for child in source.children}
+        edges = demo_store.collection(_ORG).edges(RelationQuery(from_kind="asset", to_kind="asset")).items
+        assert {(keys[edge.from_id], edge.relation, keys[edge.to_id]) for edge in edges} == {
+            ("b", "a", "a"),
+            ("c", "a", "a"),
+            ("d", "a", "a"),
+            ("e", "b", "b"),
+            ("e", "c", "c"),
+            ("e", "d", "d"),
+        }
+
+    def test_a_child_selection_keeps_only_the_edges_between_the_selected_children(self, demo_store: Store):
+        source = demo_store.components.create(_ORG, kind="source", key="demo_source")
+
+        updated = demo_store.components.update(source.id, children=["a", "b"])
+
+        assert sorted(child.key for child in updated.children) == ["a", "b"]
+        edges = demo_store.collection(_ORG).edges(RelationQuery(from_kind="asset", to_kind="asset")).items
+        assert [(edge.from_id, edge.relation, edge.to_id) for edge in edges] == [
+            (_child(updated, "b").id, "a", _child(updated, "a").id)
+        ]
 
     def test_children_enabled_later_get_inbound_edges(self, demo_store: Store):
         source = demo_store.components.create(_ORG, kind="source", key="demo_source", children=["b", "e"])
-        edges = demo_store.relations.list(_ORG, RelationQuery(limit=None)).items
+        edges = demo_store.collection(_ORG).edges(RelationQuery()).items
         assert [row.relation for row in edges] == ["b"]  # only e -> b
 
         updated = demo_store.components.update(source.id, children=["a", "b", "e"])
-        edges = demo_store.relations.list(_ORG, RelationQuery(limit=None)).items
+        edges = demo_store.collection(_ORG).edges(RelationQuery()).items
         by_name = {row.relation: (row.from_id, row.to_id) for row in edges}
         assert set(by_name) == {"a", "b"}
         assert by_name["a"] == (_child(updated, "b").id, _child(updated, "a").id)
@@ -948,7 +971,7 @@ class TestIntraSourceWiring:
         source = demo_store.components.create(_ORG, kind="source", key="demo_source")
         demo_store.components.update(source.id, name="renamed")
         demo_store.components.update(source.id, children=["a", "b", "c", "d", "e"])
-        assert len(demo_store.relations.list(_ORG, RelationQuery(limit=None)).items) == 6
+        assert len(demo_store.collection(_ORG).edges(RelationQuery()).items) == 6
 
     def test_update_without_children_leaves_child_set_untouched(self, demo_store: Store):
         source = demo_store.components.create(_ORG, kind="source", key="demo_source", children=["b", "e"])
@@ -969,7 +992,7 @@ class TestChildRemovalGuard:
         with pytest.raises(InUseError) as excinfo:
             store.components.update(up.id, children=[])
         assert [r["id"] for r in excinfo.value.referrers] == [str(down.id)]
-        assert store.relations.list(_ORG, RelationQuery(relation="rows", limit=None)).items != []
+        assert store.collection(_ORG).edges(RelationQuery(relation="rows")).items != []
 
     def test_removing_child_with_detaching_external_upstream_detaches(self, store: Store):
         up = store.components.create(_ORG, kind="source", key="wire_up_source")
@@ -978,14 +1001,14 @@ class TestChildRemovalGuard:
 
         updated = store.components.update(up.id, children=[])
         assert updated.children == []
-        assert store.relations.list(_ORG, RelationQuery(relation="rows", limit=None)).items == []
+        assert store.collection(_ORG).edges(RelationQuery(relation="rows")).items == []
 
     def test_intra_source_reshape_not_blocked(self, component_db: Engine):
         store = Store(catalog=il.Catalog.from_assets([DemoSource]))
         source = store.components.create(_ORG, kind="source", key="demo_source")
         updated = store.components.update(source.id, children=["a"])
         assert [child.key for child in updated.children] == ["a"]
-        assert store.relations.list(_ORG, RelationQuery(limit=None)).items == []
+        assert store.collection(_ORG).edges(RelationQuery()).items == []
 
 
 class TestSourceCollisionGuard:
@@ -1136,21 +1159,6 @@ class TestDiscriminator:
         )
         reader = Store(catalog=il.Catalog(components={}))
         assert reader.components.read(row).discriminator is None
-
-
-class TestTelemetry:
-    """Hydration is traced where it happens."""
-
-    def test_load_emits_a_span_per_hydration(self, component_db: Engine, span_exporter):
-        store = Store(catalog=il.Catalog.from_assets([DemoSource]))
-        source = store.components.create(_ORG, kind="source", key="demo_source")
-
-        store.components.load(source.id)
-
-        spans = [s for s in span_exporter.get_finished_spans() if s.name == "interloper.store.load"]
-        assert len(spans) == 1
-        assert spans[0].attributes is not None
-        assert spans[0].attributes["interloper.target.id"] == str(source.id)
 
 
 class TestQuotaGates:
@@ -1600,24 +1608,6 @@ class TestPublicConfig:
         assert reader.components.read(row).public_config == {}
 
 
-class TestHydrateUnreadable:
-    """Hydrating an unreadable row fails as a decryption error, not as drift."""
-
-    def test_load_raises_hydration_error_not_drift(self, component_db: Engine):
-        catalog = il.Catalog(components={PublicToggleConnection.key: PublicToggleConnection.definition()})
-        written = Store(catalog=catalog, encrypt=lambda b: b[::-1], decrypt=lambda b: b[::-1])
-        row = written.components.create(
-            _ORG, kind="connection", key=PublicToggleConnection.key, config={"api_key": "s3cret"}
-        )
-
-        def _wrong_key(_data: bytes) -> bytes:
-            raise InvalidToken
-
-        rotated = Store(catalog=catalog, encrypt=lambda b: b[::-1], decrypt=_wrong_key)
-        with pytest.raises(HydrationError, match="Failed to decrypt"):
-            rotated.components.load(row.id)
-
-
 class TestMissingComponents:
     """Every id-addressed operation names what it could not find."""
 
@@ -1632,12 +1622,6 @@ class TestMissingComponents:
 
         with pytest.raises(NotFoundError, match=f"Component {missing} not found"):
             store.components.delete(missing)
-
-    def test_load_raises(self, store: Store):
-        missing = uuid4()
-
-        with pytest.raises(NotFoundError, match=f"Component {missing} not found"):
-            store.components.load(missing)
 
 
 class TestUpdateChildren:
@@ -1658,64 +1642,6 @@ class TestUpdateChildren:
         with Session(component_db) as session:
             children = session.exec(select(Component).where(Component.parent_id == row.id)).all()
         assert [child.key for child in children] == ["a"]
-
-
-class TestLoadDrift:
-    """Hydration fails closed, with the remedy the failure implies.
-
-    Drift is produced the way it arises in practice: the row is written by a
-    store whose catalog lists the key, then read by one whose catalog does
-    not — ``create`` itself rejects an unknown key. The class is still
-    importable, so the status is ``disabled`` rather than ``missing``.
-    """
-
-    def test_a_drifted_key_raises_component_drift(self, component_db: Engine):
-        writer = Store(catalog=il.Catalog.from_assets([DemoSource]))
-        row = writer.components.create(_ORG, kind="source", key="demo_source")
-        reader = Store(catalog=il.Catalog(components={}))
-
-        with pytest.raises(ComponentDriftError, match="does not resolve"):
-            reader.components.load(row.id)
-
-    def test_an_unreadable_payload_raises_hydration_error(self, component_db: Engine):
-        # A different remedy from drift: the config needs re-entering or re-keying.
-        catalog = il.Catalog(components={PublicToggleConnection.key: PublicToggleConnection.definition()})
-        writer = Store(catalog=catalog, encrypt=lambda b: b, decrypt=lambda b: b)
-        row = writer.components.create(
-            _ORG, kind="connection", key=PublicToggleConnection.key, config={"api_key": "s3cret"}
-        )
-
-        def broken_decrypt(payload: bytes) -> bytes:
-            raise InvalidToken
-
-        reader = Store(catalog=catalog, encrypt=lambda b: b, decrypt=broken_decrypt)
-
-        with pytest.raises(HydrationError, match="Failed to decrypt"):
-            reader.components.load(row.id)
-
-    def test_an_asset_the_source_no_longer_declares_raises(self, component_db: Engine):
-        store = Store(catalog=il.Catalog.from_assets([DemoSource]))
-        source = store.components.create(_ORG, kind="source", key="demo_source", children=["a"])
-        with Session(component_db) as session:
-            orphan = Component(org_id=_ORG, kind="asset", key="not_declared", parent_id=source.id)
-            session.add(orphan)
-            session.commit()
-            orphan_id = orphan.id
-
-        with pytest.raises(ComponentDriftError, match="is no longer declared by source"):
-            store.components.load(orphan_id)
-
-    def test_a_child_the_class_dropped_drifts_the_whole_source(self, component_db: Engine):
-        # The dropped child's own relation rows are declared by the class it
-        # fell out of, so reading them would report this drift as an
-        # undeclared relation name on the child.
-        writer = Store(catalog=il.Catalog.from_assets([WireUpSource]))
-        source = writer.components.create(_ORG, kind="source", key="wire_up_source")
-        assert sorted(child.key for child in source.children) == ["rows", "totals"]
-        reader = Store(catalog=il.Catalog.from_assets([WireUpNarrowedSource]))
-
-        with pytest.raises(ComponentDriftError, match=r"Asset 'totals' .* is no longer declared by source"):
-            reader.components.load(source.id)
 
 
 class TestEnsureChildrenDrift:

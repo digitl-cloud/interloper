@@ -22,9 +22,8 @@ export function useAssetWarnings() {
 
     const sources = computed(() => componentsStore.byKind('source'))
 
-    /** Recorded upstream asset IDs per asset. */
-    /** asset id → the upstream relation names that follow at least one asset. */
-    const followedByAssetId = computed(() => {
+    /** asset id → the upstream relation names that read at least one asset. */
+    const readByAssetId = computed(() => {
         const map = new Map<string, Set<string>>()
         for (const dep of componentsStore.upstreams) {
             if (!map.has(dep.from_id)) map.set(dep.from_id, new Set())
@@ -83,9 +82,9 @@ export function useAssetWarnings() {
 
         // --- Dependency warnings ---
         if (defn) {
-            const followed = followedByAssetId.value.get(assetId) ?? new Set()
+            const read = readByAssetId.value.get(assetId) ?? new Set()
             for (const [name, depQk] of Object.entries(requiredUpstreams(defn))) {
-                if (followed.has(name)) continue
+                if (read.has(name)) continue
                 const depName = getAssetDefinition(depQk)?.name ?? depQk
                 warnings.push({ category: 'dependency', message: `No matching upstream: ${depName}` })
             }

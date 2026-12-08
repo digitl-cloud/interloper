@@ -2,7 +2,7 @@
 /**
  * The source wizard: the definition-driven stepper plus the steps only
  * sources have, asset selection, the upstream sources a source reading other
- * sources follows, and destination attachment. They live here as extra steps;
+ * sources reads, and destination attachment. They live here as extra steps;
  * their state is contributed to the payload via `extraInput`.
  */
 import type { ComponentRecord } from '~/types/component'
@@ -49,7 +49,7 @@ const chosenDefinition = computed(() => {
     return key ? catalogStore.getSourceDefinition(key) : undefined
 })
 
-/** `undefined` follows every matching source; picked sources are the only ones read. */
+/** `undefined` is automatic: every matching source; picked sources are the only ones read. */
 const bound = props.source ? componentsStore.upstreamSources(props.source.id) : []
 const selectedUpstreamIds = ref<string[] | undefined>(bound.length ? bound : undefined)
 
@@ -75,7 +75,7 @@ const suggestedConfig = computed(() => {
 })
 const upstreamCandidateIds = computed(() => candidateIds(upstreamGroups.value))
 const upstreamCount = computed(() => upstreamCandidateIds.value.size)
-const upstreamFollows = computed(() => {
+const upstreamAutomatic = computed(() => {
     const keys = [...new Set(upstreamGroups.value.flatMap(group => group.sources.map(source => source.key)))]
     const type = keys.length === 1 ? (catalogStore.catalog[keys[0]!]?.name ?? keys[0]) : 'matching'
     return `All ${upstreamCount.value} ${type} sources of the organisation, and the ones added later.`
@@ -116,12 +116,12 @@ const extraSteps = computed(() => [
     },
 ])
 
-/** Changed upstream sources change the edges every asset of the source follows. */
+/** Changed upstream sources change the edges every asset of the source reads. */
 async function afterSave() {
     if (carriesUpstream(chosenDefinition.value)) componentsStore.refreshRelations()
 }
 
-/** Following sends no upstream source, which clears the rows any earlier pick left. */
+/** Automatic sends no upstream source, which clears the rows any earlier pick left. */
 function extraInput() {
     return {
         children: selectedAssetKeys.value,
@@ -184,8 +184,8 @@ defineExpose({
                 </p>
                 <SourcesUpstreamPicker v-model:selected-ids="selectedUpstreamIds"
                                        :groups="upstreamGroups"
-                                       follow-label="All sources"
-                                       :follow-description="upstreamFollows" />
+                                       automatic-label="All sources"
+                                       :automatic-description="upstreamAutomatic" />
             </div>
         </template>
 

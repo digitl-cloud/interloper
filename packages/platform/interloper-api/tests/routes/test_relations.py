@@ -14,7 +14,7 @@ from interloper_db import Organisation, Page, Profile, RelationQuery
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
 from interloper_api.auth import Login
-from interloper_api.dependencies import CallerCredential, OrgScope, get_login, get_org_scope, get_store
+from interloper_api.dependencies import CallerCredential, OrgScope, get_collection, get_login, get_org_scope, get_store
 from interloper_api.routes import relations as relations_module
 
 _LOGIN = Login([], encryption_key="key-material", cookie_secure=True, session_expiry=timedelta(days=30))
@@ -41,16 +41,16 @@ def _relation(relation: str, from_kind: str, to_kind: str) -> SimpleNamespace:
 
 
 class RelationStore:
-    """Fake store exposing ``relations.list``, filtering the way the store does."""
+    """Fake collection exposing ``edges``, filtering the way the collection does."""
 
     def __init__(self) -> None:
         """Set up the rows and the recorder."""
         self.rows: list[Any] = []
         self.listed: list[tuple[UUID, RelationQuery]] = []
-        self.relations = SimpleNamespace(list=self._list)
+        self.edges = self._edges
 
-    def _list(self, org_id: UUID, query: RelationQuery) -> Page[Any]:
-        self.listed.append((org_id, query))
+    def _edges(self, query: RelationQuery) -> Page[Any]:
+        self.listed.append((_ORG_ID, query))
         rows = [
             row
             for row in self.rows
@@ -84,7 +84,7 @@ def client(store: RelationStore) -> TestClient:
     app = FastAPI()
     install_error_handlers(app)
     app.include_router(relations_module.org_router, prefix=ORG_PREFIX)
-    app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_collection] = lambda: store
     app.dependency_overrides[get_login] = lambda: _LOGIN
     app.dependency_overrides[get_org_scope] = _viewer_scope
     return TestClient(app, base_url=_BASE_URL)
@@ -170,6 +170,7 @@ class TestListRelations:
         install_error_handlers(app)
         app.include_router(relations_module.org_router, prefix=ORG_PREFIX)
         app.dependency_overrides[get_store] = lambda: store
+        app.dependency_overrides[get_collection] = lambda: store
         app.dependency_overrides[get_login] = lambda: _LOGIN
 
         assert TestClient(app, base_url=_BASE_URL).get("/relations").status_code == 401

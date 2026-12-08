@@ -18,7 +18,7 @@ export interface DriftBadge {
 
 /**
  * Unusable-component presentation, derived from the `status` each component
- * carries from the API (the same checks hydration gates on). Centralises the
+ * carries from the API (the same checks loading gates on). Centralises the
  * status→badge mapping and the source rollup so the tables, graph nodes, and
  * health banner stay consistent.
  *

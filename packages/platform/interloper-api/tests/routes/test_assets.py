@@ -13,12 +13,12 @@ import interloper as il
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
-from interloper.errors import ConfigError
-from interloper_db import ComponentDriftError
+from interloper.errors import ConfigError, DataNotFoundError
+from interloper_db import ComponentLoadError, DecryptionError
 from interloper_db.models import Organisation, Profile
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
-from interloper_api.dependencies import CallerCredential, OrgScope, get_org_scope, get_store
+from interloper_api.dependencies import CallerCredential, OrgScope, get_collection, get_org_scope, get_store
 from interloper_api.routes import assets as assets_module
 
 _ORG_ID = uuid4()
@@ -62,7 +62,8 @@ class AssetStore:
         self.role: str | None = "editor"
         self.loaded: Any = None
         self.load_error: Exception | None = None
-        self.components = SimpleNamespace(get=self._get, load=self._load)
+        self.components = SimpleNamespace(get=self._get)
+        self.collection = SimpleNamespace(load=self._load)
 
     def org_scope(self, org_id: UUID) -> OrgScope:
         """Stand in for ``get_org_scope``: the caller acts in the path's organisation with ``role``.
@@ -84,10 +85,10 @@ class AssetStore:
     def _get(self, component_id: UUID) -> Any:
         return SimpleNamespace(id=component_id, org_id=_ORG_ID)
 
-    def _load(self, component_id: UUID) -> Any:
+    def _load(self, *component_ids: str) -> list[Any]:
         if self.load_error:
             raise self.load_error
-        return self.loaded
+        return [self.loaded]
 
 
 @pytest.fixture(autouse=True)
@@ -121,12 +122,62 @@ def client(store: AssetStore) -> TestClient:
     install_error_handlers(app)
     app.include_router(assets_module.org_router, prefix=ORG_PREFIX)
     app.dependency_overrides[get_store] = lambda: store
+    app.dependency_overrides[get_collection] = lambda: store.collection
     app.dependency_overrides[get_org_scope] = store.org_scope
     return TestClient(app, base_url=f"http://testserver/organisations/{_ORG_ID}")
 
 
 def _write(asset: il.Asset, rows: Any) -> None:
     il.MemoryDestination().write_partition(il.IOContext(asset=asset), None, rows)
+
+
+class _FailingCollection(il.Collection):
+    """A collection whose every component no longer loads, for one reason."""
+
+    def __init__(self, error: Exception) -> None:
+        super().__init__()
+        self.error = error
+
+    def load(self, *component_ids: str) -> list[il.Component]:
+        raise self.error
+
+
+class _Connection(il.Connection):
+    """A connection a destination reads through."""
+
+
+@il.destination(relations={"connection": _Connection})
+class _ConnectedDestination(il.MemoryDestination):
+    """A destination that builds its connection to read."""
+
+    def head(self, context: il.IOContext, limit: int) -> Any:
+        self.resolve("connection")
+        return super().head(context, limit)
+
+
+def _drifted_destination(error: Exception | None = None) -> il.Destination:
+    """A destination whose connection is a reference its collection can no longer load.
+
+    Args:
+        error: What loading the connection raises; a load error by default.
+
+    Returns:
+        The destination.
+    """
+    destination = _ConnectedDestination()
+    destination.bind(
+        "connection",
+        il.ComponentRef(
+            id=str(uuid4()),
+            kind="connection",
+            key=_Connection.key,
+            source_key=None,
+            parent_id=None,
+            enabled=True,
+            collection=_FailingCollection(error or ComponentLoadError("connection drifted")),
+        ),
+    )
+    return destination
 
 
 def _notes(store: AssetStore, *destinations: il.Destination) -> il.Asset:
@@ -295,10 +346,31 @@ class TestRead:
         assert response.status_code == 400
         assert response.json()["detail"] == "Asset 'notebook.events' has no destination"
 
-    def test_a_drifted_asset_is_a_404(self, client: TestClient, store: AssetStore) -> None:
-        store.load_error = ComponentDriftError("drifted")
+    def test_a_drifted_asset_is_a_409_with_the_reason(self, client: TestClient, store: AssetStore) -> None:
+        store.load_error = ComponentLoadError("drifted")
 
-        assert client.get(_ROWS_URL).status_code == 404
+        response = client.get(_ROWS_URL)
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "drifted"
+
+    @pytest.mark.parametrize("error", [ComponentLoadError("connection drifted"), DecryptionError("connection drifted")])
+    def test_a_default_destination_whose_connection_no_longer_loads_is_a_409_with_the_reason(
+        self, client: TestClient, store: AssetStore, error: Exception
+    ) -> None:
+        _notes(store, _drifted_destination(error))
+
+        response = client.get(_ROWS_URL)
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "connection drifted"
+
+    def test_a_destination_the_read_does_not_touch_may_have_drifted(
+        self, client: TestClient, store: AssetStore
+    ) -> None:
+        _notes(store, il.MemoryDestination(), _drifted_destination())
+
+        assert client.get(_ROWS_URL).status_code == 200
 
     def test_a_non_member_is_a_404(self, client: TestClient, store: AssetStore) -> None:
         store.role = None
@@ -401,6 +473,19 @@ class TestWrite:
         assert response.status_code == 409
         assert response.json()["detail"] == "The table changed since it was read"
         assert il.MemoryDestination().read(il.IOContext(asset=notes)) == [{"note_id": "n9", "text": "someone else's"}]
+
+    def test_a_connection_that_no_longer_builds_is_a_409_before_any_write(
+        self, client: TestClient, store: AssetStore
+    ) -> None:
+        notes = _notes(store, il.MemoryDestination(), _drifted_destination())
+        version = _version(client)
+
+        response = client.put(_ROWS_URL, json={"rows": [{"note_id": "n1", "text": "mine"}], "version": version})
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "connection drifted"
+        with pytest.raises(DataNotFoundError):
+            il.MemoryDestination().read(il.IOContext(asset=notes))
 
     def test_the_version_ignores_row_order(self, client: TestClient, store: AssetStore) -> None:
         notes = _notes(store)

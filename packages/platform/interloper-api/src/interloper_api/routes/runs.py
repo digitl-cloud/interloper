@@ -15,7 +15,7 @@ from uuid import UUID
 
 import interloper as il
 from fastapi import APIRouter, Depends, HTTPException, Query
-from interloper.errors import EventError, PartitionError
+from interloper.errors import DAGError, EventError, PartitionError
 from interloper.runner.spec import RunSpec
 from interloper_db import EventQuery, ExecutionQuery, NotFoundError, Page, PageQuery, RunQuery
 from interloper_db.models import Event, Run, RunStatus
@@ -360,13 +360,14 @@ def get_spec(run: Annotated[Run, Depends(require_run)], store: StoreDep) -> RunS
     Raises:
         HTTPException: 409 when the run is no longer live, or can no longer be
             built (its target deleted, or selecting nothing, or its window
-            refused).
+            refused, or its graph refused, as a single-valued relation
+            matching several assets is).
     """
     if run.status not in (RunStatus.DISPATCHED, RunStatus.RUNNING):
         raise HTTPException(status_code=409, detail=f"Run {run.id} is {run.status}, not live")
     try:
         spec = store.runs.spec(run.id)
-    except (NotFoundError, TypeError, PartitionError) as error:
+    except (NotFoundError, TypeError, PartitionError, DAGError) as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
     if spec is None:
         raise HTTPException(status_code=409, detail=f"Run {run.id} selects no operations")

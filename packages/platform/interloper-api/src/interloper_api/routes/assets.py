@@ -25,11 +25,12 @@ import interloper as il
 from fastapi import APIRouter, HTTPException, Query
 from interloper.errors import ConfigError, DataNotFoundError, SchemaError
 from interloper.representation import TableData
-from interloper_db import ComponentDriftError, Store
+from interloper_db import ComponentLoadError, DecryptionError
+from interloper_db.store import Collection
 from pydantic import BaseModel
 from pydantic_core import to_jsonable_python
 
-from interloper_api.dependencies import OrgDep, StoreDep, load_authorized
+from interloper_api.dependencies import CollectionDep, OrgDep, StoreDep, load_authorized
 
 org_router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -80,24 +81,24 @@ class AssetRows:
     asset: il.Asset
 
     @classmethod
-    def from_store(cls, store: Store, asset_id: UUID) -> AssetRows:
-        """Load the asset a component row holds.
+    def from_collection(cls, collection: Collection, asset_id: UUID) -> AssetRows:
+        """Load the asset a component row holds, with the destinations and connections it is read through.
+
+        A component, or one of its destinations, that no longer builds raises
+        its `ComponentLoadError`, which the app answers 409 with the reason.
 
         Args:
-            store: The store the component is loaded from.
+            collection: The collection the component is loaded from.
             asset_id: The component's UUID.
 
         Returns:
             The asset's rows.
 
         Raises:
-            HTTPException: 404 if the component has drifted from the catalog,
-                400 if it is not an asset or has no destination to read.
+            HTTPException: 400 if the component is not an asset or has no
+                destination to read.
         """
-        try:
-            component = store.components.load(asset_id)
-        except ComponentDriftError as error:
-            raise HTTPException(status_code=404, detail=str(error)) from error
+        (component,) = collection.load(str(asset_id))
         if not isinstance(component, il.Asset):
             raise HTTPException(status_code=400, detail="Component is not an asset")
         if not component.destinations:
@@ -146,7 +147,8 @@ class AssetRows:
         not declare, every required one present) and written in its types.
         An empty list empties the table: the write goes through
         `Destination.write_partition`, which, unlike `Destination.write`,
-        never skips empty data.
+        never skips empty data. A destination whose connection no longer
+        builds raises its `ComponentLoadError` (a 409) before any write.
 
         Args:
             rows: The table's new rows, all of them.
@@ -212,6 +214,10 @@ class AssetRows:
             written.
 
         Raises:
+            ComponentLoadError: If a connection the destination reads through
+                no longer loads, which the app answers 409 with the reason.
+            DecryptionError: If that connection's payload does not decrypt,
+                which the app answers 409 too.
             HTTPException: 400 if the destination cannot preview rows; 502
                 with the destination's message if the read fails.
         """
@@ -225,6 +231,8 @@ class AssetRows:
             columns, rows = table.columns, table.rows
         except DataNotFoundError:
             columns, rows = [], []
+        except (ComponentLoadError, DecryptionError):
+            raise
         except ConfigError as error:
             raise HTTPException(status_code=400, detail=str(error)) from error
         except Exception as error:  # a destination failure is a 502, never a traceback
@@ -239,11 +247,19 @@ class AssetRows:
         A save that fails part way then leaves the rows the app reads, and
         their version, as they were, so saving again is safe.
 
+        Each destination's relations (its connection) are built here, before
+        the first write, so one that no longer builds raises its
+        `ComponentLoadError` (a 409) before any destination has been written.
+
         Returns:
             The destinations, the default last.
         """
         default = self.asset.default_destination
-        return sorted(self.asset.destinations, key=lambda destination: destination is default)
+        order = sorted(self.asset.destinations, key=lambda destination: destination is default)
+        for destination in order:
+            for relation in type(destination).relations:
+                destination.bound(relation)
+        return order
 
     @staticmethod
     def _name(destination: il.Destination) -> str:
@@ -328,6 +344,7 @@ def get_asset_rows(
     asset_id: UUID,
     scope: OrgDep,
     store: StoreDep,
+    collection: CollectionDep,
     limit: Annotated[int, Query(ge=1, le=ROW_CAP)] = PAGE_SIZE,
     offset: Annotated[int, Query(ge=0)] = 0,
     search: str | None = None,
@@ -338,6 +355,7 @@ def get_asset_rows(
         asset_id: The asset component's UUID.
         scope: The organisation the path names and the caller's role there.
         store: The Store instance.
+        collection: The collection the asset is loaded from.
         limit: The most rows the page holds.
         offset: How many matching rows precede the page.
         search: Text one of a row's text cells must contain, case ignored.
@@ -346,11 +364,13 @@ def get_asset_rows(
         The page.
     """
     load_authorized(store.components.get, asset_id, scope, label="Asset")
-    return AssetRows.from_store(store, asset_id).read(limit, offset, search)
+    return AssetRows.from_collection(collection, asset_id).read(limit, offset, search)
 
 
 @org_router.put("/{asset_id}/rows")
-def put_asset_rows(asset_id: UUID, body: AssetRowsRequest, scope: OrgDep, store: StoreDep) -> AssetRowsResponse:
+def put_asset_rows(
+    asset_id: UUID, body: AssetRowsRequest, scope: OrgDep, store: StoreDep, collection: CollectionDep
+) -> AssetRowsResponse:
     """Replace an editable asset's rows in every destination of the asset.
 
     Args:
@@ -358,9 +378,10 @@ def put_asset_rows(asset_id: UUID, body: AssetRowsRequest, scope: OrgDep, store:
         body: The new rows and the version of the rows they replace.
         scope: The organisation the path names and the caller's role there.
         store: The Store instance.
+        collection: The collection the asset is loaded from.
 
     Returns:
         The first page of the new rows, with their version.
     """
     load_authorized(store.components.get, asset_id, scope, label="Asset", minimum="editor")
-    return AssetRows.from_store(store, asset_id).write(body.rows, body.version)
+    return AssetRows.from_collection(collection, asset_id).write(body.rows, body.version)

@@ -94,8 +94,8 @@ class RenewalController(Controller):
         """Whether the connection's stored config opts into automatic renewal.
 
         Reading the flag needs the decoded (decrypted) payload; a payload
-        that cannot be decoded is left alone — the renewal run would only
-        fail at hydration for the same reason.
+        that cannot be decoded is left alone: the renewal run would only
+        fail building the connection for the same reason.
 
         Args:
             connection: The connection row whose config is read.

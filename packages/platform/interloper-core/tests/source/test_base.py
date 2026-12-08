@@ -14,6 +14,7 @@ import interloper as il
 from interloper.asset.base import AssetDefinition
 from interloper.component import Component
 from interloper.component.relation import UPSTREAM
+from interloper.errors import ConfigError
 from interloper.normalizer import MaterializationStrategy, Normalizer
 from interloper.serializable import Spec
 from interloper.source import SourceDefinition
@@ -196,6 +197,19 @@ class TestInheritance:
         spec = Spec(path=Cascade.classpath(), init={"assets": {"plain": {}, "typo": {}}})
         with pytest.raises(ValidationError, match="declares no asset 'typo'"):
             Cascade.from_spec(spec)
+
+    @pytest.mark.parametrize(("name", "value"), [("retired", "s3cret-value"), ("mystery", {"ref": "elsewhere"})])
+    def test_a_spec_override_naming_what_its_asset_does_not_declare_is_refused(self, name: str, value: Any):
+        spec = Spec(path=Cascade.classpath(), init={"assets": {"plain": {name: value}}})
+
+        with pytest.raises(ConfigError, match=f"plain declares no field or relation '{name}'") as raised:
+            Cascade.from_spec(spec)
+
+        assert "s3cret-value" not in str(raised.value)
+
+    def test_an_override_map_outside_a_spec_keeps_its_type_error(self):
+        with pytest.raises(TypeError, match=r"unexpected keyword argument.*retired"):
+            Cascade(assets={"plain": {"retired": "x"}})  # ty: ignore[invalid-argument-type]
 
     def test_a_spec_carries_the_assets_own_values_only(self):
         payload = (Cascade(dataset="raw").to_spec().init or {})["assets"]["plain"]
@@ -850,7 +864,7 @@ class TestInheritedSettings:
         assert by_key["default_child"] == MaterializationStrategy.RECONCILE
         assert by_key["strict_child"] == MaterializationStrategy.STRICT
 
-    def test_legacy_null_strategy_still_hydrates(self):
+    def test_legacy_null_strategy_still_loads(self):
         # Older configs stored materialization_strategy: null (the UI wrote
         # the previous None default); the field stays optional so they load.
         class FakeTrickleSource(il.Source):

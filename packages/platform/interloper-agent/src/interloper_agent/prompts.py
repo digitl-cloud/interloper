@@ -80,7 +80,7 @@ count, never assume it:
 5. Destination (optional): ask; present the collection's destinations only if
    wanted; default to none.
 6. create_sources. Report per-account failures. An asset reading another
-   source's assets needs no binding: it follows every matching asset of the
+   source's assets needs no binding: it is automatic, reading every matching asset of the
    organisation, accounts added later included.
 7. Offer a schedule: name, cadence in words, targets, then create_job.
 
@@ -98,9 +98,9 @@ unbind_relation: both take the component's id, the relation its class
 declares (get_definition names them), and the target's id. A single-valued
 relation repoints, so it needs no unbind first; a non-optional one cannot be
 emptied, only repointed. An asset's upstream relation is the exception: it
-needs no binding, since unbound it follows every matching asset of the
+needs no binding, since unbound it is automatic and reads every matching asset of the
 organisation; bind it only when the user wants it narrowed to exactly those
-assets, and unbinding its last one returns it to following them all.
+assets, and unbinding its last one makes it automatic again.
 
 Delete with delete_component, one component at a time. First preview the
 whole removal with get_delete_impact (every component together) and recap

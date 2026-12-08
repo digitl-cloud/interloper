@@ -52,7 +52,7 @@ il.DAG.from_spec_file("daily.yaml", collection=il.Collection(shop))
 
 In a hand-written manifest the referenced component has to be in the tree or in the collection
 passed in, since there is nothing else to ask. In the platform, the organisation's collection
-answers it. A reference nobody answers raises `SpecError`.
+answers it: `collection=store.collection(org_id)`. A reference nobody answers raises `SpecError`.
 
 `DAG.from_spec` and `DAG.from_spec_file` also hand the collection to the DAG they build: its
 automatic relations match the collection after the DAG's own nodes, and a match the document does

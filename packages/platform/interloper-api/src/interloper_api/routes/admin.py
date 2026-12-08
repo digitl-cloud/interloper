@@ -397,16 +397,16 @@ class AdminConfigResponse(BaseModel):
         every other field, only whether it is configured, so a new field stays
         hidden until its section makes it public. A section whose package
         cannot be imported is left out. The catalog is reported from the
-        hydrated ``Catalog`` (the enabled components, their dependencies and
+        loaded ``Catalog`` (the enabled components, their dependencies and
         the framework's own), not the ``catalog.include`` setting, which only
         holds the explicitly configured import paths. The extensions are the
         installed packages with what was skipped of them by the time the
         snapshot is built, which ``create_app`` does once the catalog is
-        hydrated and the extension routes are mounted.
+        loaded and the extension routes are mounted.
 
         Args:
             features: Optional-feature flags keyed by feature name.
-            catalog: The hydrated catalog to report.
+            catalog: The loaded catalog to report.
 
         Returns:
             The snapshot, ready to serve as-is.
@@ -434,10 +434,10 @@ class AdminConfigResponse(BaseModel):
 
 
 def _catalog_by_kind(catalog: Catalog) -> dict[str, list[str]]:
-    """Group the hydrated catalog's component keys by kind, both sorted.
+    """Group the loaded catalog's component keys by kind, both sorted.
 
     Args:
-        catalog: The hydrated catalog whose ``components`` are grouped.
+        catalog: The loaded catalog whose ``components`` are grouped.
 
     Returns:
         Component keys by kind, kinds and keys both sorted alphabetically.

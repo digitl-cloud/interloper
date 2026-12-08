@@ -21,8 +21,7 @@ from interloper.connection import Connection
 from interloper.errors import CatalogKeyError, ConfigError
 from interloper.oauth import OAuthAppCredentials
 from interloper.settings import ServerSettings
-from interloper_db import ComponentDriftError, ComponentQuery, HydrationError, InUseError, NotFoundError
-from pydantic import ValidationError
+from interloper_db import ComponentLoadError, ComponentQuery, InUseError, NotFoundError
 
 from interloper_toolkit.authz import requires_role
 from interloper_toolkit.context import ToolkitContext
@@ -267,8 +266,8 @@ def bind_relation(ctx: ToolkitContext, component_id: str, relation: str, to_id: 
     destination target, whatever relation the component's own class
     declares. A ``many`` relation accumulates; a single-valued one repoints, so
     rebinding it needs no prior unbind_relation call. An asset's upstream
-    relation needs no binding: unbound, it follows every matching asset of
-    the organisation, accounts added later included; binding it narrows it to
+    relation needs no binding: unbound, it is automatic and reads every matching
+    asset of the organisation, accounts added later included; binding it narrows it to
     exactly what is bound. A source or asset declaring ``upstream`` narrows
     its upstream relations to sources instead: bind ``upstream`` to each
     source to read, an asset's own upstream sources replace its source's, and
@@ -295,7 +294,7 @@ def unbind_relation(ctx: ToolkitContext, component_id: str, relation: str, to_id
 
     A non-optional relation cannot be emptied, only repointed with
     bind_relation, except an asset's upstream relation: removing its last
-    binding returns it to following every matching asset of the organisation.
+    binding makes it automatic again, reading every matching asset of the organisation.
     Recap what the component loses and get the user's explicit confirmation
     BEFORE calling this.
 
@@ -444,7 +443,7 @@ def create_connections(
 async def check_connection(ctx: ToolkitContext, connection_id: str) -> ConnectionCheck | ToolError:
     """Run a health check on an existing connection.
 
-    Hydrates the stored connection (which validates its config against the
+    Loads the stored connection (which validates its config against the
     current catalog and environment) and, when the type supports it, makes a
     lightweight authenticated call to the provider to prove the credentials
     work. Use this to verify a connection after the user sets it up, or when
@@ -455,25 +454,15 @@ async def check_connection(ctx: ToolkitContext, connection_id: str) -> Connectio
 
     Returns ``ok`` plus, on failure, a ``category`` ('config', 'auth',
     'network', 'error') and message. ``live`` is false when the type
-    implements no check and only hydration was verified.
+    implements no check and only loading was verified.
     """
     try:
         component = ctx.store.components.get(UUID(connection_id), kind="connection", org_id=ctx.org_id)
         info = ComponentRef(id=component.id, kind=component.kind, key=component.key, name=component.name)
         try:
-            conn = ctx.store.components.load(component.id)
-        except ComponentDriftError as e:
+            (conn,) = ctx.store.collection(ctx.org_id).load(str(component.id))
+        except ComponentLoadError as e:
             return ConnectionCheck(connection=info, ok=False, live=False, category="config", message=str(e))
-        except HydrationError as e:
-            logger.error("Connection '%s' (%s) failed to hydrate: %s", component.name, component.key, e)
-            # Never forward the wrapped message: pydantic errors embed input
-            # values, which for connections may be secrets — name fields only.
-            if isinstance(e.__cause__, ValidationError):
-                fields = ", ".join(".".join(str(loc) for loc in err["loc"]) or "(root)" for err in e.__cause__.errors())
-                message = f"The stored config is no longer valid for this connection type (invalid fields: {fields})."
-            else:
-                message = "The stored connection could not be reconstructed."
-            return ConnectionCheck(connection=info, ok=False, live=False, category="config", message=message)
 
         if not isinstance(conn, Connection):
             return ConnectionCheck(connection=info, ok=True, live=False)

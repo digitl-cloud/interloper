@@ -62,12 +62,9 @@ class SourceDefinition(ComponentDefinition):
     ) -> dict[str, dict[str, str]]:
         """Resolve the relations of a source's assets that name one of their siblings.
 
-        The one rule for intra-source wiring, read by a live source from its
-        classes and by the platform from the catalog's definitions. Only a
-        declared key resolving to this very source and to another of its
-        assets is decided here; a key reaching another source, or a wildcard,
-        is matched against a pool (`Relation.matches`). When several declared
-        keys name siblings, the last one wins.
+        Intra-source wiring as a live source reads it from its classes and the
+        platform from the catalog's definitions; each relation decides its own
+        (`Relation.sibling_key`, the rule `Relation.matches` also applies).
 
         Args:
             source_key: The key of the source owning the assets.
@@ -80,13 +77,11 @@ class SourceDefinition(ComponentDefinition):
         siblings = {key for key, _ in assets}
         bindings: dict[str, dict[str, str]] = {}
         for asset_key, relations in assets:
+            owner = ComponentIdentity(source_key, asset_key)
             for name, relation in relations.items():
-                if "asset" not in relation.kinds:
-                    continue
-                for declared in relation.keys:
-                    expected = ComponentIdentity.resolve(declared, own_source_key=source_key)
-                    if expected.source_key == source_key and expected.key in siblings and expected.key != asset_key:
-                        bindings.setdefault(asset_key, {})[name] = expected.key
+                sibling_key = relation.sibling_key(owner, siblings)
+                if sibling_key is not None:
+                    bindings.setdefault(asset_key, {})[name] = sibling_key
         return bindings
 
 
@@ -276,6 +271,24 @@ class Source(Component, Workload):
         for key in keys:
             if key not in declared:
                 raise ConfigError(f"{cls.__name__} declares no asset '{key}' (declared: {sorted(declared)})")
+
+    @classmethod
+    def _refuse_undeclared_names(cls, init: Mapping[str, Any]) -> None:
+        """Refuse a spec init naming what this source, or an asset it builds from the init, does not declare.
+
+        Each override the ``assets`` map holds for a declared asset is checked
+        against that asset's class; a key no asset declares is left to
+        `_apply_asset_overrides`, which refuses it.
+
+        Args:
+            init: The init as the document carries it, references included.
+        """
+        super()._refuse_undeclared_names(init)
+        assets = init.get("assets")
+        if isinstance(assets, dict):
+            for asset_class in cls.asset_types:
+                if asset_class.key in assets:
+                    asset_class._refuse_undeclared_names(assets[asset_class.key])
 
     def model_post_init(self, context: Any) -> None:
         """Build the source's assets, refuse undeclared ones, own them, check where they land, and wire them.

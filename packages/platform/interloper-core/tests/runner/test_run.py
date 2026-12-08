@@ -191,7 +191,7 @@ class TestWalk:
         assert events == []
 
     def test_disabled_partitioned_operations_are_exempt_from_the_window_check(self):
-        # Upstream dependencies are hydrated read-only (enabled=False);
+        # Upstream dependencies join a run read-only (enabled=False);
         # they must not force a partition onto an otherwise unpartitioned run.
         @il.asset(partitioning=il.TimePartitionConfig(column="date"))
         def upstream() -> list[dict[str, Any]]:

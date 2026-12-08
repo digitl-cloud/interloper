@@ -17,7 +17,7 @@ from interloper.connection import CheckResult
 from interloper.errors import CatalogKeyError, ConfigError
 from interloper.resource import is_fetch_field_provider
 from interloper.utils import invoke
-from interloper_db import ComponentDriftError, HydrationError
+from interloper_db import ComponentLoadError
 
 from interloper_toolkit.authz import requires_role
 from interloper_toolkit.context import ToolkitContext
@@ -77,8 +77,8 @@ async def resolve_source_field_options(
 
         component = ctx.store.components.get(UUID(connection_id), kind="connection", org_id=ctx.org_id)
         try:
-            conn = ctx.store.components.load(component.id)
-        except (ComponentDriftError, HydrationError) as e:
+            (conn,) = ctx.store.collection(ctx.org_id).load(str(component.id))
+        except ComponentLoadError as e:
             logger.error("Connection '%s' (%s) failed to load for resolve: %s", component.name, component.key, e)
             return ToolError(error="The connection could not be loaded — check it with check_connection.")
         # The @fetch_field_provider marker is the allowlist (same contract as

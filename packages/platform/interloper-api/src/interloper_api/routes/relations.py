@@ -15,7 +15,7 @@ from interloper_db import Edge, Page, RelationQuery
 from interloper_db.models import ComponentRelation
 from pydantic import BaseModel
 
-from interloper_api.dependencies import StoreDep, ViewerDep
+from interloper_api.dependencies import CollectionDep, ViewerDep
 
 org_router = APIRouter(prefix="/relations", tags=["relations"])
 
@@ -55,17 +55,17 @@ class RelationResponse(BaseModel):
 @org_router.get("")
 def list_relations(
     scope: ViewerDep,
-    store: StoreDep,
+    collection: CollectionDep,
     query: Annotated[RelationQuery, Query()],
 ) -> Page[RelationResponse]:
     """List the organisation's relation rows, optionally filtered by relation and endpoint kinds.
 
     Args:
         scope: The organisation the path names, the caller at least a viewer there.
-        store: The Store instance.
+        collection: The organisation's components, read through this request's collection.
         query: The relation, the from and to kinds, and the window to read.
 
     Returns:
         The page of relations.
     """
-    return store.relations.list(scope.organisation.id, query).map(RelationResponse.from_relation)
+    return collection.edges(query).map(RelationResponse.from_relation)

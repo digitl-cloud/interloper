@@ -228,20 +228,20 @@ const upstreamSources = computed(() => choosesUpstream.value && props.assetDefn
 const upstreamSourceIds = computed(() => candidateIds(upstreamSources.value))
 const ownUpstream = computed(() => componentsStore.upstreamSources(props.asset.id))
 const sourceUpstream = computed(() => componentsStore.upstreamSources(props.source.id))
-const follows = computed(() => ownUpstream.value.length ? 'own' : sourceUpstream.value.length ? 'source' : 'organisation')
+const narrowing = computed(() => ownUpstream.value.length ? 'own' : sourceUpstream.value.length ? 'source' : 'organisation')
 const sourceName = computed(() => props.source.name ?? props.source.key)
 
 /** What the asset reads, counted among the sources that fill its relations. */
-const followsLine = computed(() => {
+const narrowingLine = computed(() => {
     const total = upstreamSourceIds.value.size
-    if (follows.value === 'own') return `Own selection · ${countCandidates(ownUpstream.value, upstreamSourceIds.value)} of ${total} sources`
-    if (follows.value === 'source') return `As its source · ${countCandidates(sourceUpstream.value, upstreamSourceIds.value)} of ${total} sources`
+    if (narrowing.value === 'own') return `Own selection · ${countCandidates(ownUpstream.value, upstreamSourceIds.value)} of ${total} sources`
+    if (narrowing.value === 'source') return `As its source · ${countCandidates(sourceUpstream.value, upstreamSourceIds.value)} of ${total} sources`
     return `All ${total} sources of the organisation`
 })
 
-const followsNote = computed(() => {
-    if (follows.value === 'source') return `Chosen on ${sourceName.value}`
-    if (follows.value !== 'own') return ''
+const narrowingNote = computed(() => {
+    if (narrowing.value === 'source') return `Chosen on ${sourceName.value}`
+    if (narrowing.value !== 'own') return ''
     return sourceUpstream.value.length
         ? `Replaces the ${countCandidates(sourceUpstream.value, upstreamSourceIds.value)} sources of ${sourceName.value}`
         : `Replaces all sources of ${sourceName.value}`
@@ -422,7 +422,7 @@ async function resetUpstream() {
                 <template v-if="choosesUpstream && canEdit"
                           #actions>
                     <div class="flex items-center gap-1">
-                        <UButton v-if="follows === 'own'"
+                        <UButton v-if="narrowing === 'own'"
                                  size="sm"
                                  color="neutral"
                                  variant="ghost"
@@ -439,9 +439,9 @@ async function resetUpstream() {
                 <div class="flex flex-col gap-3">
                     <div v-if="choosesUpstream"
                          class="flex flex-col gap-1">
-                        <span class="text-sm">{{ followsLine }}</span>
-                        <span v-if="followsNote"
-                              class="text-xs text-dimmed">{{ followsNote }}</span>
+                        <span class="text-sm">{{ narrowingLine }}</span>
+                        <span v-if="narrowingNote"
+                              class="text-xs text-dimmed">{{ narrowingNote }}</span>
                     </div>
                     <div v-for="group in upstreamGroups"
                          :key="group.name">

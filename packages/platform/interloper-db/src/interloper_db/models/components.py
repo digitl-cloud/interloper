@@ -14,7 +14,7 @@ from sqlalchemy.orm.base import NO_VALUE, instance_state
 from sqlmodel import Column, LargeBinary, Relationship, SQLModel, text
 from sqlmodel import Field as SQLField
 
-from interloper_db.errors import HydrationError
+from interloper_db.errors import DecryptionError
 from interloper_db.models.columns import PortableJSON, timestamp_column
 
 
@@ -155,7 +155,7 @@ class Component(SQLModel, table=True):
             The decoded payload; empty when the row carries none.
 
         Raises:
-            HydrationError: If the payload is encrypted while encryption is
+            DecryptionError: If the payload is encrypted while encryption is
                 off, or does not decrypt under the configured key.
         """
         if not il.KINDS[self.kind].sensitive:
@@ -165,13 +165,13 @@ class Component(SQLModel, table=True):
         raw = self.data
         if self.encrypted:
             if decrypt is None:
-                raise HydrationError(
+                raise DecryptionError(
                     f"Component {self.id} is encrypted but encryption is off (encryption.enabled); cannot decrypt"
                 )
             try:
                 raw = decrypt(raw)
             except Exception as e:
-                raise HydrationError(
+                raise DecryptionError(
                     f"Failed to decrypt component {self.id}; the configured encryption.key may be "
                     f"wrong or the data was not encrypted with it: {format_exception(e)}"
                 ) from e

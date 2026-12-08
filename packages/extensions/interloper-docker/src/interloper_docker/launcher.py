@@ -104,7 +104,7 @@ class DockerLauncher(Launcher):
                 mounted automatically if not already included.
             forward_env: Names of variables copied from the launcher's own
                 environment into the container (unset ones are skipped).
-                Runs hydrate connections, so they need the same
+                Runs build connections, so they need the same
                 runtime-resolved credentials (e.g. the in-house OAuth
                 provider trio) the API resolves from its environment.
             heartbeat_interval: Seconds between a run's heartbeats, forwarded

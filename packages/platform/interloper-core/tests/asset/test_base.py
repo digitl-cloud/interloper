@@ -1648,7 +1648,7 @@ class TestDestinationWriteFailures:
 
 
 class TestNonMaterializableAssets:
-    """Read-only hydration of an upstream dependency."""
+    """An upstream dependency a run reads read-only (disabled), which never materializes."""
 
     async def test_materialize_returns_nothing(self):
         asset = FakeAsset(destinations=[il.MemoryDestination()], enabled=False)

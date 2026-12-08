@@ -16,7 +16,7 @@ from interloper.errors import ConfigError
 from sqlalchemy import Engine
 from sqlmodel import Session, select
 
-from interloper_db import HydrationError
+from interloper_db import DecryptionError
 from interloper_db.models import Component, ComponentRelation
 
 _ORG = uuid4()
@@ -85,7 +85,7 @@ class TestConfigPayload:
         row = Component(org_id=_ORG, kind="connection", key="shop_connection")
         row.write_config({"a": 1}, encrypt=_fake_encrypt, encrypted=None)
 
-        with pytest.raises(HydrationError, match=r"encrypted but encryption is off \(encryption\.enabled\)"):
+        with pytest.raises(DecryptionError, match=r"encrypted but encryption is off \(encryption\.enabled\)"):
             row.read_config(None)
 
     def test_a_payload_the_key_cannot_decrypt_is_an_actionable_error(self):
@@ -95,7 +95,7 @@ class TestConfigPayload:
         def wrong_key(data: bytes) -> bytes:
             raise ValueError("bad key")
 
-        with pytest.raises(HydrationError, match="may be wrong"):
+        with pytest.raises(DecryptionError, match="may be wrong"):
             row.read_config(wrong_key)
 
 

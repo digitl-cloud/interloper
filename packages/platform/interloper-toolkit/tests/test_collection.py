@@ -84,7 +84,7 @@ class TestBindRelation:
         result = collection.unbind_relation(ctx, str(source.id), "destinations", str(bq.id))
 
         assert result.status == "success"
-        assert store.relations.list(ctx.org_id, RelationQuery(relation="destinations")).items == []
+        assert store.collection(ctx.org_id).edges(RelationQuery(relation="destinations")).items == []
 
     def test_bind_relation_from_another_orgs_component_is_not_found(
         self, ctx: ToolkitContext, store: Store, create_source: Callable[[UUID, str], Component]
@@ -96,7 +96,7 @@ class TestBindRelation:
         result = collection.bind_relation(ctx, str(source.id), "destinations", str(bq.id))
 
         assert result.status == "error"
-        assert store.relations.list(other_org, RelationQuery(relation="destinations")).items == []
+        assert store.collection(other_org).edges(RelationQuery(relation="destinations")).items == []
 
     def test_unbind_relation_from_another_orgs_component_is_not_found(
         self, ctx: ToolkitContext, store: Store, create_source: Callable[[UUID, str], Component]
@@ -109,7 +109,7 @@ class TestBindRelation:
         result = collection.unbind_relation(ctx, str(source.id), "destinations", str(bq.id))
 
         assert result.status == "error"
-        assert len(store.relations.list(other_org, RelationQuery(relation="destinations")).items) == 1
+        assert len(store.collection(other_org).edges(RelationQuery(relation="destinations")).items) == 1
 
 
 class TestListComponents:
@@ -352,6 +352,19 @@ class TestConnections:
         assert result.status == "success"
         assert (result.ok, result.live) == (True, False)
         assert (await collection.check_connection(ctx, str(uuid4()))).status == "error"
+
+    async def test_check_connection_names_invalid_fields_never_values(self, ctx: ToolkitContext, store: Store):
+        connection = store.components.create(
+            ctx.org_id, kind="connection", key="token_connection", config={"token": {"nested": "s3cret-value"}}
+        )
+
+        result = await collection.check_connection(ctx, str(connection.id))
+
+        assert result.status == "success"
+        assert (result.ok, result.category) == (False, "config")
+        message = result.message or ""
+        assert "token" in message
+        assert "s3cret-value" not in message
 
 
 class TestRelationGate:

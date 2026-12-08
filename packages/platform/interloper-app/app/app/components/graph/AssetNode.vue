@@ -60,7 +60,7 @@ const assetUI = useAssetUI()
 const source = computed(() => props.asset.parent_id ? componentsStore.byId(props.asset.parent_id) : undefined)
 const ui = computed(() => source.value && !graphReadonly.value ? assetUI.uiOf(source.value, props.asset) : undefined)
 
-// Every required upstream relation follows at least one asset.
+// Every required upstream relation reads at least one asset.
 const isRunnable = computed(() => {
     const required = props.assetDefn ? Object.keys(requiredUpstreams(props.assetDefn)) : []
     const upstreams = componentsStore.upstreams.filter(d => d.from_id === props.asset.id)

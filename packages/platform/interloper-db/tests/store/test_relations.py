@@ -1,16 +1,13 @@
-"""Tests for the relation read/write layer (``interloper_db.store.relations``)."""
+"""Tests for the relation store's validated writes (``interloper_db.store.relations``)."""
 
 from __future__ import annotations
 
-from collections.abc import Generator
-from contextlib import contextmanager
-from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import interloper as il
 import pytest
 from interloper.errors import ConfigError
-from sqlalchemy import Engine, event
+from sqlalchemy import Engine
 from sqlmodel import Session, select
 
 from interloper_db import NotFoundError
@@ -71,15 +68,6 @@ class Matcher(il.Asset):
     """Asset fanning in the ``campaigns`` asset of every source."""
 
     campaigns: list[il.Asset] = il.Relation("asset", "*.campaigns", many=True)
-
-    def data(self, context: il.ExecutionContext) -> list[dict]:
-        return []
-
-
-class MixedReach(il.Asset):
-    """Parentless asset whose one relation names a parentless asset and another source's asset."""
-
-    up: list[il.Asset] = il.Relation("asset", ["guard_upstream", "instance_source.rows"], many=True)
 
     def data(self, context: il.ExecutionContext) -> list[dict]:
         return []
@@ -147,60 +135,6 @@ class SecondCampaignSource(il.Source):
             return []
 
 
-class TwoKeySource(il.Source):
-    """Source naming two of its own assets on one single-valued relation."""
-
-    class First(il.Asset):
-        """One of the two candidate siblings."""
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-    class Second(il.Asset):
-        """The other candidate sibling."""
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-    class Totals(il.Asset):
-        """Asset declaring both sibling keys under one single-valued name."""
-
-        rows = il.Relation("asset", ["first", "second"])
-
-        def data(self, context: il.ExecutionContext, rows: il.Upstream) -> list[dict]:
-            return []
-
-
-class SelfKeySource(il.Source):
-    """Source whose only asset declares a bare key naming its own key."""
-
-    class Rows(il.Asset):
-        """Asset whose ``peers`` relation names ``rows``, which is its own key."""
-
-        peers: list[il.Asset] = il.Relation("asset", "rows", many=True)
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-
-class MixedKeySource(il.Source):
-    """Source mixing a bare sibling key and a qualified cross-source one on one relation."""
-
-    class Rows(il.Asset):
-        """The sibling the bare key names."""
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-    class Totals(il.Asset):
-        """Asset fanning in its own source's ``rows`` and another source's."""
-
-        rows: list[il.Asset] = il.Relation("asset", ["rows", "wire_up_source.rows"], many=True)
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-
 class SelfCampaignSource(il.Source):
     """Source whose ``campaigns`` asset fans in every source's ``campaigns``, its own included."""
 
@@ -253,54 +187,6 @@ class ConsumerSource(il.Source):
             return []
 
 
-class UpstreamShop(il.Source):
-    """Source whose ``orders`` the rollup reads by qualified key."""
-
-    class Orders(il.Asset):
-        """Orders."""
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-
-class UpstreamRollup(il.Source):
-    """Source whose ``totals`` reads every source's ``campaigns``, the shop's ``orders`` and its sibling."""
-
-    class Base(il.Asset):
-        """The sibling ``totals`` reads."""
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-    class Totals(il.Asset):
-        """Totals over campaigns, orders and the sibling."""
-
-        campaigns: list[il.Asset] = il.Relation("asset", "*.campaigns", many=True, optional=True)
-        orders: il.Asset | None = il.Relation("asset", "upstream_shop.orders", optional=True)
-        base: il.Asset | None = il.Relation("asset", "base", optional=True)
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-
-class WildSiblingSource(il.Source):
-    """Source whose ``totals`` fans in every source's ``campaigns``, its own sibling's included."""
-
-    class Campaigns(il.Asset):
-        """The sibling the wildcard also matches."""
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-    class Totals(il.Asset):
-        """Totals over every ``campaigns`` asset."""
-
-        campaigns: list[il.Asset] = il.Relation("asset", "*.campaigns", many=True, optional=True)
-
-        def data(self, context: il.ExecutionContext) -> list[dict]:
-            return []
-
-
 @pytest.fixture
 def store(component_db: Engine) -> Store:
     """A store whose catalog carries every class the relation tests declare.
@@ -315,21 +201,14 @@ def store(component_db: Engine) -> Store:
             GuardRequired,
             GuardOptional,
             Matcher,
-            MixedReach,
             WireUpSource,
             WireOtherSource,
             WireDownSource,
             FirstCampaignSource,
             SecondCampaignSource,
-            TwoKeySource,
-            SelfKeySource,
-            MixedKeySource,
             SelfCampaignSource,
             InstanceSource,
             ConsumerSource,
-            UpstreamShop,
-            UpstreamRollup,
-            WildSiblingSource,
         ]
     )
     return Store(catalog=catalog)
@@ -429,7 +308,7 @@ class TestAdd:
         second = store.relations.add(source.id, relation="connection", to_id=connection.id)
 
         assert (second.from_id, second.relation, second.to_id) == (first.from_id, first.relation, first.to_id)
-        assert len(store.relations.list(_ORG, RelationQuery(relation="connection", limit=None)).items) == 1
+        assert len(store.collection(_ORG).edges(RelationQuery(relation="connection")).items) == 1
 
     def test_stamps_the_denormalized_org_and_kinds(self, store: Store, connection: Component):
         source = store.components.create(
@@ -467,7 +346,7 @@ class TestRemove:
 
         with Session(component_db) as session:
             assert _relations(session, required.id) == []
-        (edge,) = store.relations.list(_ORG, RelationQuery(relation="up", limit=None)).items
+        (edge,) = store.collection(_ORG).edges(RelationQuery(relation="up")).items
         assert (edge.from_id, edge.to_id) == (required.id, upstream.id)
 
     def test_last_row_of_an_optional_relation_detaches(self, store: Store, component_db: Engine):
@@ -487,56 +366,6 @@ class TestRemove:
 
         with Session(component_db) as session:
             assert _relations(session, optional.id) == []
-
-
-class TestList:
-    """``list`` filters by name and by either endpoint's kind, and counts the whole match."""
-
-    def test_filters_by_kinds(self, store: Store, connection: Component):
-        upstream = store.components.create(_ORG, kind="asset", key="guard_upstream")
-        store.components.create(_ORG, kind="asset", key="guard_required", relations={"up": [upstream.id]})
-        store.components.create(_ORG, kind="source", key="wire_down_source", relations={"connection": [connection.id]})
-
-        rows = store.relations.list(_ORG, RelationQuery(from_kind="asset", to_kind="asset", limit=None)).items
-
-        assert {row.relation for row in rows} == {"up"}
-
-    def test_filters_by_name(self, store: Store, connection: Component):
-        store.components.create(_ORG, kind="source", key="wire_down_source", relations={"connection": [connection.id]})
-
-        assert len(store.relations.list(_ORG, RelationQuery(relation="connection", limit=None)).items) == 1
-        assert store.relations.list(_ORG, RelationQuery(relation="up", limit=None)).items == []
-
-    def test_filters_by_destination(self, store: Store, connection: Component):
-        upstream = store.components.create(_ORG, kind="asset", key="guard_upstream")
-        store.components.create(_ORG, kind="asset", key="guard_required", relations={"up": [upstream.id]})
-        store.components.create(_ORG, kind="source", key="wire_down_source", relations={"connection": [connection.id]})
-
-        rows = store.relations.list(_ORG, RelationQuery(to_id=[connection.id], limit=None)).items
-
-        assert [(row.relation, row.to_id) for row in rows] == [("connection", connection.id)]
-
-    def test_is_scoped_to_the_organisation(self, store: Store, connection: Component):
-        store.components.create(_ORG, kind="source", key="wire_down_source", relations={"connection": [connection.id]})
-
-        page = store.relations.list(uuid4(), RelationQuery(limit=None))
-
-        assert page.items == []
-        assert page.total == 0
-
-    def test_a_window_reports_the_whole_count(self, store: Store, connection: Component):
-        upstream = store.components.create(_ORG, kind="asset", key="guard_upstream")
-        store.components.create(_ORG, kind="asset", key="guard_required", relations={"up": [upstream.id]})
-        store.components.create(_ORG, kind="asset", key="guard_optional", relations={"up": [upstream.id]})
-        store.components.create(_ORG, kind="source", key="wire_down_source", relations={"connection": [connection.id]})
-
-        everything = store.relations.list(_ORG, RelationQuery(limit=1))
-        ups = store.relations.list(_ORG, RelationQuery(relation="up", limit=1))
-
-        assert len(everything.items) == 1
-        assert everything.total == 3
-        assert len(ups.items) == 1
-        assert ups.total == 2
 
 
 class TestSyncRelations:
@@ -586,7 +415,7 @@ class TestSyncRelations:
 
         store.components.update(required.id, relations={"up": [second.id]})
 
-        (row,) = store.relations.list(_ORG, RelationQuery(relation="up", limit=None)).items
+        (row,) = store.collection(_ORG).edges(RelationQuery(relation="up")).items
         assert row.to_id == second.id
 
     def test_rejects_an_undeclared_name(self, store: Store, connection: Component):
@@ -662,267 +491,8 @@ class TestSiblingInstanceScope:
             }
 
 
-class TestIntraSourceWiring:
-    """A source's own sibling edges come from ``Source.sibling_bindings``."""
+class TestCheckBound:
+    """``check_bound`` asks a binding of every required relation but an automatic one."""
 
-    def test_creating_a_source_wires_its_sibling_relations(self, store: Store):
-        source = store.components.create(_ORG, kind="source", key="wire_up_source")
-
-        (row,) = store.relations.list(_ORG, RelationQuery(relation="rows", limit=None)).items
-        assert (row.from_id, row.to_id) == (_child(source, "totals").id, _child(source, "rows").id)
-
-    def test_two_declared_keys_on_a_single_valued_relation_wire_one_edge(self, store: Store):
-        source = store.components.create(_ORG, kind="source", key="two_key_source")
-
-        (row,) = store.relations.list(_ORG, RelationQuery(relation="rows", limit=None)).items
-        sibling_key = TwoKeySource.sibling_bindings()["totals"]["rows"]
-        assert (row.from_id, row.to_id) == (_child(source, "totals").id, _child(source, sibling_key).id)
-
-    def test_a_key_naming_the_assets_own_key_wires_no_self_edge(self, store: Store):
-        store.components.create(_ORG, kind="source", key="self_key_source")
-
-        assert SelfKeySource.sibling_bindings() == {}
-        assert store.relations.list(_ORG, RelationQuery(limit=None)).items == []
-
-    def test_a_relation_mixing_bare_and_qualified_keys_wires_the_bare_one(self, store: Store):
-        source = store.components.create(_ORG, kind="source", key="mixed_key_source")
-
-        (row,) = store.relations.list(_ORG, RelationQuery(relation="rows", limit=None)).items
-        assert (row.from_id, row.to_id) == (_child(source, "totals").id, _child(source, "rows").id)
-
-
-def _edges(store: Store, org_id: UUID = _ORG) -> set[tuple[UUID, str, UUID]]:
-    listed = store.relations.list(org_id, RelationQuery(from_kind="asset", to_kind="asset", limit=None)).items
-    return {(edge.from_id, edge.relation, edge.to_id) for edge in listed}
-
-
-@contextmanager
-def _statements(engine: Engine) -> Generator[list[str]]:
-    sent: list[str] = []
-
-    def record(_connection, _cursor, statement, *_) -> None:
-        sent.append(statement)
-
-    event.listen(engine, "before_cursor_execute", record)
-    try:
-        yield sent
-    finally:
-        event.remove(engine, "before_cursor_execute", record)
-
-
-class TestAutomatic:
-    """An upstream relation holding no row follows every matching asset of the organisation."""
-
-    def test_automatic_lists_every_matching_asset_of_the_organisation(self, store: Store):
-        first = store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "a"})
-        second = store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "b"})
-        qualified = _child(store.components.create(_ORG, kind="source", key="consumer_source"), "qualified")
-
-        assert {(src, dst) for src, name, dst in _edges(store) if src == qualified.id and name == "rows"} == {
-            (qualified.id, _child(first, "rows").id),
-            (qualified.id, _child(second, "rows").id),
-        }
-
-    def test_automatic_skips_a_relation_with_a_curated_row(self, store: Store):
-        first = store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "a"})
-        store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "b"})
-        qualified = _child(store.components.create(_ORG, kind="source", key="consumer_source"), "qualified")
-        store.relations.add(qualified.id, relation="rows", to_id=_child(first, "rows").id)
-
-        listed = store.relations.list(_ORG, RelationQuery(relation="rows", from_kind="asset", limit=None)).items
-        assert {edge.to_id for edge in listed if edge.from_id == qualified.id} == {_child(first, "rows").id}
-
-    def test_automatic_matches_a_disabled_asset_but_never_a_drifted_one(self, store: Store, component_db: Engine):
-        disabled = store.components.create(
-            _ORG, kind="source", key="instance_source", config={"account_id": "a", "enabled": False}
-        )
-        drifted = store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "b"})
-        wild = _child(store.components.create(_ORG, kind="source", key="consumer_source"), "wild")
-        with Session(component_db) as session:
-            row = session.get(Component, drifted.id)
-            assert row is not None
-            row.key = "gone_source"
-            session.add(row)
-            session.commit()
-
-        assert {dst for src, name, dst in _edges(store) if src == wild.id} == {_child(disabled, "rows").id}
-
-    def test_automatic_never_crosses_organisations(self, store: Store):
-        store.components.create(uuid4(), kind="source", key="instance_source", config={"account_id": "a"})
-        qualified = _child(store.components.create(_ORG, kind="source", key="consumer_source"), "qualified")
-
-        assert not any(src == qualified.id for src, _, _ in _edges(store))
-
-    def test_list_returns_rows_and_matches_in_one_window(self, store: Store, connection: Component):
-        store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "a"})
-        store.components.create(_ORG, kind="source", key="consumer_source")
-        query = RelationQuery(from_kind="asset", to_kind="asset", limit=None)
-        every = store.relations.list(_ORG, query).items
-
-        page = store.relations.list(_ORG, RelationQuery(from_kind="asset", to_kind="asset", limit=1, offset=1))
-        assert page.total == len(every) == 3
-        assert [(edge.from_id, edge.to_id) for edge in page.items] == [(every[1].from_id, every[1].to_id)]
-
-    def test_creating_a_source_writes_no_sibling_rows(self, store: Store, component_db: Engine):
-        source = store.components.create(_ORG, kind="source", key="wire_up_source")
-
-        with Session(component_db) as session:
-            assert _relations(session, _child(source, "totals").id) == []
-        assert _edges(store) == {(_child(source, "totals").id, "rows", _child(source, "rows").id)}
-
-    def test_a_relation_reaching_a_parentless_asset_follows_it_as_well(self, store: Store):
-        upstream = store.components.create(_ORG, kind="asset", key="guard_upstream")
-        instance = store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "a"})
-        reach = store.components.create(_ORG, kind="asset", key="mixed_reach")
-
-        assert {dst for src, name, dst in _edges(store) if src == reach.id and name == "up"} == {
-            upstream.id,
-            _child(instance, "rows").id,
-        }
-
-    def test_a_page_is_one_windowed_statement_and_its_count(self, store: Store, component_db: Engine):
-        store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "a"})
-        store.components.create(_ORG, kind="source", key="consumer_source")
-
-        with _statements(component_db) as sent:
-            page = store.relations.list(_ORG, RelationQuery(from_kind="asset", to_kind="asset", limit=1, offset=1))
-
-        assert page.total == 3
-        assert len(sent) == 2
-
-    def test_a_listing_filters_matches_by_name_and_destination(self, store: Store):
-        first = store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "a"})
-        second = store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "b"})
-        consumer = store.components.create(_ORG, kind="source", key="consumer_source")
-
-        query = RelationQuery(relation="rows", to_id=[_child(second, "rows").id], limit=None)
-        listed = store.relations.list(_ORG, query).items
-
-        assert {(edge.from_id, edge.to_id) for edge in listed} == {
-            (_child(consumer, "qualified").id, _child(second, "rows").id),
-            (_child(consumer, "wild").id, _child(second, "rows").id),
-            (_child(second, "totals").id, _child(second, "rows").id),
-        }
-        assert _child(first, "rows").id not in {edge.to_id for edge in listed}
-
-    def test_check_bound_accepts_an_unbound_upstream_relation(self, store: Store):
+    def test_an_unbound_automatic_relation_is_accepted(self, store: Store):
         store.components.create(_ORG, kind="asset", key="matcher")
-
-
-@pytest.fixture
-def rollup_org(store: Store) -> SimpleNamespace:
-    """An organisation where a rollup could read two providers' campaigns and a shop's orders.
-
-    Returns:
-        The rows: the rollup source and its ``totals`` and ``base``, both
-        providers and their ``campaigns``, the shop and its ``orders``.
-    """
-    provider_a = store.components.create(_ORG, kind="source", key="first_campaign_source")
-    provider_b = store.components.create(_ORG, kind="source", key="second_campaign_source")
-    shop = store.components.create(_ORG, kind="source", key="upstream_shop")
-    rollup = store.components.create(_ORG, kind="source", key="upstream_rollup")
-    return SimpleNamespace(
-        org_id=_ORG,
-        rollup=rollup,
-        totals=_child(rollup, "totals"),
-        base=_child(rollup, "base"),
-        shop=shop,
-        orders=_child(shop, "orders"),
-        provider_a=provider_a,
-        provider_b=provider_b,
-        a_campaigns=_child(provider_a, "campaigns"),
-        b_campaigns=_child(provider_b, "campaigns"),
-    )
-
-
-def _followed(store: Store, org: SimpleNamespace, from_id: UUID, name: str) -> set[UUID]:
-    edges = store.relations.list(org.org_id, RelationQuery(relation=name)).items
-    return {edge.to_id for edge in edges if edge.from_id == from_id}
-
-
-class TestUpstreamSources:
-    """A source's or an asset's upstream sources narrow what its relations follow to their assets."""
-
-    def test_a_sources_upstream_sources_narrow_the_listing(self, store: Store, rollup_org: SimpleNamespace):
-        store.relations.add(rollup_org.rollup.id, relation=il.UPSTREAM, to_id=rollup_org.provider_a.id)
-
-        assert _followed(store, rollup_org, rollup_org.totals.id, "campaigns") == {rollup_org.a_campaigns.id}
-
-    def test_an_assets_own_upstream_sources_replace_its_sources(self, store: Store, rollup_org: SimpleNamespace):
-        store.relations.add(rollup_org.rollup.id, relation=il.UPSTREAM, to_id=rollup_org.provider_a.id)
-        store.relations.add(rollup_org.totals.id, relation=il.UPSTREAM, to_id=rollup_org.provider_b.id)
-
-        assert _followed(store, rollup_org, rollup_org.totals.id, "campaigns") == {rollup_org.b_campaigns.id}
-
-    def test_upstream_sources_naming_none_of_a_relations_sources_read_nothing(
-        self, store: Store, rollup_org: SimpleNamespace
-    ):
-        store.relations.add(rollup_org.rollup.id, relation=il.UPSTREAM, to_id=rollup_org.provider_a.id)
-
-        assert _followed(store, rollup_org, rollup_org.totals.id, "orders") == set()
-
-    def test_upstream_sources_leave_sibling_edges_alone(self, store: Store, rollup_org: SimpleNamespace):
-        store.relations.add(rollup_org.rollup.id, relation=il.UPSTREAM, to_id=rollup_org.provider_a.id)
-
-        assert _followed(store, rollup_org, rollup_org.totals.id, "base") == {rollup_org.base.id}
-
-    def test_without_upstream_sources_every_match_is_followed(self, store: Store, rollup_org: SimpleNamespace):
-        assert _followed(store, rollup_org, rollup_org.totals.id, "campaigns") == {
-            rollup_org.a_campaigns.id,
-            rollup_org.b_campaigns.id,
-        }
-        assert _followed(store, rollup_org, rollup_org.totals.id, "orders") == {rollup_org.orders.id}
-
-    def test_upstream_sources_are_listed_as_rows(self, store: Store, rollup_org: SimpleNamespace):
-        store.relations.add(rollup_org.rollup.id, relation=il.UPSTREAM, to_id=rollup_org.provider_a.id)
-
-        rows = store.relations.list(_ORG, RelationQuery(relation=il.UPSTREAM)).items
-        assert [(edge.from_id, edge.to_id, edge.to_kind) for edge in rows] == [
-            (rollup_org.rollup.id, rollup_org.provider_a.id, "source")
-        ]
-
-    def test_a_parentless_assets_own_upstream_sources_narrow_other_sources_and_keep_parentless_siblings(
-        self, store: Store
-    ):
-        upstream = store.components.create(_ORG, kind="asset", key="guard_upstream")
-        first = store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "a"})
-        store.components.create(_ORG, kind="source", key="instance_source", config={"account_id": "b"})
-        reach = store.components.create(_ORG, kind="asset", key="mixed_reach")
-        store.relations.add(reach.id, relation=il.UPSTREAM, to_id=first.id)
-
-        assert {dst for src, name, dst in _edges(store) if src == reach.id and name == "up"} == {
-            upstream.id,
-            _child(first, "rows").id,
-        }
-
-    def test_a_parentless_owner_without_upstream_sources_keeps_its_edges_when_another_component_binds_some(
-        self, store: Store, rollup_org: SimpleNamespace
-    ):
-        matcher = store.components.create(_ORG, kind="asset", key="matcher")
-        store.relations.add(rollup_org.rollup.id, relation=il.UPSTREAM, to_id=rollup_org.provider_a.id)
-
-        assert _followed(store, rollup_org, matcher.id, "campaigns") == {
-            rollup_org.a_campaigns.id,
-            rollup_org.b_campaigns.id,
-        }
-
-    def test_a_wildcard_reaching_a_sibling_keeps_it_under_upstream_sources(self, store: Store):
-        first = store.components.create(_ORG, kind="source", key="first_campaign_source")
-        store.components.create(_ORG, kind="source", key="second_campaign_source")
-        wild = store.components.create(_ORG, kind="source", key="wild_sibling_source")
-        store.relations.add(wild.id, relation=il.UPSTREAM, to_id=first.id)
-
-        assert _followed(store, SimpleNamespace(org_id=_ORG), _child(wild, "totals").id, "campaigns") == {
-            _child(first, "campaigns").id,
-            _child(wild, "campaigns").id,
-        }
-
-    def test_a_page_with_upstream_sources_is_still_one_windowed_statement_and_its_count(
-        self, store: Store, rollup_org: SimpleNamespace, component_db: Engine
-    ):
-        store.relations.add(rollup_org.rollup.id, relation=il.UPSTREAM, to_id=rollup_org.provider_a.id)
-
-        with _statements(component_db) as sent:
-            store.relations.list(_ORG, RelationQuery(from_kind="asset", to_kind="asset", limit=1, offset=1))
-
-        assert len(sent) == 2
