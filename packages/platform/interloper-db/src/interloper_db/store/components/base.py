@@ -12,10 +12,11 @@ are applied where the row's ``kind`` demands them:
 - **asset**: an owned asset resolves by its qualified key, so its status
   cascades through its source's.
 
-Turning a row into a live framework component is
-:mod:`~interloper_db.store.components.hydration`'s job.
+Building live framework components from rows, and reading what their
+relations hold, is the organisation's
+:class:`~interloper_db.store.collection.Collection`'s job.
 
-Relation reads and writes are not here at all: this store composes a
+Relation writes are not here at all: this store composes a
 :class:`~interloper_db.store.relations.RelationStore` and delegates to it,
 so the acceptance rules a relation name carries live in one place (see
 :mod:`interloper_db.store.relations`).
@@ -25,7 +26,7 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from enum import StrEnum
 from typing import Any
@@ -44,7 +45,6 @@ from interloper_db.errors import InUseError, NotFoundError, ReadOnlyError
 from interloper_db.models import Component, ComponentRelation
 from interloper_db.session import commit, save, session_scope
 from interloper_db.store.components.declaration import Declaration
-from interloper_db.store.components.hydration import Hydrator
 from interloper_db.store.page import Page, PageQuery
 from interloper_db.store.quotas import QUOTA_MAX_ASSETS_PER_SOURCE, QuotaStore
 from interloper_db.store.relations import RelationStore
@@ -86,6 +86,27 @@ class ComponentStatus(StrEnum):
     """Key resolves, but the stored payload does not decrypt: the active
     ``encryption.key`` was rotated or mismatches, or encryption is off. The row is
     intact; its config has to be re-entered or re-keyed."""
+
+    @classmethod
+    def of_key(cls, key: str, catalog: Catalog) -> ComponentStatus:
+        """Whether a qualified key resolves in a catalog, exists only in the installed code, or is gone.
+
+        An owned asset resolves by its qualified key, so a drifted source
+        cascades to its assets, and an asset its source no longer declares
+        reads as drifted under a live source.
+
+        Args:
+            key: The qualified key to resolve.
+            catalog: The deployment's catalog.
+
+        Returns:
+            ``OK``, ``DISABLED`` or ``MISSING``.
+        """
+        if catalog.get(key) is not None:
+            return cls.OK
+        if Catalog.discover().get(key) is not None:
+            return cls.DISABLED
+        return cls.MISSING
 
 
 class ComponentQuery(PageQuery):
@@ -161,6 +182,94 @@ class ComponentOutline:
         """
         return str(il.ComponentIdentity(self.source_key, self.key))
 
+    @classmethod
+    def read_organisation(
+        cls, engine: Engine, org_id: UUID, catalog: Catalog, *, component_id: UUID | None = None
+    ) -> builtins.list[ComponentOutline]:
+        """Read the outlines of an organisation's components in one statement, decrypting nothing.
+
+        Args:
+            engine: The database engine to read through.
+            org_id: The organisation.
+            catalog: The catalog the keys resolve against.
+            component_id: Keep only this component; ``None`` keeps every one.
+
+        Returns:
+            One outline per row, in no particular order.
+        """
+        parent = aliased(Component)
+        statement = (
+            sa_select(*cls.columns(Component, parent))
+            .outerjoin(parent, col(parent.id) == col(Component.parent_id))
+            .where(col(Component.org_id) == org_id)
+        )
+        if component_id is not None:
+            statement = statement.where(col(Component.id) == component_id)
+        with session_scope(engine) as session:
+            rows = session.connection().execute(statement).all()
+        return cls.from_rows(rows, catalog)
+
+    @staticmethod
+    def columns(component: type[Component], parent: type[Component]) -> tuple[Any, ...]:
+        """The columns an outline is read from, which `from_rows` takes in this order.
+
+        Args:
+            component: The component table, or an alias of it, outlined.
+            parent: An alias of the component table, outer-joined as the
+                component's parent.
+
+        Returns:
+            The id, kind, parent id, enabled flag, owning source's key, key,
+            name, and the component's and its source's ``start``.
+        """
+        return (
+            col(component.id),
+            col(component.kind),
+            col(component.parent_id),
+            col(component.config)["enabled"].as_boolean().is_not(False),
+            col(parent.key),
+            col(component.key),
+            col(component.name),
+            col(component.config)["start"].as_string(),
+            col(parent.config)["start"].as_string(),
+        )
+
+    @classmethod
+    def from_rows(cls, rows: Iterable[Sequence[Any]], catalog: Catalog) -> builtins.list[ComponentOutline]:
+        """Outline rows read through `columns`, decrypting nothing.
+
+        The status is the catalog's answer for the key (`ComponentStatus.of_key`),
+        resolved once per definition however many rows instantiate it.
+
+        Args:
+            rows: The rows, each holding the values `columns` reads, in its order.
+            catalog: The catalog the keys resolve against.
+
+        Returns:
+            One outline per row, in the rows' order.
+        """
+        statuses: dict[il.ComponentIdentity, ComponentStatus] = {}
+        outlines = []
+        for row_id, kind, parent_id, enabled, source_key, key, name, own_start, source_start in rows:
+            identity = il.ComponentIdentity(source_key, key)
+            if identity not in statuses:
+                statuses[identity] = ComponentStatus.of_key(str(identity), catalog)
+            start = own_start or source_start
+            outlines.append(
+                cls(
+                    row_id,
+                    kind,
+                    parent_id,
+                    enabled,
+                    statuses[identity],
+                    key=key,
+                    source_key=source_key,
+                    name=name,
+                    start=date.fromisoformat(start) if start else None,
+                )
+            )
+        return outlines
+
 
 @dataclass(frozen=True)
 class DeleteImpact:
@@ -211,13 +320,12 @@ class Applied:
 
 
 class ComponentStore:
-    """Store methods for component rows: CRUD, reading, and live components through the hydrator."""
+    """Store methods for component rows: their CRUD and what each reads as."""
 
     def __init__(
         self,
         engine: Engine,
         catalog: Catalog,
-        hydrator: Hydrator,
         encrypt: Callable[[bytes], bytes] | None,
         decrypt: Callable[[bytes], bytes] | None,
         quotas: QuotaStore,
@@ -230,7 +338,6 @@ class ComponentStore:
         Args:
             engine: Engine the facet opens its sessions on.
             catalog: Catalog its component keys resolve against.
-            hydrator: Hydrator that turns rows into live framework components.
             encrypt: Callable encrypting a sensitive payload, or None while
                 encryption is off, which stores it in plaintext.
             decrypt: Callable decrypting a sensitive payload, or None while encryption is off.
@@ -243,7 +350,6 @@ class ComponentStore:
         """
         self._engine = engine
         self._catalog = catalog
-        self._hydrator = hydrator
         self._encrypt = encrypt
         self._decrypt = decrypt
         self._quotas = quotas
@@ -687,17 +793,6 @@ class ComponentStore:
 
     # -- Reading ---------------------------------------------------------------
 
-    def load(self, component_id: UUID) -> il.Component:
-        """Hydrate a framework component of any kind from its row.
-
-        Args:
-            component_id: The component UUID.
-
-        Returns:
-            The live component; see :meth:`Hydrator.load` for what fails closed.
-        """
-        return self._hydrator.load(component_id)
-
     def read(self, db_component: Component) -> ComponentReading:
         """Read a row once: its status and every view of its payload a response shows.
 
@@ -716,7 +811,7 @@ class ComponentStore:
             The reading: status, decoded config, its public subset and the
             discriminator value.
         """
-        status = self._key_status(db_component.qualified_key)
+        status = ComponentStatus.of_key(db_component.qualified_key, self._catalog)
         config = self._current_config(db_component)
         if config is None and status is ComponentStatus.OK:
             status = ComponentStatus.UNREADABLE
@@ -735,9 +830,9 @@ class ComponentStore:
     def outlines(self, org_id: UUID, *, kinds: Sequence[str] | None = None) -> builtins.list[ComponentOutline]:
         """Outline the components of an organisation without loading their rows.
 
-        The catalog resolves each definition once, however many rows
-        instantiate it. A row is loaded only where its status depends on its
-        own content: a sensitive kind's payload has to decode.
+        The outlines are read in one statement. A row is loaded
+        only where its status depends on its own content: a sensitive kind's
+        payload has to decode.
 
         Args:
             org_id: Organisation UUID.
@@ -746,69 +841,14 @@ class ComponentStore:
         Returns:
             One outline per component, in no particular order.
         """
-        parent = aliased(Component)
-        statement = (
-            sa_select(
-                col(Component.id),
-                col(Component.kind),
-                col(Component.parent_id),
-                col(Component.config)["enabled"].as_boolean().is_not(False),
-                col(parent.key),
-                col(Component.key),
-                col(Component.name),
-                col(Component.config)["start"].as_string(),
-                col(parent.config)["start"].as_string(),
-            )
-            .outerjoin(parent, col(parent.id) == col(Component.parent_id))
-            .where(col(Component.org_id) == org_id)
-        )
-        sensitive_kinds = [kind for kind in SENSITIVE_KINDS if kinds is None or kind in kinds]
+        outlines = ComponentOutline.read_organisation(self._engine, org_id, self._catalog)
         if kinds is not None:
-            statement = statement.where(col(Component.kind).in_(kinds))
+            outlines = [outline for outline in outlines if outline.kind in kinds]
+        sensitive_kinds = [kind for kind in SENSITIVE_KINDS if kinds is None or kind in kinds]
         sensitive = select(Component).where(Component.org_id == org_id, col(Component.kind).in_(sensitive_kinds))
         with session_scope(self._engine) as session:
-            rows = session.connection().execute(statement).all()
             decoded = {row.id: self.read(row).status for row in session.exec(sensitive).all()}
-        resolved: dict[il.ComponentIdentity, ComponentStatus] = {}
-        outlines = []
-        for component_id, kind, parent_id, enabled, source_key, key, name, own_start, source_start in rows:
-            identity = il.ComponentIdentity(source_key, key)
-            if identity not in resolved:
-                resolved[identity] = self._key_status(str(identity))
-            start = own_start or source_start
-            outlines.append(
-                ComponentOutline(
-                    component_id,
-                    kind,
-                    parent_id,
-                    enabled,
-                    decoded.get(component_id, resolved[identity]),
-                    key=key,
-                    source_key=source_key,
-                    name=name,
-                    start=date.fromisoformat(start) if start else None,
-                )
-            )
-        return outlines
-
-    def _key_status(self, key: str) -> ComponentStatus:
-        """Whether a qualified key resolves here, exists only in the installed code, or is gone.
-
-        An owned asset resolves by its qualified key, so a drifted source
-        cascades to its assets, and an asset its source no longer declares
-        reads as drifted under a live source.
-
-        Args:
-            key: The qualified key to resolve.
-
-        Returns:
-            ``OK``, ``DISABLED`` or ``MISSING``.
-        """
-        if self._catalog.get(key) is not None:
-            return ComponentStatus.OK
-        if Catalog.discover().get(key) is not None:
-            return ComponentStatus.DISABLED
-        return ComponentStatus.MISSING
+        return [replace(outline, status=decoded.get(outline.id, outline.status)) for outline in outlines]
 
     def _current_config(self, db_component: Component) -> dict[str, Any] | None:
         """The row's stored config payload, decoding secret kinds.

@@ -63,6 +63,7 @@ from interloper_db.store.quotas import QuotaStore, UsageLedger
 
 if TYPE_CHECKING:
     from interloper_db.store.backfills import BackfillStore
+    from interloper_db.store.collection import Collection
     from interloper_db.store.components import ComponentStore
     from interloper_db.store.events import EventStore
     from interloper_db.store.executions import ExecutionStore
@@ -211,6 +212,7 @@ class RunStore:
         events: EventStore,
         executions: ExecutionStore,
         components: Callable[[], ComponentStore],
+        collection: Callable[[UUID], Collection],
     ) -> None:
         """Bind the facet to what it works through.
 
@@ -222,6 +224,8 @@ class RunStore:
             executions: Execution facet a failed-scope retry reads its stack's prior successes from.
             components: The component facet a run's effects are applied through, resolved
                 late since it is built after this one.
+            collection: Takes a new collection over an organisation, which a
+                run's target is loaded through and its DAG matches in.
         """
         self._engine = engine
         self._quotas = quotas
@@ -229,6 +233,7 @@ class RunStore:
         self._events = events
         self._executions = executions
         self._components = components
+        self._collection = collection
 
     def create(
         self,
@@ -566,11 +571,14 @@ class RunStore:
                 )
 
     def spec(self, run_id: UUID) -> RunSpec | None:
-        """What the run executes: its target hydrated into a DAG, the partition it covers and its event metadata.
+        """What the run executes: its target composed into a DAG, the partition it covers and its event metadata.
 
         Built from the run's row whenever it is asked for: by the queue, to
         refuse a run before anything is launched, and by the process that
-        executes the run, which loads it once started. A failed-scope retry's
+        executes the run, which loads it once started. The target is loaded
+        through a collection over its organisation, and the DAG binds the
+        automatic upstreams from that collection, so composing builds what
+        the spec writes and nothing beyond it. A failed-scope retry's
         prior successes are disabled, so the run re-executes only what had not
         succeeded.
 
@@ -594,7 +602,8 @@ class RunStore:
         run = self.get(run_id)
         if run.component_id is None:
             raise NotFoundError(f"Run {run.id} targets a component that was deleted")
-        target = self._components().load(run.component_id)
+        collection = self._collection(run.org_id)
+        [target] = collection.load(str(run.component_id))
         if not isinstance(target, il.Workload):
             raise TypeError(f"Component kind '{type(target).kind}' declares no workload")
         operations = target.operations()
@@ -610,7 +619,7 @@ class RunStore:
             for operation in operations:
                 if operation.partitioning is not None and not operation.partitioning.windowed:
                     operation.enabled = False
-        dag = il.DAG(*operations)
+        dag = il.DAG(*operations, collection=collection)
         spec = RunSpec(dag=dag.to_spec(), partition_key=run.partition_key, metadata=run.event_metadata(run.target))
         dag.check_window(spec.window)
         return spec
@@ -987,7 +996,7 @@ class RunStore:
             logger.warning("Run %s reported effects but its target is gone", db_run.id)
             return
         components = self._components()
-        target = components.load(db_run.component_id)
+        [target] = self._collection(db_run.org_id).load(str(db_run.component_id))
         allowed = {operation.id for operation in target.operations()} if isinstance(target, il.Workload) else set()
         for component_id, effect in effects.items():
             if component_id not in allowed:

@@ -26,10 +26,20 @@ import interloper as il
 from fastapi import APIRouter, HTTPException, Query, Response
 from interloper.component import KINDS
 from interloper.errors import DataNotFoundError
-from interloper_db import Component, ComponentDriftError, ComponentQuery, ComponentStatus, DeleteImpact, Page, Store
+from interloper_db import (
+    Component,
+    ComponentLoadError,
+    ComponentQuery,
+    ComponentStatus,
+    DecryptionError,
+    DeleteImpact,
+    Page,
+    Store,
+)
 from pydantic import BaseModel
 
 from interloper_api.dependencies import (
+    CollectionDep,
     EditorDep,
     OrgDep,
     StoreDep,
@@ -166,7 +176,7 @@ class ComponentResponse(BaseModel):
     ) -> ComponentResponse:
         """Convert a component row to its response model.
 
-        The row is read once: ``status`` is the usability state hydration gates
+        The row is read once: ``status`` is the usability state loading gates
         on (catalog resolution, then whether the payload decodes) and every
         view of the payload comes off that same reading. Secret kinds expose
         their decoded payload as ``config`` only when *include_config* is set
@@ -484,6 +494,7 @@ def get_partition_row_counts(
     component_id: UUID,
     scope: OrgDep,
     store: StoreDep,
+    collection: CollectionDep,
 ) -> PartitionRowCountsResponse:
     """Get row counts grouped by partition for an asset.
 
@@ -491,20 +502,22 @@ def get_partition_row_counts(
         component_id: The asset component's UUID.
         scope: The organisation the path names and the caller's role there.
         store: The Store instance.
+        collection: The collection the asset is loaded from.
 
     Returns:
         The asset's per-partition row counts, ordered by partition.
 
     Raises:
-        HTTPException: 404 if the asset is missing, has drifted from the
-            catalog or holds no data yet, 400 if it is not partitioned or its
-            destination cannot count partitions, 500 for anything else.
+        ComponentLoadError: If the asset, or a destination it is counted
+            through, no longer loads, which the app answers 409 with the reason.
+        DecryptionError: If a payload it loads does not decrypt, which the
+            app answers 409 too.
+        HTTPException: 404 if the asset is missing or holds no data yet, 400
+            if it is not partitioned or its destination cannot count
+            partitions, 500 for anything else.
     """
     load_authorized(store.components.get, component_id, scope, label="Component")
-    try:
-        il_asset = store.components.load(component_id)
-    except ComponentDriftError as e:
-        raise HTTPException(status_code=404, detail=str(e)) from e
+    (il_asset,) = collection.load(str(component_id))
 
     if not isinstance(il_asset, il.Asset) or il_asset.partitioning is None:
         raise HTTPException(status_code=400, detail="Component is not a partitioned asset")
@@ -512,6 +525,8 @@ def get_partition_row_counts(
 
     try:
         counts = il_asset.partition_row_counts()
+    except (ComponentLoadError, DecryptionError):
+        raise
     except NotImplementedError:
         raise HTTPException(status_code=400, detail="Destination does not support partition row counts") from None
     except DataNotFoundError as e:

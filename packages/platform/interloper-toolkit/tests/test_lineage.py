@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable
 from typing import Any
 from uuid import UUID, uuid4
@@ -10,6 +11,7 @@ import pytest
 from interloper_db import engine as engine_module
 from interloper_db.models import Component, ComponentRelation
 from interloper_db.store import Store
+from sqlalchemy import event
 from sqlmodel import Session
 
 from interloper_toolkit import ToolkitContext, lineage
@@ -71,7 +73,7 @@ class TestLineage:
         result = call(ctx, str(ids["c"]))
 
         assert result.status == "error"
-        assert "not found" in result.error
+        assert result.error == f"Asset {ids['c']} not found"
 
     def test_get_upstream_reports_relation_name(
         self, ctx: ToolkitContext, store: Store, create_source: Callable[[UUID, str], Component]
@@ -142,3 +144,42 @@ class TestLineage:
         assert result.status == "success"
         assert result.lineage_count == 1
         assert all(item.asset_key for item in result.lineage)
+
+
+def test_lineage_statements_do_not_grow_with_edges(ctx: ToolkitContext):
+    sent: list[str] = []
+
+    def record(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        sent.append(statement)
+
+    def statements_for_upstream_chain(length: int) -> int:
+        org_id = uuid4()
+        source = Component(org_id=org_id, kind="source", key="facebook_ads")
+        assets = [Component(org_id=org_id, kind="asset", key=f"a{i}", parent_id=source.id) for i in range(length + 1)]
+        edges = [
+            ComponentRelation(
+                from_id=assets[i].id,
+                to_id=assets[i + 1].id,
+                relation="up",
+                org_id=org_id,
+                from_kind="asset",
+                to_kind="asset",
+            )
+            for i in range(length)
+        ]
+        with Session(engine_module.get_engine()) as session:
+            session.add_all([source, *assets, *edges])
+            session.commit()
+            first_id = assets[0].id
+        sent.clear()
+        engine = engine_module.get_engine()
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            result = lineage.get_full_lineage(dataclasses.replace(ctx, org_id=org_id), str(first_id))
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        assert result.status == "success"
+        assert result.lineage_count == length
+        return len(sent)
+
+    assert statements_for_upstream_chain(2) == statements_for_upstream_chain(6)

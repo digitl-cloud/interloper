@@ -34,7 +34,7 @@ const candidates = computed(() => candidateIds(props.groups))
 const sourceUpstream = computed(() => componentsStore.upstreamSources(props.source.id))
 
 /** Counted among this asset's candidates, as the panel counts: the source's other picks may serve its other assets. */
-const followDescription = computed(() => sourceUpstream.value.length
+const automaticDescription = computed(() => sourceUpstream.value.length
     ? `${countCandidates(sourceUpstream.value, candidates.value)} of ${candidates.value.size} sources, chosen on ${sourceName.value}`
     : `All ${candidates.value.size} sources of the organisation, as its source`)
 
@@ -67,8 +67,8 @@ async function save() {
         <template #body>
             <SourcesUpstreamPicker v-model:selected-ids="draft"
                                    :groups="groups"
-                                   follow-label="Same as its source"
-                                   :follow-description="followDescription" />
+                                   automatic-label="Same as its source"
+                                   :automatic-description="automaticDescription" />
         </template>
         <template #footer>
             <span class="me-auto text-xs text-muted">{{ summary }}</span>

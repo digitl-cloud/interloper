@@ -7,8 +7,11 @@ InterloperError`` catches them along with the framework's own.
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import UUID
 
-from interloper.errors import InterloperError
+from interloper.errors import ConfigError, InterloperError
+from pydantic import ValidationError
+from pydantic_core import ErrorDetails
 
 
 class NotFoundError(InterloperError, KeyError):
@@ -86,25 +89,72 @@ class QuotaExceededError(InterloperError):
         self.used = used
 
 
-class HydrationError(InterloperError):
-    """Failed to reconstruct a live object from a database record.
+class ComponentLoadError(InterloperError):
+    """A stored component this deployment can no longer load.
 
-    Raised when a stored spec, config, or resource cannot be
-    deserialized back into its framework class (e.g. missing fields,
-    unknown import path, validation failure).
+    Its key no longer resolves in the catalog (the drift a component's
+    status shows), its source no longer declares one of its assets, or its
+    class refuses its stored config. The row is intact: a user repoints,
+    re-keys or rewrites it, so the API answers it as a conflict rather than
+    a failure. The message names the component and the fields at fault,
+    never a value.
     """
 
+    @classmethod
+    def from_exception(
+        cls, kind: str, qualified_key: str, component_id: UUID, error: ValidationError | ConfigError
+    ) -> ComponentLoadError:
+        """Name the component a load failed for, and why, without any value it holds.
 
-class ComponentDriftError(InterloperError):
-    """A persisted component references a catalog key that no longer resolves.
+        A pydantic ``ValidationError`` gives the model that refused (its
+        ``title``), then each error's field location and kind (``missing``,
+        ``int_parsing``), and its message only when a framework
+        ``ConfigError`` raised it, since a validator's own message may quote
+        the config it was given; a framework ``ConfigError`` gives its message.
 
-    Raised when hydrating a stored source or asset whose catalog key has
-    *drifted*: the underlying class was renamed or removed from the code
-    (``missing``), or is not exposed by this deployment's catalog
-    (``disabled``). Distinct from `HydrationError` (which signals a
-    reconstruction failure for a key that *does* resolve) so callers and
-    the API layer can treat drift as a recoverable, user-resolvable state
-    rather than a hard failure.
+        Args:
+            kind: The component's kind.
+            qualified_key: The component's qualified catalog key.
+            component_id: The component's id.
+            error: What core's `Spec` reader refused the stored rows with.
+
+        Returns:
+            The error, naming the component and the reason.
+        """
+        if isinstance(error, ValidationError):
+            fields = "; ".join(
+                cls._field_reason(detail) for detail in error.errors(include_url=False, include_input=False)
+            )
+            reason = f"{error.title}: {fields}"
+        else:
+            reason = f"{type(error).__name__}: {error}"
+        return cls(f"{kind.capitalize()} '{qualified_key}' ({component_id}) can no longer be loaded: {reason}")
+
+    @staticmethod
+    def _field_reason(detail: ErrorDetails) -> str:
+        """Name one validation error's field and its kind, with the message of the framework error that raised it.
+
+        Args:
+            detail: One entry of ``ValidationError.errors()``, read without its input.
+
+        Returns:
+            The field's dotted location (``(root)`` for the model itself) and
+            the error's kind in parentheses, then the ``ConfigError`` message
+            when one raised the error.
+        """
+        location = ".".join(str(part) for part in detail["loc"]) or "(root)"
+        named = f"{location} ({detail['type']})"
+        cause = detail.get("ctx", {}).get("error")
+        return f"{named}: {cause}" if isinstance(cause, ConfigError) else named
+
+
+class DecryptionError(InterloperError):
+    """A stored payload this deployment cannot decrypt.
+
+    The row is encrypted while encryption is off, or under another key than
+    the configured one: the row's status is ``unreadable``. The row is
+    intact: re-entering its config or re-keying it fixes it, so the API
+    answers it as a conflict rather than a failure.
     """
 
 

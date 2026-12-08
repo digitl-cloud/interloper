@@ -289,7 +289,7 @@ class ConnectionSetup(BaseModel):
 class ConnectionCheck(CheckResult):
     """The outcome of a connection's health check.
 
-    ``live`` is false when the type implements no check and only hydration
+    ``live`` is false when the type implements no check and only loading
     was verified; ``category`` classes a failure (``config``, ``auth``,
     ``network``, ``error``).
     """

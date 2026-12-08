@@ -3,7 +3,7 @@
  * Checkbox multi-select for choosing which assets to enable on a source.
  *
  * Upstreams are not chosen here: an asset reading another source's assets
- * follows every matching asset of the organisation, so there is nothing to wire.
+ * is automatic, reading every matching asset of the organisation, so there is nothing to wire.
  */
 import type { SourceDefinition } from '~/types/catalog'
 

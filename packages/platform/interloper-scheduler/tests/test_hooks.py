@@ -63,6 +63,24 @@ class DemoSource(il.Source):
         return []
 
 
+class SecretConnection(il.Connection):
+    """A connection whose config requires a token."""
+
+    token: str
+
+
+class GuardedSource(il.Source):
+    """A source that needs a connection, so a drifted connection stops it building."""
+
+    connection: SecretConnection
+
+    class Items(il.Asset):
+        """Item rows."""
+
+        def data(self, context: il.ExecutionContext) -> list[dict]:
+            return []
+
+
 @pytest.fixture
 def store(monkeypatch: pytest.MonkeyPatch) -> Iterator[Store]:
     """A store over an in-memory database, with a SQLite-friendly ``save``.
@@ -83,7 +101,7 @@ def store(monkeypatch: pytest.MonkeyPatch) -> Iterator[Store]:
     for model in (Organisation, Component, ComponentRelation, Backfill, Run, EventRow, Execution, Quota, Usage):
         table_of(model).create(eng)
 
-    store = Store(catalog=il.Catalog.from_assets([DemoSource]))
+    store = Store(catalog=il.Catalog.from_assets([DemoSource, GuardedSource]))
 
     try:
         yield store
@@ -920,6 +938,70 @@ class TestSubjectUrl:
         _sweep(store)
 
         assert [payload["url"] for payload in payloads] == [None]
+
+
+class TestMatching:
+    """``_matching_hooks`` reads the organisation, not one row per hook."""
+
+    def test_matching_hooks_reads_the_organisation_in_two_statements(self, store: Store):
+        source = store.components.create(_ORG, kind="source", key="demo_source", name="Demo")
+        leaf = next(c for c in source.children if c.key == "e")
+        target = store.components.get(leaf.id, org_id=_ORG)
+        sent: list[str] = []
+
+        def record(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+            sent.append(statement)
+
+        def matching_statements(hook_names: list[str]) -> int:
+            for name in hook_names:
+                store.components.create(
+                    _ORG,
+                    kind="hook",
+                    key="webhook_hook",
+                    name=name,
+                    config={"events": ["run_completed"], "url": "https://example.test/n"},
+                    relations={"watches": [source.id]},
+                )
+            sent.clear()
+            engine = engine_module.get_engine()
+            event.listen(engine, "before_cursor_execute", record)
+            try:
+                HookController(store=store, poll_interval=999)._matching_hooks(store.collection(_ORG), target)
+            finally:
+                event.remove(engine, "before_cursor_execute", record)
+            return len(sent)
+
+        assert matching_statements(["one"]) == 2
+        assert matching_statements(["two", "three", "four"]) == 2
+
+    def test_a_hook_load_builds_no_watched_component(self, store: Store, monkeypatch: pytest.MonkeyPatch):
+        payloads = _capture_posts(monkeypatch)
+        connection = store.components.create(
+            _ORG, kind="connection", key="secret_connection", config={"token": "x"}, encrypted=False
+        )
+        source = store.components.create(
+            _ORG, kind="source", key="guarded_source", relations={"connection": [connection.id]}
+        )
+        item = next(c for c in source.children if c.key == "items")
+        store.components.create(
+            _ORG,
+            kind="hook",
+            key="webhook_hook",
+            name="Watcher",
+            config={"events": ["run_completed"], "url": "https://example.test/n"},
+            relations={"watches": [source.id]},
+        )
+        with Session(engine_module.get_engine()) as session:
+            row = session.get(Component, connection.id)
+            assert row is not None
+            row.config = {}
+            session.add(row)
+            session.commit()
+        _terminal_run(store, item.id)
+
+        _sweep(store)
+
+        assert len(payloads) == 1
 
 
 class TestEvaluateGuards:

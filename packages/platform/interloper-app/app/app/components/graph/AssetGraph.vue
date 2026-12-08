@@ -4,7 +4,7 @@ import type { ComponentRecord } from '~/types/component'
 /**
  * Collection adapter: binds the store-backed collection model to the
  * presentational <GraphCanvas>. Upstream edges are the ones in effect, read
- * only: an asset follows every matching upstream of the organisation.
+ * only: an automatic asset reads every matching upstream of the organisation.
  */
 const props = withDefaults(defineProps<{
     sourceIds?: string[]

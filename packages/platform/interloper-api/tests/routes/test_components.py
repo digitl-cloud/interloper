@@ -14,12 +14,12 @@ from fastapi.testclient import TestClient
 from interloper.errors import CatalogKeyError, ConfigError, DataNotFoundError
 from interloper_db import (
     Component,
-    ComponentDriftError,
+    ComponentLoadError,
     ComponentQuery,
     ComponentReading,
     ComponentStatus,
+    DecryptionError,
     DeleteImpact,
-    HydrationError,
     InUseError,
     NotFoundError,
     Organisation,
@@ -29,7 +29,7 @@ from interloper_db import (
 )
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
-from interloper_api.dependencies import CallerCredential, OrgScope, get_org_scope, get_store
+from interloper_api.dependencies import CallerCredential, OrgScope, get_collection, get_org_scope, get_store
 from interloper_api.routes import components as components_module
 
 
@@ -184,14 +184,14 @@ class TestUnreadablePayload:
         assert response.status is ComponentStatus.UNREADABLE
         assert response.config is None
 
-    def test_the_app_handler_renders_a_hydration_failure_as_a_conflict(self):
-        """Paths that cannot degrade (hydration for a run) still surface the reason."""
+    def test_the_app_handler_renders_a_payload_that_no_longer_decrypts_as_a_conflict(self):
+        """Paths that cannot degrade (building a component for a run) still surface the reason."""
         app = FastAPI()
         install_error_handlers(app)
 
         @app.get("/boom")
         async def _boom() -> None:
-            raise HydrationError("Connection 'criteo' (abc) cannot be hydrated: its stored config does not decrypt")
+            raise DecryptionError("Failed to decrypt component abc; its stored config does not decrypt")
 
         resp = TestClient(app, raise_server_exceptions=False).get("/boom")
 
@@ -289,11 +289,11 @@ class CrudStore:
             update=self._update,
             delete=self._delete,
             delete_impact=self._delete_impact,
-            load=self._load,
             read=lambda row, parent_key=None: ComponentReading(
                 status=ComponentStatus.OK, config=row.config or {}, public_config={}, discriminator=None
             ),
         )
+        self.collection = SimpleNamespace(load=self._load)
         self.relations = SimpleNamespace(
             add=self._add_relation,
             delete=self._remove_relation,
@@ -332,10 +332,10 @@ class CrudStore:
             raise self.error
         self.deleted.append(component_id)
 
-    def _load(self, component_id: UUID) -> Any:
+    def _load(self, *component_ids: str) -> list[Any]:
         if self.load_error:
             raise self.load_error
-        return self.loaded
+        return [self.loaded]
 
     def _add_relation(self, from_id: UUID, *, relation: str, to_id: UUID) -> Any:
         if self.error:
@@ -375,6 +375,7 @@ def crud_client(crud_store: CrudStore) -> TestClient:
     install_error_handlers(app)
     app.include_router(components_module.org_router, prefix=ORG_PREFIX)
     app.dependency_overrides[get_store] = lambda: crud_store
+    app.dependency_overrides[get_collection] = lambda: crud_store.collection
     app.dependency_overrides[get_org_scope] = crud_store.org_scope
     return TestClient(app, base_url=_BASE_URL)
 
@@ -761,15 +762,22 @@ class TestPartitionRowCounts:
             ],
         }
 
-    @pytest.mark.parametrize("error", [NotFoundError("gone"), ComponentDriftError("drifted")])
-    def test_an_unloadable_asset_is_a_404(
-        self, crud_client: TestClient, crud_store: CrudStore, error: Exception
-    ) -> None:
-        crud_store.load_error = error
+    def test_a_missing_asset_is_a_404(self, crud_client: TestClient, crud_store: CrudStore) -> None:
+        crud_store.load_error = NotFoundError("gone")
 
         response = crud_client.get(f"/components/{uuid4()}/partition-row-counts")
 
         assert response.status_code == 404
+
+    def test_an_asset_that_no_longer_builds_is_a_409_with_the_reason(
+        self, crud_client: TestClient, crud_store: CrudStore
+    ) -> None:
+        crud_store.load_error = ComponentLoadError("drifted")
+
+        response = crud_client.get(f"/components/{uuid4()}/partition-row-counts")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "drifted"
 
     def test_an_unpartitioned_asset_is_a_400(self, crud_client: TestClient, crud_store: CrudStore) -> None:
         class Whole(il.Asset):
@@ -803,6 +811,19 @@ class TestPartitionRowCounts:
 
         assert response.status_code == 400
         assert response.json()["detail"] == "Destination does not support partition row counts"
+
+    def test_a_destination_that_no_longer_builds_when_counted_is_a_409_with_the_reason(
+        self, crud_client: TestClient, crud_store: CrudStore
+    ) -> None:
+        def drifted() -> dict[str, int]:
+            raise ComponentLoadError("connection drifted")
+
+        crud_store.loaded = _daily(drifted)
+
+        response = crud_client.get(f"/components/{uuid4()}/partition-row-counts")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == "connection drifted"
 
     def test_an_empty_destination_is_a_404(self, crud_client: TestClient, crud_store: CrudStore) -> None:
         def empty() -> dict[str, int]:

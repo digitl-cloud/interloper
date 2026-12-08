@@ -64,6 +64,24 @@ class FinanceSource(il.Source):
             return []
 
 
+class TokenConnection(il.Connection):
+    """Connection whose config requires a token, so a stored config can go invalid."""
+
+    token: str
+
+
+class TokenSource(il.Source):
+    """Source that brings ``TokenConnection`` into the catalog."""
+
+    connection: TokenConnection
+
+    class Items(il.Asset):
+        """Item rows."""
+
+        def data(self, context: il.ExecutionContext) -> list[dict]:
+            return []
+
+
 CATALOG_DUMP: dict[str, Any] = {
     "facebook_ads": {
         "kind": "source",
@@ -146,7 +164,11 @@ def store(toolkit_db: Engine) -> Store:
     """
     # An identity cipher: connections are encrypted by default, and the
     # write tools create them the way production does.
-    return Store(catalog=il.Catalog.from_assets([ShopSource, FinanceSource]), encrypt=lambda b: b, decrypt=lambda b: b)
+    return Store(
+        catalog=il.Catalog.from_assets([ShopSource, FinanceSource, TokenSource]),
+        encrypt=lambda b: b,
+        decrypt=lambda b: b,
+    )
 
 
 @pytest.fixture

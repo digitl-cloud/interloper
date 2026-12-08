@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import timedelta
+from uuid import UUID
 
 from interloper.catalog import Catalog
 from sqlalchemy import Engine
@@ -14,7 +15,8 @@ from interloper_db.engine import engine_from_settings, get_engine
 from interloper_db.session import shared_session, transaction
 from interloper_db.settings import QuotaSettings
 from interloper_db.store.backfills import BackfillStore
-from interloper_db.store.components import ComponentStore, Hydrator
+from interloper_db.store.collection import Collection
+from interloper_db.store.components import ComponentStore
 from interloper_db.store.conversations import ConversationStore
 from interloper_db.store.events import EventStore
 from interloper_db.store.executions import ExecutionStore
@@ -33,12 +35,12 @@ from interloper_db.store.tokens import TokenStore
 class Store:
     """Framework-level persistence layer.
 
-    Bridges catalog definitions and database rows to hydrate and persist
+    Bridges catalog definitions and database rows to build and persist
     interloper components. The store owns the engine, the catalog and the
-    session policy; each entity is a facet reached through it —
+    session policy; each entity is a facet reached through it:
     ``store.components``, ``store.runs``, ``store.members`` and so on.
-    ``store.components.load`` hydrates a live component through the
-    :class:`~interloper_db.store.components.Hydrator`.
+    ``store.collection(org_id)`` builds live components of one organisation
+    through a :class:`~interloper_db.store.collection.Collection`.
 
     Attributes:
         profiles: Who a person is.
@@ -48,7 +50,7 @@ class Store:
         tokens: The secrets a user authenticates with: login sessions, personal and OAuth access tokens.
         oauth: The OAuth clients and the codes and refresh tokens they are granted.
         conversations: A member's conversations with the agent.
-        components: Component CRUD, hydration and catalog status, for every kind.
+        components: Component CRUD and catalog status, for every kind.
         relations: The vocabulary-checked edges between components.
         runs: Runs, their attempts and their completion.
         backfills: Batches of runs over a partition range.
@@ -74,7 +76,7 @@ class Store:
         """Initialize the store.
 
         Args:
-            catalog: Catalog instance. Required for hydration.
+            catalog: Catalog the stored components resolve and build against.
             engine: Database engine the store operates on. Defaults to the
                 already-initialized process engine.
             encrypt: Encrypts a serialised resource payload; ``None`` when
@@ -121,11 +123,11 @@ class Store:
             self.events,
             self.executions,
             lambda: self.components,
+            self.collection,
         )
         self.components = ComponentStore(
             self._engine,
             catalog,
-            Hydrator(self._engine, catalog, decrypt=decrypt, relations=self.relations),
             encrypt,
             decrypt,
             self.quotas,
@@ -163,8 +165,8 @@ class Store:
         defaults.
 
         Args:
-            catalog: Catalog for hydration. Defaults to the
-                settings-configured catalog.
+            catalog: Catalog the stored components resolve and build
+                against. Defaults to the settings-configured catalog.
             session_expiry: How long a login session stays valid, 30 days by default.
             access_token_expiry: How long an OAuth access token stays valid,
                 60 minutes by default.
@@ -200,6 +202,17 @@ class Store:
             app edits.
         """
         return self._served_from
+
+    def collection(self, org_id: UUID) -> Collection:
+        """Take a new collection over an organisation's components.
+
+        Args:
+            org_id: The organisation.
+
+        Returns:
+            A collection reading the organisation afresh, never shared between calls.
+        """
+        return Collection(self._engine, self._catalog, org_id, decrypt=self._decrypt)
 
     # -- Session policy --------------------------------------------------------
 

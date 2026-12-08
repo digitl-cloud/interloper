@@ -1060,6 +1060,25 @@ class TestFromInit:
         assert context.components[widget.id] is widget
         assert widget.bound("connection") is None
 
+    def test_a_field_the_class_does_not_declare_is_refused_naming_it_never_its_value(self) -> None:
+        spec = Spec(path=FakeComponent.classpath(), init={"text": "kept", "retired": "s3cret-value"})
+
+        with pytest.raises(ConfigError, match="FakeComponent declares no field or relation 'retired'") as raised:
+            spec.reconstruct()
+
+        assert "s3cret-value" not in str(raised.value)
+
+    def test_a_relation_the_class_does_not_declare_is_refused_naming_it(self) -> None:
+        context = SerializationContext()
+
+        with pytest.raises(ConfigError, match="Widget declares no field or relation 'mystery'"):
+            Widget.from_init({"connection": {"ref": "c1"}, "mystery": {"ref": "c2"}}, context)
+        assert context.components == {}
+
+    def test_construction_outside_a_spec_keeps_its_type_error(self) -> None:
+        with pytest.raises(TypeError, match=r"unexpected keyword argument.*retired"):
+            FakeComponent(retired="x")  # ty: ignore[unknown-argument]
+
 
 # -- Parent and bound ids ------------------------------------------------------
 

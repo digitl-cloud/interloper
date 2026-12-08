@@ -316,7 +316,7 @@ def test_config_snapshot_leaves_out_a_section_whose_package_cannot_be_imported(
     assert "smtp" not in {section.name for section in snapshot.sections}
 
 
-def test_config_snapshot_reports_hydrated_catalog_by_kind(fake_settings: ApiSettings) -> None:
+def test_config_snapshot_reports_the_loaded_catalog_by_kind(fake_settings: ApiSettings) -> None:
     catalog = Catalog(
         components={
             key: ComponentDefinition(kind=kind, key=key, path=f"tests:{key}", name=key)

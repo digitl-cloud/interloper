@@ -14,9 +14,9 @@ from fastapi.responses import JSONResponse
 from interloper.catalog import Catalog
 from interloper.errors import ConfigError
 from interloper_db import (
-    ComponentDriftError,
+    ComponentLoadError,
     ConflictError,
-    HydrationError,
+    DecryptionError,
     InUseError,
     NotFoundError,
     QuotaExceededError,
@@ -93,15 +93,15 @@ ORG_PREFIX = "/organisations/{org_id}"
 
 
 #: Framework errors that have an HTTP meaning, by the status each answers.
-#: Drift and an unhydratable record are 409s: the record stays broken until a
-#: user repoints, re-keys or rewrites it, so the reason is surfaced instead of
-#: an opaque 500. Anything absent here is a bug and stays a 500.
+#: A stored component this deployment can no longer build is a 409: the record
+#: stays broken until a user repoints, re-keys or rewrites it, so the reason is
+#: surfaced instead of an opaque 500. Anything absent here is a bug and stays a 500.
 _ERROR_STATUS: dict[type[Exception], int] = {
     ConfigError: 400,
     NotFoundError: 404,
     ConflictError: 409,
-    ComponentDriftError: 409,
-    HydrationError: 409,
+    ComponentLoadError: 409,
+    DecryptionError: 409,
 }
 
 

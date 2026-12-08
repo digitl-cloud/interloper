@@ -765,7 +765,7 @@ class Component(Serializable):
                 names a field holding owned components.
         """
         cls = type(self)
-        unknown = sorted(name for name in changes if name not in cls.model_fields and name not in cls.relations)
+        unknown = cls._undeclared_names(changes)
         if unknown:
             raise TypeError(f"{cls.__name__} has no field or relation named: {', '.join(unknown)}")
         owned = self._owned_by_field()
@@ -841,6 +841,9 @@ class Component(Serializable):
     def from_init(cls, init: dict[str, Any], context: SerializationContext) -> Self:
         """Build a component from a loaded init, holding its references back for the document to bind.
 
+        A name the class does not declare is refused first (see
+        `_refuse_undeclared_names`), before its references are held back.
+
         Args:
             init: Constructor keyword arguments, nested specs already built and
                 every ``{"ref": id}`` still a mapping.
@@ -850,9 +853,43 @@ class Component(Serializable):
         Returns:
             The component, its references not yet bound.
         """
+        cls._refuse_undeclared_names(init)
         instance = cls(**context.hold(init))
         context.add(instance)
         return instance
+
+    @classmethod
+    def _refuse_undeclared_names(cls, init: Mapping[str, Any]) -> None:
+        """Refuse a spec init naming a field or relation this class does not declare.
+
+        What the constructor refuses with a ``TypeError``, and what binding a
+        reference under an undeclared relation refuses with a ``KeyError``,
+        reading a spec refuses as a ``ConfigError``: a stored config naming
+        what its class has since dropped is a configuration that no longer
+        fits, and the message names the class and the names, never a value.
+
+        Args:
+            init: The init as the document carries it, references included.
+
+        Raises:
+            ConfigError: If a name is neither a field nor a declared relation.
+        """
+        undeclared = cls._undeclared_names(init)
+        if undeclared:
+            names = ", ".join(f"'{name}'" for name in undeclared)
+            raise ConfigError(f"{cls.__name__} declares no field or relation {names}")
+
+    @classmethod
+    def _undeclared_names(cls, names: Iterable[str]) -> list[str]:
+        """The names this class declares neither as a field nor as a relation.
+
+        Args:
+            names: The names a reconfiguration or a spec init gives.
+
+        Returns:
+            The undeclared names, sorted; empty when every name is declared.
+        """
+        return sorted(name for name in names if name not in cls.model_fields and name not in cls.relations)
 
     @classmethod
     def resolve_key(cls, key: str, catalog: Catalog | None = None) -> type[Self]:

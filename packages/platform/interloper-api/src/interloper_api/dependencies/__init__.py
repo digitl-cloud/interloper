@@ -1,9 +1,11 @@
 """Shared FastAPI dependencies: application state, identity, role gates, and the database session.
 
-Four concerns, one import surface. ``state`` holds what ``create_app``
+Five concerns, one import surface. ``state`` holds what ``create_app``
 installs once at startup; ``auth`` resolves the caller and the organisation
 the path names per request; ``rbac`` gates handlers on the caller's role there;
-``database`` shares one database session among a read request's store calls.
+``collection`` hands a request one collection of the organisation's
+components; ``database`` shares one database session among a read request's
+store calls.
 """
 
 from interloper_api.dependencies.auth import (
@@ -21,6 +23,7 @@ from interloper_api.dependencies.auth import (
     require_run,
     session_user,
 )
+from interloper_api.dependencies.collection import CollectionDep, get_collection
 from interloper_api.dependencies.database import share_read_session
 from interloper_api.dependencies.rbac import (
     AdminDep,
@@ -64,6 +67,7 @@ __all__ = [
     "CallerCredential",
     "CallerCredentialDep",
     "CatalogDep",
+    "CollectionDep",
     "CurrentUserDep",
     "EditorDep",
     "FeaturesDep",
@@ -85,6 +89,7 @@ __all__ = [
     "get_caller",
     "get_caller_credential",
     "get_catalog",
+    "get_collection",
     "get_features",
     "get_login",
     "get_login_provider",

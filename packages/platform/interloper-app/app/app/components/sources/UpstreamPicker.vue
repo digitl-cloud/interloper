@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * Pick the sources a source's assets, or one asset, read: all of them (`undefined`, following what is above:
+ * Pick the sources a source's assets, or one asset, read: all of them (`undefined`, automatic, reading what is above:
  * the organisation, or the asset's source), or only the ones ticked.
  */
 import type { ComponentRecord } from '~/types/component'
@@ -11,8 +11,8 @@ import { candidateIds, countCandidates, missesRequired, upstreamGroupLabel } fro
 const props = defineProps<{
     groups: UpstreamGroup[]
     /** The first tab's words: "All sources", "Same as its source". */
-    followLabel: string
-    followDescription: string
+    automaticLabel: string
+    automaticDescription: string
 }>()
 
 const selectedIds = defineModel<string[] | undefined>('selectedIds', { required: true })
@@ -28,19 +28,19 @@ watch(selectedIds, (ids) => {
 })
 
 const mode = computed({
-    get: () => (selectedIds.value === undefined ? 'follow' : 'only'),
+    get: () => (selectedIds.value === undefined ? 'automatic' : 'only'),
     set: (value: string) => {
-        selectedIds.value = value === 'follow' ? undefined : (selectedIds.value ?? lastPicks.value)
+        selectedIds.value = value === 'automatic' ? undefined : (selectedIds.value ?? lastPicks.value)
     },
 })
 
 const tabs = computed(() => [
-    { value: 'follow', label: props.followLabel },
+    { value: 'automatic', label: props.automaticLabel },
     { value: 'only', label: 'Only these' },
 ])
 
-const description = computed(() => mode.value === 'follow'
-    ? props.followDescription
+const description = computed(() => mode.value === 'automatic'
+    ? props.automaticDescription
     : 'Only the sources picked below. Sources added later are not read until you add them.')
 
 const candidates = computed(() => candidateIds(props.groups))

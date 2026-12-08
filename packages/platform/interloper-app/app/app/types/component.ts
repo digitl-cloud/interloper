@@ -5,7 +5,7 @@ import type { UsedByRef } from '~/utils/apiErrors'
  * Usability state of a persisted component in this deployment.
  *
  * Mirrors `interloper_db.store.components.ComponentStatus` on the backend, derived from
- * the same checks hydration gates on:
+ * the same checks loading gates on:
  *   - `ok`         — key resolves in the enabled catalog; live and runnable
  *   - `disabled`   — key exists in code but is not exposed by this deployment
  *   - `missing`    — key is gone from the code entirely; this is drift

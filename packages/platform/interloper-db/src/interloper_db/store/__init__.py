@@ -1,7 +1,7 @@
 """Store: framework-level persistence for interloper components.
 
 The store bridges the catalog (Python class definitions) and the database
-(user-provided instance data). It hydrates framework objects from DB rows and
+(user-provided instance data). It builds framework objects from DB rows and
 persists user choices back.
 
 Usage::
@@ -10,28 +10,28 @@ Usage::
 
     store = Store.from_settings(catalog)
 
-    source = store.components.load(source_id)
+    (source,) = store.collection(org_id).load(str(source_id))
     store.components.create(org_id, kind="connection", key="demo", ...)
 
 Each entity is a facet reached through the store, so a caller depends on the
 part it uses rather than on all of it:
 
-- ``store.profiles`` — who a person is
-- ``store.organisations`` — the tenants
-- ``store.members`` — who belongs to an organisation, with which role
-- ``store.invitations`` — memberships not yet accepted
-- ``store.tokens`` — the secrets proving it, login sessions, personal and OAuth access tokens
-- ``store.oauth`` — the OAuth clients and the codes and refresh tokens they are granted
-- ``store.conversations`` — a member's conversations with the agent
-- ``store.components`` — component CRUD, hydration and catalog status, for every kind
-- ``store.relations`` — the vocabulary-checked edges between components
-- ``store.runs`` — runs, their attempts and their completion
-- ``store.backfills`` — batches of runs over a partition range
-- ``store.events`` — what happened during a run
-- ``store.executions`` — each operation's verdict in a run, derived from its events
-- ``store.insights`` — health, outcomes, failures and coverage, one definition each
-- ``store.quotas`` — per-org limits and the enforcement gates
-- ``store.usage`` — the usage ledger and the counts it is reconciled against
+- ``store.profiles``: who a person is
+- ``store.organisations``: the tenants
+- ``store.members``: who belongs to an organisation, with which role
+- ``store.invitations``: memberships not yet accepted
+- ``store.tokens``: the secrets proving it, login sessions, personal and OAuth access tokens
+- ``store.oauth``: the OAuth clients and the codes and refresh tokens they are granted
+- ``store.conversations``: a member's conversations with the agent
+- ``store.components``: component CRUD and catalog status, for every kind
+- ``store.relations``: the vocabulary-checked edges between components
+- ``store.runs``: runs, their attempts and their completion
+- ``store.backfills``: batches of runs over a partition range
+- ``store.events``: what happened during a run
+- ``store.executions``: each operation's verdict in a run, derived from its events
+- ``store.insights``: health, outcomes, failures and coverage, one definition each
+- ``store.quotas``: per-org limits and the enforcement gates
+- ``store.usage``: the usage ledger and the counts it is reconciled against
 
 Every facet speaks the same verbs over its own rows — ``get``, ``list``,
 ``create``, ``update``, ``delete`` — plus the domain verbs a row genuinely has
@@ -52,6 +52,7 @@ an existing member) says so in its own docstring.
 from interloper_db.session import transaction
 from interloper_db.store.backfills import BackfillQuery, BackfillStore
 from interloper_db.store.base import Store
+from interloper_db.store.collection import Collection
 from interloper_db.store.components import ComponentQuery, ComponentReading, ComponentStore, DeleteImpact
 from interloper_db.store.conversations import ConversationStore
 from interloper_db.store.events import EventQuery, EventStore
@@ -71,6 +72,7 @@ from interloper_db.store.tokens import TokenStore
 __all__ = [
     "BackfillQuery",
     "BackfillStore",
+    "Collection",
     "ComponentQuery",
     "ComponentReading",
     "ComponentStore",

@@ -36,7 +36,7 @@ export function missesRequired(group: UpstreamGroup, ids: string[]): boolean {
     return group.required && !group.sources.some(source => ids.includes(source.id))
 }
 
-/** Whether the picks can be saved: following always can; picks need a candidate, and one in every required group. */
+/** Whether the picks can be saved: automatic always can; picks need a candidate, and one in every required group. */
 export function picksComplete(groups: UpstreamGroup[], ids: string[] | undefined): boolean {
     if (ids === undefined) return true
     return countCandidates(ids, candidateIds(groups)) > 0 && !groups.some(group => missesRequired(group, ids))

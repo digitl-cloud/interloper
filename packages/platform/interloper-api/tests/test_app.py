@@ -13,9 +13,9 @@ from interloper.catalog import Catalog
 from interloper.errors import CatalogKeyError, ConfigError
 from interloper_agent.settings import AgentSettings
 from interloper_db import (
-    ComponentDriftError,
+    ComponentLoadError,
     ConflictError,
-    HydrationError,
+    DecryptionError,
     InUseError,
     NotFoundError,
     Organisation,
@@ -238,19 +238,16 @@ class TestErrorHandlers:
         assert response.status_code == 404
         assert response.json() == {"detail": "Run 1 not found"}
 
-    def test_catalog_drift_is_a_409(self) -> None:
-        # A drifted component stays broken until the user resolves it, so it
-        # is a conflict rather than a server fault.
-        response = self._client(ComponentDriftError("source 'fb' drifted")).get("/probe")
+    @pytest.mark.parametrize(
+        "error", [ComponentLoadError("source 'fb' no longer loads"), DecryptionError("source 'fb' no longer loads")]
+    )
+    def test_a_component_that_no_longer_loads_is_a_409(self, error: Exception) -> None:
+        # Such a component stays broken until the user resolves it, so it is
+        # a conflict rather than a server fault.
+        response = self._client(error).get("/probe")
 
         assert response.status_code == 409
-        assert response.json() == {"detail": "source 'fb' drifted"}
-
-    def test_an_unreadable_record_is_a_409(self) -> None:
-        response = self._client(HydrationError("cannot decrypt payload")).get("/probe")
-
-        assert response.status_code == 409
-        assert response.json() == {"detail": "cannot decrypt payload"}
+        assert response.json() == {"detail": "source 'fb' no longer loads"}
 
     @pytest.mark.parametrize("error", [ConfigError("bad sort"), CatalogKeyError("bad sort")])
     def test_a_rejected_value_is_a_400(self, error: Exception) -> None:

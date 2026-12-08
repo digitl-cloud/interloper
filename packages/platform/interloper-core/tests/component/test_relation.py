@@ -43,6 +43,31 @@ class Finance(il.Source):
         orders: list[il.Asset] = il.Relation("asset", "*.orders", many=True, optional=True)
 
 
+class Ledger(il.Source):
+    """Source of debits and credits, and a balance over them."""
+
+    class Debits(il.Asset):
+        """One debit row."""
+
+    class Credits(il.Asset):
+        """One credit row."""
+
+    class Balance(il.Asset):
+        """The balance over the ledger's rows."""
+
+
+class Orders(il.Asset):
+    """An orders asset no source owns."""
+
+
+class Refunds(il.Asset):
+    """A refunds asset no source owns."""
+
+
+class Report(il.Asset):
+    """A report no source owns."""
+
+
 class TestComponentIdentity:
     def test_resolve_bare_key_uses_own_source(self) -> None:
         assert ComponentIdentity.resolve("orders", own_source_key="shop") == ComponentIdentity("shop", "orders")
@@ -253,20 +278,20 @@ class TestMatches:
         assert [member.id for member in relation.matches(owner, lazy)] == [shop_one.orders.id]
         assert lazy.loads == []
 
-    def test_fills_runs_once_per_distinct_identity(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_fills_runs_once_per_distinct_identity_a_declared_key_names(self, monkeypatch: pytest.MonkeyPatch) -> None:
         identities: list[ComponentIdentity] = []
-        fills = Relation.fills
+        fills = Relation._fills
 
         def counted(relation: Relation, owner: ComponentIdentity, identity: ComponentIdentity) -> bool:
             identities.append(identity)
             return fills(relation, owner, identity)
 
-        monkeypatch.setattr(Relation, "fills", counted)
-        collection = il.Collection(*(Shop() for _ in range(10)))
+        monkeypatch.setattr(Relation, "_fills", counted)
+        collection = il.Collection(*(Shop() for _ in range(10)), Crm())
         matched = Relation("asset", "*.orders", many=True).matches(Finance().revenue, collection)
 
-        assert len(matched) == 10
-        assert identities == [ComponentIdentity("shop", "orders"), ComponentIdentity("shop", "refunds")]
+        assert len(matched) == 11
+        assert identities == [ComponentIdentity("shop", "orders"), ComponentIdentity("crm", "orders")]
 
     def test_narrowing_reads_the_asset_then_its_source(self) -> None:
         shop_one, shop_two, crm, finance = Shop(), Shop(), Crm(), Finance()
@@ -289,15 +314,55 @@ class TestMatches:
         matched = Relation("asset", "*.costs", many=True).matches(finance_one.revenue, collection)
         assert [member.id for member in matched] == [finance_one.costs.id]
 
-    def test_fills_answers_from_identities_alone(self) -> None:
-        relation = Relation("asset", "orders")
-        owner = ComponentIdentity("shop", "revenue")
-        assert relation.fills(owner, ComponentIdentity("shop", "orders"))
-        assert not relation.fills(owner, ComponentIdentity("crm", "orders"))
-        assert not relation.fills(owner, ComponentIdentity("shop", "refunds"))
+    def test_a_qualified_key_naming_the_owners_own_source_matches_its_sibling_only(self) -> None:
+        shop_one, shop_two = Shop(), Shop()
+        matched = Relation("asset", "shop.orders").matches(shop_two.refunds, il.Collection(shop_one, shop_two))
+        assert [member.id for member in matched] == [shop_two.orders.id]
 
-    def test_a_relation_without_keys_fills_nothing(self) -> None:
-        assert not Relation("asset").fills(ComponentIdentity("shop", "revenue"), ComponentIdentity("shop", "orders"))
+    def test_a_wired_relation_matches_its_sibling_over_refs(self) -> None:
+        shop_one, shop_two = Shop(), Shop()
+        lazy = LazyCollection(shop_one, shop_two)
+        owner = lazy.get(shop_one.refunds.id)
+        assert owner is not None
+
+        matched = Relation("asset", "shop.orders").matches(owner, lazy)
+
+        assert [member.id for member in matched] == [shop_one.orders.id]
+        assert all(isinstance(member, il.ComponentRef) for member in matched)
+        assert lazy.loads == []
+
+    def test_a_relation_naming_a_sibling_and_another_source_matches_the_sibling_only(self) -> None:
+        shop, finance = Shop(), Finance()
+        relation = Relation("asset", ["costs", "shop.orders"], many=True)
+        matched = relation.matches(finance.revenue, il.Collection(shop, finance))
+        assert [member.id for member in matched] == [finance.costs.id]
+
+    def test_the_last_key_naming_a_sibling_wins(self) -> None:
+        ledger = Ledger()
+        matched = Relation("asset", ["debits", "credits"], many=True).matches(ledger.balance, il.Collection(ledger))
+        assert [member.id for member in matched] == [ledger.credits.id]
+
+    def test_the_wiring_reads_the_siblings_the_instance_holds(self) -> None:
+        ledger = Ledger(assets=[Ledger.Debits(), Ledger.Balance()])
+        relation = Relation("asset", ["debits", "ledger.credits"], many=True)
+        matched = relation.matches(ledger.balance, il.Collection(ledger, Ledger()))
+        assert [member.id for member in matched] == [ledger.debits.id]
+
+    def test_a_parentless_asset_is_never_wired(self) -> None:
+        orders, refunds, report = Orders(), Refunds(), Report()
+        relation = Relation("asset", ["orders", "refunds"], many=True)
+        matched = relation.matches(report, il.Collection(orders, refunds, report))
+        assert [member.id for member in matched] == [orders.id, refunds.id]
+
+    def test_sibling_key_is_the_last_key_naming_another_asset_of_the_owners_source(self) -> None:
+        owner = ComponentIdentity("ledger", "balance")
+        siblings = {"debits", "credits", "balance"}
+        assert Relation("asset", ["debits", "ledger.credits"]).sibling_key(owner, siblings) == "credits"
+        assert Relation("asset", ["credits", "*.debits"]).sibling_key(owner, siblings) == "credits"
+        assert Relation("asset", ["balance", "shop.orders"]).sibling_key(owner, siblings) is None
+        assert Relation("asset", "refunds").sibling_key(owner, siblings) is None
+        assert Relation("source", "debits").sibling_key(owner, siblings) is None
+        assert Relation("asset", "debits").sibling_key(ComponentIdentity(None, "balance"), {"debits"}) is None
 
 
 class TestUpstreamSourceRelation:

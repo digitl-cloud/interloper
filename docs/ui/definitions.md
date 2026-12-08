@@ -154,8 +154,9 @@ and `last_renewal_error`, hooks show `last_fired_at` and `last_error`. Propertie
 
 Persisted components reference catalog keys. When a key no longer resolves, because the class
 was renamed or removed (`missing`) or is not enabled in this deployment's catalog (`disabled`),
-the component is shown with a drift status instead of failing to load, and the Sources page
-offers a confirmed cleanup. See `interloper_db.ComponentDriftError` in [Errors](../reference/errors.md).
+the component is shown with a drift status, and the Sources page offers a confirmed cleanup.
+A read that has to build it fails with `interloper_db.ComponentLoadError`, a 409 naming it; see
+[Errors](../reference/errors.md).
 
 ## What a package author gets
 

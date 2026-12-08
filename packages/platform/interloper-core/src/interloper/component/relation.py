@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Container, Iterable
 from types import UnionType
 from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Union, get_args, get_origin, overload
 
@@ -373,19 +373,26 @@ class Relation(BaseModel):
     def matches(self, owner: Component | ComponentRef, collection: Collection) -> list[Component | ComponentRef]:
         """The members of a collection this relation reads for an owner asset, the one automatic rule.
 
-        A member matches when it is an asset other than the owner that `fills`
+        A member matches when it is an asset other than the owner that `_fills`
         the relation; a `local` relation keeps only the owner's siblings (the
         assets sharing its parent), since a bare key names an asset of the
-        owner's own source instance. The owner's upstream sources narrow the
-        rest: its own `UPSTREAM` binding, else its parent's, keeps only the
-        assets of those sources, and never drops a sibling; with neither
-        binding, every other match stands. Enabled or not, members match; how
-        many of the matches a relation may hold is the caller's to judge.
+        owner's own source instance. A relation wired to a sibling
+        (`sibling_key`, over the siblings this instance holds that fill the
+        relation) reads that sibling alone. `Source` wires from its class's
+        declared assets instead, so the two agree whenever the sibling the
+        class wires to is held; under a child selection leaving it out, only
+        this rule wires. The owner's upstream sources narrow the rest: its own
+        `UPSTREAM` binding, else its parent's, keeps only the assets of those
+        sources, and never drops a sibling; with neither binding, every other
+        match stands. Enabled or not, members match; how many of the matches a
+        relation may hold is the caller's to judge.
 
         Members are read as they are, refs included, so matching builds
-        nothing, and `fills` runs once per distinct identity of the
-        collection's assets (see `Collection.assets_by_identity`); the members
-        kept are then put back in collection order.
+        nothing. The collection's assets are first kept by key: only an
+        identity whose key one of the declared keys names can fill the
+        relation, and `_fills` is asked once for each such distinct identity
+        (see `Collection.assets_by_identity`); the members kept are then put
+        back in collection order.
 
         Args:
             owner: The asset declaring this relation, built or a ref.
@@ -403,24 +410,61 @@ class Relation(BaseModel):
             narrowing = collection.bound_ids(owner.parent_id, UPSTREAM)
         readable = set(narrowing)
         local, owner_identity = self.local, owner.identity
+        named = {ComponentIdentity.resolve(declared, own_source_key=None).key for declared in self.keys}
         matched: dict[int, Component | ComponentRef] = {}
+        siblings: dict[str, Component | ComponentRef] = {}
         for identity, members in collection.assets_by_identity().items():
-            if not self.fills(owner_identity, identity):
+            if identity.key not in named or not self._fills(owner_identity, identity):
                 continue
             for position, member in members:
                 if member.id == owner.id:
                     continue
-                sibling = member.parent_id == owner.parent_id
-                if sibling or (not local and (not readable or member.parent_id in readable)):
+                if member.parent_id == owner.parent_id:
+                    siblings[member.key] = matched[position] = member
+                elif not local and (not readable or member.parent_id in readable):
                     matched[position] = member
+        # A wired sibling fills the relation, so the siblings that fill it are all the wiring needs to see.
+        wired = self.sibling_key(owner_identity, siblings)
+        if wired is not None:
+            return [siblings[wired]]
         return [matched[position] for position in sorted(matched)]
 
-    def fills(self, owner: ComponentIdentity, identity: ComponentIdentity) -> bool:
+    def sibling_key(self, owner: ComponentIdentity, siblings: Container[str]) -> str | None:
+        """The key of the sibling this relation is wired to inside its owner's source, the one rule for that wiring.
+
+        A declared key wires the relation when it resolves to the owner's own
+        source and to another of its assets; when several do, the last one
+        wins. A key reaching another source, or a wildcard, wires nothing: a
+        pool decides what fills it (`matches`). A component with no source
+        has nothing to be wired to.
+
+        Args:
+            owner: The identity of the asset declaring this relation.
+            siblings: The keys of the owner's siblings to wire among: every
+                asset of its source (`SourceDefinition.siblings_among`), or
+                only the siblings that fill the relation, as `matches` passes
+                them, which wires the same, since a wired sibling fills it. The
+                owner's own key among them is never wired to.
+
+        Returns:
+            The sibling's key, ``None`` when the relation is wired to none.
+        """
+        if owner.source_key is None or "asset" not in self.kinds:
+            return None
+        wired = None
+        for declared in self.keys:
+            expected = ComponentIdentity.resolve(declared, own_source_key=owner.source_key)
+            if expected.source_key == owner.source_key and expected.key != owner.key and expected.key in siblings:
+                wired = expected.key
+        return wired
+
+    def _fills(self, owner: ComponentIdentity, identity: ComponentIdentity) -> bool:
         """Whether an asset of this identity fills this relation for an owner asset, siblings aside.
 
-        The half of `matches` that identities alone decide, which `matches`
-        asks once per distinct identity; siblings and upstream sources are
-        its other half.
+        The half of `matches` that identities alone decide. `matches` keeps
+        the collection's identities by key first, so it asks this at most
+        once per distinct identity, and only for one whose key a declared key
+        names; the sibling wiring and the upstream sources are its other half.
 
         Args:
             owner: The identity of the asset declaring this relation.

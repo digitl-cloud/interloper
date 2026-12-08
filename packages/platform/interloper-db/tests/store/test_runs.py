@@ -8,19 +8,20 @@ from __future__ import annotations
 
 import datetime as dt
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any, ClassVar
 from uuid import UUID, uuid4
 
 import interloper as il
 import pytest
 from interloper import runner
-from interloper.errors import ConfigError, PartitionError
+from interloper.errors import ConfigError, DAGError, PartitionError
 from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, col, select
 
-from interloper_db import ConflictError, NotFoundError
+from interloper_db import ComponentLoadError, ConflictError, NotFoundError
 from interloper_db import engine as engine_module
 from interloper_db.crypto import hash_token
 from interloper_db.models import (
@@ -38,7 +39,7 @@ from interloper_db.models import (
     table_of,
 )
 from interloper_db.settings import QuotaSettings
-from interloper_db.store import EventQuery, PageQuery, RunQuery, Store
+from interloper_db.store import Collection, EventQuery, PageQuery, RunQuery, Store
 from interloper_db.store.quotas import METRIC_SUCCESSFUL_RUNS, UsageLedger
 from interloper_db.store.runs import partition_key_range, partition_keys_overlapping
 
@@ -104,6 +105,118 @@ class EntitySource(il.Source):
         return []
 
 
+class ShopConnection(il.Connection):
+    """Connection the shop source binds."""
+
+
+class Warehouse(il.MemoryDestination):
+    """Destination the test sources write to."""
+
+
+class Shop(il.Source):
+    """Upstream source: a bound connection and one asset other sources read."""
+
+    connection: ShopConnection
+
+    class Orders(il.Asset):
+        """The asset the finance source reads by qualified key."""
+
+        back = il.Relation("asset", "finance.revenue", optional=True)
+
+        def data(self, context: il.ExecutionContext) -> list[dict]:  # pragma: no cover
+            return []
+
+
+class Finance(il.Source):
+    """Downstream source whose assets both read ``shop.orders`` through an automatic relation."""
+
+    class Revenue(il.Asset):
+        """Asset with a cross-source upstream."""
+
+        orders = il.Relation("asset", "shop.orders")
+
+        def data(self, context: il.ExecutionContext, orders: il.Upstream) -> list[dict]:  # pragma: no cover
+            return []
+
+    class Cogs(il.Asset):
+        """A second asset reading the same cross-source upstream as ``Revenue``."""
+
+        orders = il.Relation("asset", "shop.orders")
+
+        def data(self, context: il.ExecutionContext, orders: il.Upstream) -> list[dict]:  # pragma: no cover
+            return []
+
+
+class CampaignsA(il.Source):
+    """First provider of a ``campaigns`` asset."""
+
+    class Campaigns(il.Asset):
+        """Campaigns."""
+
+        def data(self, context: il.ExecutionContext) -> list[dict]:  # pragma: no cover
+            return []
+
+
+class CampaignsB(il.Source):
+    """Second provider of a ``campaigns`` asset."""
+
+    class Campaigns(il.Asset):
+        """Campaigns."""
+
+        def data(self, context: il.ExecutionContext) -> list[dict]:  # pragma: no cover
+            return []
+
+
+class Rollup(il.Source):
+    """Source whose ``totals`` reads every source's ``campaigns``."""
+
+    class Totals(il.Asset):
+        """Totals over campaigns."""
+
+        campaigns: list[il.Asset] = il.Relation("asset", "*.campaigns", many=True, optional=True)
+
+        def data(self, context: il.ExecutionContext) -> list[dict]:  # pragma: no cover
+            return []
+
+
+class InstanceSource(il.Source):
+    """Discriminated source, so two of its instances coexist in one organisation."""
+
+    account_id: str = il.InputField(default="", discriminator=True)
+
+    class Rows(il.Asset):
+        """Root asset of the instance."""
+
+        def data(self, context: il.ExecutionContext) -> list[dict]:  # pragma: no cover
+            return []
+
+
+class SingleReader(il.Asset):
+    """Parentless asset reading one ``instance_source.rows`` through a single-valued relation."""
+
+    rows = il.Relation("asset", "instance_source.rows")
+
+    def data(self, context: il.ExecutionContext, rows: il.Upstream) -> list[dict]:  # pragma: no cover
+        return []
+
+
+_CATALOG = il.Catalog.from_assets(
+    [
+        DemoSource,
+        EntitySource,
+        ShopConnection,
+        Warehouse,
+        Shop,
+        Finance,
+        CampaignsA,
+        CampaignsB,
+        Rollup,
+        InstanceSource,
+        SingleReader,
+    ]
+)
+
+
 @pytest.fixture
 def store() -> Iterator[Store]:
     """A store wired to a fresh in-memory SQLite database.
@@ -124,7 +237,7 @@ def store() -> Iterator[Store]:
     for model in (Backfill, Component, ComponentRelation, Run, RunToken, Event, Execution, Quota, Usage):
         table_of(model).create(engine)
     try:
-        yield Store(catalog=il.Catalog.from_assets([DemoSource, EntitySource]), engine=engine)
+        yield Store(catalog=_CATALOG, engine=engine)
     finally:
         engine.dispose()
         engine_module._engine = None
@@ -148,6 +261,19 @@ def _backfill(store: Store, *, days: int = 4, concurrency: int = 2) -> Backfill:
         end_key=f"2026-01-{days:02d}",
         concurrency=concurrency,
     )
+
+
+def _child(source: Component, key: str) -> Component:
+    """Pick one child row of a source row by asset key.
+
+    Args:
+        source: The source row whose children are searched.
+        key: The child asset's key.
+
+    Returns:
+        The matching child row.
+    """
+    return next(child for child in source.children if child.key == key)
 
 
 def _component(store: Store, kind: str, key: str | None = None, name: str | None = None) -> UUID:
@@ -1211,6 +1337,58 @@ def _drain(store: Store) -> list[UUID]:
 class TestSpec:
     """What a run executes, built from its row whenever it is asked for."""
 
+    @pytest.fixture
+    def spec_org(self, store: Store) -> SimpleNamespace:
+        """An organisation where ``finance`` reads the shop's orders, and the shop reads further.
+
+        The shop binds a connection, a destination and an upstream source,
+        a second ``finance``, which binds a destination of its own.
+
+        Args:
+            store: The store the rows are created in.
+
+        Returns:
+            The rows: ``finance``, the shop, its connection, its destination,
+            its upstream source and that source's destination.
+        """
+        warehouse, archive = (store.components.create(_ORG_ID, kind="destination", key="warehouse") for _ in range(2))
+        other_finance = store.components.create(
+            _ORG_ID, kind="source", key="finance", config={"dataset": "other"}, relations={"destinations": [archive.id]}
+        )
+        shop_connection = store.components.create(_ORG_ID, kind="connection", key="shop_connection", config={})
+        shop = store.components.create(
+            _ORG_ID,
+            kind="source",
+            key="shop",
+            relations={"connection": [shop_connection.id], "destinations": [warehouse.id]},
+        )
+        store.relations.add(shop.id, relation=il.UPSTREAM, to_id=other_finance.id)
+        return SimpleNamespace(
+            finance=store.components.create(_ORG_ID, kind="source", key="finance"),
+            shop=shop,
+            shop_connection=shop_connection,
+            warehouse=warehouse,
+            other_finance=other_finance,
+            archive=archive,
+        )
+
+    @classmethod
+    def _ids(cls, document: object) -> set[str]:
+        """Every component id a serialized document carries, written in full or referenced.
+
+        Args:
+            document: The document, or any value inside it.
+
+        Returns:
+            The values of every ``id`` and ``ref`` entry, at any depth.
+        """
+        if isinstance(document, dict):
+            own = {document[name] for name in ("id", "ref") if isinstance(document.get(name), str)}
+            return own.union(*(cls._ids(value) for value in document.values()))
+        if isinstance(document, list):
+            return set().union(*(cls._ids(value) for value in document))
+        return set()
+
     def test_it_is_the_targets_dag_with_the_runs_partition_and_event_metadata(self, store: Store) -> None:
         source = store.components.create(_ORG_ID, kind="source", key="demo_source")
         run = store.runs.create(_ORG_ID, component_id=source.id, partition_key="2026-10-25")
@@ -1238,6 +1416,33 @@ class TestSpec:
         assert spec is not None
         disabled = {operation.id for operation in il.DAG.from_spec(spec.dag).operations if not operation.enabled}
         assert disabled == {str(asset_id)}
+
+    def test_a_failed_scope_retry_binds_no_automatic_upstream_of_what_it_disabled(
+        self, store: Store, spec_org: SimpleNamespace
+    ) -> None:
+        revenue, cogs = (str(_child(spec_org.finance, key).id) for key in ("revenue", "cogs"))
+        orders = str(_child(spec_org.shop, "orders").id)
+        first = store.runs.create(_ORG_ID, component_id=spec_org.finance.id)
+        with Session(store.engine) as session:
+            session.add(
+                Execution(run_id=first.id, component_id=UUID(revenue), org_id=_ORG_ID, status="success", attempts=1)
+            )
+            session.commit()
+        store.runs.fail(first.id, "boom")
+        retry = store.runs.retry(first.id, scope="failed")
+
+        spec = store.runs.spec(retry.id)
+
+        assert spec is not None
+        dag = il.DAG.from_spec(spec.dag, catalog=_CATALOG)
+        operations = {operation.id: operation for operation in dag.operations}
+        assert set(operations) == {revenue, cogs, orders}
+        assert {operation_id for operation_id, operation in operations.items() if not operation.enabled} == {
+            revenue,
+            orders,
+        }
+        assert operations[revenue].bound_ids("orders") == []
+        assert operations[cogs].bound_ids("orders") == [orders]
 
     def test_a_backfill_observes_snapshots_only_in_its_newest_partition(self, store: Store) -> None:
         source = store.components.create(_ORG_ID, kind="source", key="entity_source")
@@ -1303,7 +1508,7 @@ class TestSpec:
         self, store: Store, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         run = store.runs.create(_ORG_ID, component_id=_component(store, kind="job"))
-        monkeypatch.setattr(store.components, "load", lambda component_id: il.MemoryDestination())
+        monkeypatch.setattr(Collection, "load", lambda self, *component_ids: [il.MemoryDestination()])
 
         with pytest.raises(TypeError, match="declares no workload"):
             store.runs.spec(run.id)
@@ -1314,6 +1519,69 @@ class TestSpec:
 
         with pytest.raises(PartitionError, match="not valid for every operation"):
             store.runs.spec(run.id)
+
+    def test_a_single_valued_relation_matching_several_assets_cannot_be_built(self, store: Store) -> None:
+        for account in ("a", "b"):
+            store.components.create(_ORG_ID, kind="source", key="instance_source", config={"account_id": account})
+        reader = store.components.create(_ORG_ID, kind="asset", key="single_reader")
+        run = store.runs.create(_ORG_ID, component_id=reader.id)
+
+        with pytest.raises(DAGError, match="bind 'rows' explicitly"):
+            store.runs.spec(run.id)
+
+    def test_a_drifted_asset_under_a_wildcard_is_not_matched_and_the_run_composes(self, store: Store) -> None:
+        provider_a, provider_b, rollup = (
+            store.components.create(_ORG_ID, kind="source", key=key) for key in ("campaigns_a", "campaigns_b", "rollup")
+        )
+        run = store.runs.create(_ORG_ID, component_id=rollup.id)
+        reader = Store(catalog=il.Catalog.from_assets([CampaignsA, Rollup]), engine=store.engine)
+
+        spec = reader.runs.spec(run.id)
+
+        assert spec is not None
+        written = self._ids(spec.dag.model_dump(mode="json"))
+        assert str(_child(provider_a, "campaigns").id) in written
+        assert written.isdisjoint({str(provider_b.id), str(_child(provider_b, "campaigns").id)})
+
+    def test_a_spec_writes_one_level_of_upstreams_and_their_sources_in_full(
+        self, store: Store, spec_org: SimpleNamespace
+    ) -> None:
+        run = store.runs.create(_ORG_ID, component_id=spec_org.finance.id)
+
+        spec = store.runs.spec(run.id)
+
+        assert spec is not None
+        orders = str(_child(spec_org.shop, "orders").id)
+        dag = il.DAG.from_spec(spec.dag, catalog=_CATALOG)
+        assert {operation.id for operation in dag.operations if not operation.enabled} == {orders}
+        assert self._ids(spec.dag.model_dump(mode="json")) == {
+            str(spec_org.finance.id),
+            str(_child(spec_org.finance, "revenue").id),
+            str(_child(spec_org.finance, "cogs").id),
+            str(spec_org.shop.id),
+            orders,
+            str(spec_org.shop_connection.id),
+            str(spec_org.warehouse.id),
+            str(spec_org.other_finance.id),
+        }
+
+    def test_a_drift_beyond_what_the_spec_writes_does_not_fail_it(
+        self, store: Store, spec_org: SimpleNamespace
+    ) -> None:
+        run = store.runs.create(_ORG_ID, component_id=spec_org.finance.id)
+        with Session(store.engine) as session:
+            archive = session.get(Component, spec_org.archive.id)
+            assert archive is not None
+            archive.key = "retired_destination"
+            session.add(archive)
+            session.commit()
+
+        spec = store.runs.spec(run.id)
+
+        assert spec is not None
+        assert str(spec_org.other_finance.id) in self._ids(spec.dag.model_dump(mode="json"))
+        with pytest.raises(ComponentLoadError, match=rf"Destination 'retired_destination' \({spec_org.archive.id}\)"):
+            store.collection(_ORG_ID).load(str(spec_org.archive.id))
 
 
 class TestRunToken:

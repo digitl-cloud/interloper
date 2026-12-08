@@ -19,7 +19,7 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from interloper.dag import DAGSpec
-from interloper.errors import ConfigError, PartitionError
+from interloper.errors import ConfigError, DAGError, PartitionError
 from interloper.runner.spec import RunSpec
 from interloper_db import (
     ConflictError,
@@ -804,6 +804,7 @@ def test_a_run_no_longer_live_is_not_served(store: FakeStore, status: str) -> No
     [
         (NotFoundError("Run targets a component that was deleted"), None),
         (PartitionError("The run's window is not valid for every operation"), None),
+        (DAGError("relation 'rows' of asset 'single_reader' matches 2 assets"), None),
         (None, None),
     ],
 )

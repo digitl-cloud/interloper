@@ -162,7 +162,7 @@ export const useComponentsStore = defineStore('components', () => {
 
     async function _fetchRelations(): Promise<boolean> {
         try {
-            // One request: followed edges are derived per read, so each page would pay for all of them.
+            // One request: automatic edges are derived per read, so each page would pay for all of them.
             relations.value = (await apiFetch<Page<Relation>>('/relations')).items
             return true
         }
@@ -279,7 +279,7 @@ export const useComponentsStore = defineStore('components', () => {
         return index.value.get(id)
     }
 
-    /** A component's upstream sources, from the rows its record carries; empty when it follows the organisation. */
+    /** A component's upstream sources, from the rows its record carries; empty when it is automatic. */
     function upstreamSources(id: string): string[] {
         const record = byId(id)
         return record ? relationIds(record, UPSTREAM) : []
@@ -371,7 +371,7 @@ export const useComponentsStore = defineStore('components', () => {
 
     /**
      * Refetch the held relations, once per burst of messages. An asset's
-     * upstream edges follow the organisation, or the sources it or its source
+     * upstream edges are automatic, or the sources it or its source
      * binds as upstream sources, so a component added or removed, an upstream
      * binding written, or upstream sources changed, changes edges no relation
      * message carries.
