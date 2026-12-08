@@ -11,6 +11,7 @@ from interloper.errors import SpecError
 from interloper.normalizer import Normalizer
 from interloper.serializable import Serializable, SerializationContext, Spec
 from interloper.source import Source
+from tests.conftest import LazyCollection
 
 # -- Fixtures ------------------------------------------------------------------
 
@@ -50,12 +51,32 @@ class RefWidget(il.Source):
     connection: RefConn
 
 
+class OptionsWidget(il.Source):
+    """Source with a plain mapping field, which no component is ever built from."""
+
+    options: dict[str, Any] | None = None
+
+
 class OwningSource(il.Source):
     """Source with one asset, for the ownership rules of the serialization context."""
 
     @il.asset
     def rows(self) -> list[dict[str, Any]]:
         return []
+
+
+class ReadingSource(il.Source):
+    """Source with a connection whose asset reads another source's rows, for what writing a spec builds."""
+
+    connection: RefConn = il.Relation()
+
+    class Report(il.Asset):
+        """Reads the rows `OwningSource` owns."""
+
+        rows: il.Asset | None = il.Relation("asset", "owning_source.rows", optional=True)
+
+        def data(self, rows: il.Upstream) -> Any:  # pragma: no cover
+            return []
 
 
 # -- The Spec envelope ---------------------------------------------------------
@@ -165,30 +186,41 @@ class TestStrictInit:
 
 
 class TestReferences:
-    """``{"ref": id}`` values are bound after construction, from the document or from *resolve*."""
+    """``{"ref": id}`` values are bound after construction, from the document or from its collection."""
 
     def test_a_reference_binds_the_instance_the_document_already_built(self):
         widget = RefWidget(connection=RefConn())
         rebuilt = RefWidget.from_spec(widget.to_spec())
         assert rebuilt.connection.id == widget.connection.id
 
-    def test_an_unresolved_reference_without_resolve_is_a_spec_error(self):
+    def test_an_unresolved_reference_without_a_collection_is_a_spec_error(self):
         spec = Spec(path=RefWidget.classpath(), init={"connection": {"ref": "nope"}})
         with pytest.raises(SpecError, match="unresolved reference 'nope'"):
             spec.reconstruct()
 
-    def test_a_resolve_callable_supplies_a_missing_reference(self):
+    def test_a_collection_supplies_a_missing_reference(self):
         connection = RefConn()
         spec = Spec(path=RefWidget.classpath(), init={"connection": {"ref": connection.id}})
-        widget = RefWidget.from_spec(spec, resolve={connection.id: connection}.__getitem__)
+        widget = RefWidget.from_spec(spec, collection=il.Collection(connection))
         assert widget.connection is connection
 
-    def test_a_resolve_callable_reaches_from_spec_file(self, tmp_path):
+    def test_a_collection_reaches_from_spec_file(self, tmp_path):
         connection = RefConn()
         file = tmp_path / "widget.yaml"
         file.write_text(f"path: {RefWidget.classpath()}\ninit:\n  connection:\n    ref: {connection.id}\n")
-        widget = RefWidget.from_spec_file(file, resolve={connection.id: connection}.__getitem__)
+        widget = RefWidget.from_spec_file(file, collection=il.Collection(connection))
         assert widget.connection is connection
+
+    def test_a_reference_answered_by_a_ref_stays_unbuilt_until_read(self):
+        connection = RefConn()
+        lazy = LazyCollection(connection)
+        spec = Spec(path=RefWidget.classpath(), init={"connection": {"ref": connection.id}})
+
+        widget = RefWidget.from_spec(spec, collection=lazy)
+
+        assert lazy.loads == []
+        assert widget.connection is connection
+        assert lazy.loads == [(connection.id,)]
 
 
 class TestSerializationContext:
@@ -219,7 +251,7 @@ class TestSerializationContext:
                 "destinations": [inline.to_spec().model_dump(exclude_none=True), {"ref": referenced.id}],
             },
         )
-        widget = RefWidget.from_spec(spec, resolve={referenced.id: referenced}.__getitem__)
+        widget = RefWidget.from_spec(spec, collection=il.Collection(referenced))
         assert [d.id for d in widget.destinations] == [inline.id, referenced.id]
 
     def test_a_parentless_target_is_written_once_then_referenced(self):
@@ -246,12 +278,59 @@ class TestSerializationContext:
         assert SerializationContext([copy]).carried([original]) == [copy]
         assert SerializationContext([il.MemoryDestination()]).carried([original]) == []
 
+    def test_writing_a_spec_builds_only_what_it_writes_in_full(self):
+        connection, other = RefConn(), OwningSource()
+        rows = other.assets[0]
+        lazy = LazyCollection(connection, other)
+        connection_ref, rows_ref = lazy.get(connection.id), lazy.get(rows.id)
+        assert isinstance(connection_ref, il.ComponentRef) and isinstance(rows_ref, il.ComponentRef)
+        source = ReadingSource()
+        source.bind("connection", connection_ref)
+        source.assets[0].bind("rows", rows_ref)
+
+        init = source.to_spec().init or {}
+
+        assert lazy.loads == [(connection.id,)]
+        assert init["connection"]["path"] == RefConn.classpath()
+        assert init["connection"]["id"] == connection.id
+        assert init["assets"]["report"]["rows"] == Spec.reference(rows.id)
+
+    def test_inlines_answers_a_ref_from_its_ids(self):
+        destination, other = il.MemoryDestination(), OwningSource()
+        lazy = LazyCollection(destination, other)
+        destination_ref, rows_ref = lazy.get(destination.id), lazy.get(other.assets[0].id)
+        assert isinstance(destination_ref, il.ComponentRef) and isinstance(rows_ref, il.ComponentRef)
+        context = SerializationContext()
+
+        assert context.inlines(destination_ref)
+        assert not context.inlines(rows_ref)
+        context.add(destination)
+        assert not context.inlines(destination_ref)
+        assert lazy.loads == []
+
+    def test_a_ref_two_roots_share_is_loaded_once_written_in_full_once_then_referenced(self):
+        destination = il.MemoryDestination()
+        lazy = LazyCollection(destination)
+        destination_ref = lazy.get(destination.id)
+        assert isinstance(destination_ref, il.ComponentRef)
+        first, second = OwningSource(), OwningSource()
+        first.bind("destinations", destination_ref)
+        second.bind("destinations", destination_ref)
+        context = SerializationContext()
+
+        first_init = first.to_spec(context=context).init or {}
+        second_init = second.to_spec(context=context).init or {}
+
+        assert lazy.loads == [(destination.id,)]
+        [written] = first_init["destinations"]
+        assert (written["path"], written["id"]) == (destination.path(), destination.id)
+        assert second_init["destinations"] == [Spec.reference(destination.id)]
+
     def test_a_pinned_init_that_built_no_component_is_a_spec_error(self):
         spec = Spec(
-            path=RefWidget.classpath(),
+            path=OptionsWidget.classpath(),
             init={
-                "connection": RefConn().to_spec().model_dump(exclude_none=True),
-                "assets": {"nope": {"orders": {"ref": "o"}}},
+                "options": {"nested": {"orders": {"ref": "o"}}},
             },
         )
         with pytest.raises(SpecError, match=r"no component was built for .* under 'orders'"):

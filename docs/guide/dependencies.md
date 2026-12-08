@@ -156,10 +156,10 @@ Wiring is always an instance bound to a relation, never an id. It happens in thr
 - **At construction**, for siblings: `Source.sibling_bindings()` says which of an asset's
   relations resolve inside the source, and the source binds them to the instances it just built,
   right after building them.
-- **In the DAG**, for everything a bare key cannot reach: a qualified or wildcard key is matched
-  against the DAG's other assets. A `many` relation binds every candidate, a single-valued one
-  the only candidate there is. Several candidates for a single-valued relation raise `DAGError`
-  and ask to be bound by hand.
+- **In the DAG**, for the automatic relations a bare key cannot reach: a qualified or wildcard key
+  is matched against the DAG's other assets, then against the collection it is given. A `many`
+  relation binds every candidate, a single-valued one the only candidate there is. Several
+  candidates for a single-valued relation raise `DAGError` and ask to be bound by hand.
 - **By hand**, at any point:
 
 ```py
@@ -176,13 +176,16 @@ fin.revenue.unbind("orders", shop.orders)   # refused if it would empty a non-op
 ```
 
 Binding goes through `bind()` everywhere, so an explicit binding is never overwritten by the
-DAG, and a hydrated one is never overwritten by construction.
+DAG, and one loaded from storage is never overwritten by construction.
 
-A binding is a curation; a relation left unbound follows every asset it matches. In the platform
-the pool is the organisation rather than the DAG: a stored binding narrows a relation to exactly
-what it names, and an upstream relation with none reads every matching asset of the organisation,
-accounts added later included, whether the run materializes them or only reads them. Nothing is
-written for it; removing a relation's last binding returns it to following them all.
+A binding is a curation; a relation left unbound is automatic: it reads every asset it matches.
+The DAG matches its own nodes first, then the collection it is given, if any
+(`il.DAG(fin, collection=il.Collection(shop))`): a node the collection also holds counts once, and
+a match the DAG does not hold as a node joins it read-only. In the platform the pool is the
+organisation: a stored binding narrows a relation to exactly what it names, and an automatic
+relation reads every matching asset of the organisation, accounts added later included, whether
+the run materializes them or only reads them. Nothing is written for it; removing a relation's
+last binding makes it automatic again.
 
 To narrow a whole source without binding every relation, bind its upstream sources. Every source
 and asset whose relations read another source's assets carries a relation named `upstream`,
@@ -235,7 +238,7 @@ Reads emit `dest_read_*` events and an `interloper.destination.read` span.
 | Rule | Error |
 |------|-------|
 | Every operation id is unique | `DAGError` |
-| A single-valued relation matches at most one asset in the DAG | `DAGError` |
+| A single-valued relation matches at most one asset in the DAG or its collection | `DAGError` |
 | Every `data()` parameter is fillable (`context`, `source`, a component class or `il.Upstream`) | `TypeError`, at class creation |
 | A non-optional relation is bound, unless it can fill itself | `ConfigError` |
 | A bound target is one its relation accepts | `ConfigError` |

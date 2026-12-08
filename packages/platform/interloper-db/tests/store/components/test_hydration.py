@@ -595,11 +595,9 @@ class TestUpstreamSources:
 
         rollup = store.components.load(rollup_org.rollup.id)
 
-        assert [source.id for source in _asset(rollup, "totals").upstream_sources() or []] == [
-            str(rollup_org.provider_a.id)
-        ]
         campaigns, upstream = _asset(rollup, "totals").bound("campaigns"), rollup.bound(il.UPSTREAM)
         assert isinstance(campaigns, list) and isinstance(upstream, list)
+        assert [source.id for source in upstream] == [str(rollup_org.provider_a.id)]
         assert campaigns[0].parent is upstream[0]
 
     def test_a_parentless_assets_own_upstream_sources_narrow_what_it_follows(

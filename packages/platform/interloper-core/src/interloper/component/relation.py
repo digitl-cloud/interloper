@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Hashable, Iterable, Mapping
+from collections.abc import Iterable
 from types import UnionType
-from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, TypeVar, Union, get_args, get_origin, overload
+from typing import TYPE_CHECKING, Any, Final, Literal, NamedTuple, Union, get_args, get_origin, overload
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 from pydantic_settings import BaseSettings
 
 if TYPE_CHECKING:
+    from interloper.collection import Collection
     from interloper.component.base import Component
+    from interloper.component.ref import ComponentRef
 
 ANY_SOURCE = "*"
 UPSTREAM: Final = "upstream"
-K = TypeVar("K", bound=Hashable)
 
 
 def unwrap_optional(hint: Any, namespace: dict[str, Any]) -> tuple[Any, bool]:
@@ -354,48 +355,72 @@ class Relation(BaseModel):
         keys = self.keys
         return bool(keys) and all("." not in key for key in keys)
 
-    def matches(
-        self, owner: ComponentIdentity, candidates: Mapping[K, ComponentIdentity], *, siblings: Collection[K]
-    ) -> list[K]:
-        """The candidate assets this relation accepts for an owner asset, the one matching rule.
+    @property
+    def automatic(self) -> bool:
+        """Whether this relation, left unbound, reads the assets its keys match.
 
-        What fills an unbound upstream relation is decided here and by its
-        identity half, `fills`: the DAG passes its other nodes here, the
-        platform asks `fills` per pair of identities and keeps siblings in SQL.
-        A candidate matches when it `fills` the relation; a `local` relation
-        also keeps only the owner's siblings, since
-        a bare key names an asset of the owner's own source instance. A
-        relation declaring no key matches nothing: it says nothing about
-        which assets fill it. How many of the matches a relation may hold is
-        the caller's to judge.
-
-        Args:
-            owner: The identity of the asset declaring this relation.
-            candidates: The pool, each candidate's handle (an id) mapped to its
-                identity. The owner itself is left out by the caller.
-            siblings: The handles of the candidates owned by the owner's own
-                source instance.
+        An automatic relation accepts assets and declares their keys: while
+        nothing is bound to it, it reads every asset of the collection those
+        keys match, narrowed by the owner's upstream sources (see `matches`).
+        A relation declaring no key says nothing about which assets fill it,
+        so it is never automatic.
 
         Returns:
-            The handles of the matching candidates, in the pool's order.
+            True when the relation accepts assets and declares at least one key.
         """
-        if not self.keys:
+        return "asset" in self.kinds and bool(self.keys)
+
+    def matches(self, owner: Component | ComponentRef, collection: Collection) -> list[Component | ComponentRef]:
+        """The members of a collection this relation reads for an owner asset, the one automatic rule.
+
+        A member matches when it is an asset other than the owner that `fills`
+        the relation; a `local` relation keeps only the owner's siblings (the
+        assets sharing its parent), since a bare key names an asset of the
+        owner's own source instance. The owner's upstream sources narrow the
+        rest: its own `UPSTREAM` binding, else its parent's, keeps only the
+        assets of those sources, and never drops a sibling; with neither
+        binding, every other match stands. Enabled or not, members match; how
+        many of the matches a relation may hold is the caller's to judge.
+
+        Members are read as they are, refs included, so matching builds
+        nothing, and `fills` runs once per distinct identity of the
+        collection's assets (see `Collection.assets_by_identity`); the members
+        kept are then put back in collection order.
+
+        Args:
+            owner: The asset declaring this relation, built or a ref.
+            collection: The pool, which also answers the owner's and its
+                parent's upstream sources (see `Collection.bound_ids`).
+
+        Returns:
+            The matching members, in collection order; empty unless the
+            relation is `automatic`.
+        """
+        if not self.automatic:
             return []
-        local = self.local
-        return [
-            handle
-            for handle, identity in candidates.items()
-            if self.fills(owner, identity) and (not local or handle in siblings)
-        ]
+        narrowing = collection.bound_ids(owner.id, UPSTREAM)
+        if not narrowing and owner.parent_id is not None:
+            narrowing = collection.bound_ids(owner.parent_id, UPSTREAM)
+        readable = set(narrowing)
+        local, owner_identity = self.local, owner.identity
+        matched: dict[int, Component | ComponentRef] = {}
+        for identity, members in collection.assets_by_identity().items():
+            if not self.fills(owner_identity, identity):
+                continue
+            for position, member in members:
+                if member.id == owner.id:
+                    continue
+                sibling = member.parent_id == owner.parent_id
+                if sibling or (not local and (not readable or member.parent_id in readable)):
+                    matched[position] = member
+        return [matched[position] for position in sorted(matched)]
 
     def fills(self, owner: ComponentIdentity, identity: ComponentIdentity) -> bool:
         """Whether an asset of this identity fills this relation for an owner asset, siblings aside.
 
-        The half of `matches` that identities alone decide, so a caller that
-        knows its pool only later (the platform, which expands identities to
-        an organisation's rows in SQL) asks it once per pair of identities and
-        applies the other half itself: a `local` relation keeps only the
-        owner's siblings.
+        The half of `matches` that identities alone decide, which `matches`
+        asks once per distinct identity; siblings and upstream sources are
+        its other half.
 
         Args:
             owner: The identity of the asset declaring this relation.
@@ -491,19 +516,19 @@ class Relation(BaseModel):
             return self.target()
         return None
 
-    def targets_from(self, value: Any) -> tuple[Component, ...]:
+    def targets_from(self, value: Any) -> tuple[Component | ComponentRef, ...]:
         """Read what a constructor kwarg or an assignment hands this relation.
 
         Args:
             value: ``None`` or an empty sequence for nothing, a list or tuple
-                of components, or a single component for a single-valued
-                relation.
+                of components or refs to them, or a single component or ref
+                for a single-valued relation.
 
         Returns:
-            The components, in the order given.
+            The components and refs, in the order given.
 
         Raises:
-            TypeError: If a single component is handed to a ``many`` relation,
+            TypeError: If a single component or ref is handed to a ``many`` relation,
                 which takes a list.
         """
         if value is None:
@@ -555,7 +580,8 @@ class Relation(BaseModel):
         Args:
             instance: The component the assignment was made on.
             value: ``None`` or an empty sequence clears the binding, a list or
-                tuple binds every element, and a single component binds a
-                single-valued relation (see `targets_from`).
+                tuple of components or refs binds every element, and a single
+                component or ref binds a single-valued relation (see
+                `targets_from`).
         """
         instance._replace_binding(self.name, self.targets_from(value))

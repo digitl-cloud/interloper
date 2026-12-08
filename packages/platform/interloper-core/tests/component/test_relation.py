@@ -7,10 +7,40 @@ from pydantic import ValidationError
 
 import interloper as il
 from interloper.component.relation import ANY_SOURCE, UPSTREAM, ComponentIdentity, Relation
+from tests.conftest import LazyCollection
 
 
 class Conn(il.Connection):
     """A connection class for shorthand tests."""
+
+
+class Shop(il.Source):
+    """Source of orders and refunds."""
+
+    class Orders(il.Asset):
+        """One order row."""
+
+    class Refunds(il.Asset):
+        """One refund row."""
+
+
+class Crm(il.Source):
+    """Second source of orders."""
+
+    class Orders(il.Asset):
+        """One order row."""
+
+
+class Finance(il.Source):
+    """Source whose revenue reads the orders of any source, so it carries the upstream relation."""
+
+    class Costs(il.Asset):
+        """One cost row."""
+
+    class Revenue(il.Asset):
+        """Revenue over every orders asset."""
+
+        orders: list[il.Asset] = il.Relation("asset", "*.orders", many=True, optional=True)
 
 
 class TestComponentIdentity:
@@ -165,35 +195,101 @@ class TestDescriptor:
 
 
 class TestMatches:
+    def test_a_relation_is_automatic_when_it_declares_asset_keys(self) -> None:
+        assert Relation("asset", "shop.orders").automatic
+        assert not Relation("asset").automatic
+        assert not Relation("connection", "shop_connection").automatic
+
     def test_a_qualified_key_matches_that_asset_in_every_source_of_that_key(self) -> None:
-        relation = Relation("asset", "shop.orders", many=True)
-        candidates = {
-            1: ComponentIdentity("shop", "orders"),
-            2: ComponentIdentity("shop", "orders"),
-            3: ComponentIdentity("crm", "orders"),
-            4: ComponentIdentity("shop", "refunds"),
-        }
-        assert relation.matches(ComponentIdentity("finance", "revenue"), candidates, siblings=()) == [1, 2]
+        shop_one, shop_two, crm, finance = Shop(), Shop(), Crm(), Finance()
+        collection = il.Collection(shop_one, crm, shop_two, finance)
+        matched = Relation("asset", "shop.orders", many=True).matches(finance.revenue, collection)
+        assert [member.id for member in matched] == [shop_one.orders.id, shop_two.orders.id]
 
     def test_a_wildcard_matches_the_key_in_any_source_but_never_a_sourceless_asset(self) -> None:
-        relation = Relation("asset", "*.orders", many=True)
-        candidates = {
-            1: ComponentIdentity("shop", "orders"),
-            2: ComponentIdentity(None, "orders"),
-            3: ComponentIdentity("crm", "orders"),
-        }
-        assert relation.matches(ComponentIdentity("finance", "revenue"), candidates, siblings=()) == [1, 3]
+        class Orders(il.Asset):
+            """An orders asset no source owns."""
+
+        shop_one, shop_two, crm, finance = Shop(), Shop(), Crm(), Finance()
+        collection = il.Collection(shop_one, Orders(), crm, shop_two, finance)
+        matched = Relation("asset", "*.orders", many=True).matches(finance.revenue, collection)
+        assert [member.id for member in matched] == [shop_one.orders.id, crm.orders.id, shop_two.orders.id]
 
     def test_a_bare_key_matches_only_siblings(self) -> None:
-        relation = Relation("asset", "orders")
-        candidates = {1: ComponentIdentity("shop", "orders"), 2: ComponentIdentity("shop", "orders")}
-        assert relation.matches(ComponentIdentity("shop", "revenue"), candidates, siblings={2}) == [2]
+        finance_one, finance_two = Finance(), Finance()
+        finance_one.bind(UPSTREAM, finance_two)
+        matched = Relation("asset", "costs").matches(finance_one.revenue, il.Collection(finance_two, finance_one))
+        assert [member.id for member in matched] == [finance_one.costs.id]
 
     def test_a_relation_without_keys_matches_nothing(self) -> None:
-        candidates = {1: ComponentIdentity("shop", "orders")}
-        assert Relation("asset").matches(ComponentIdentity("shop", "revenue"), candidates, siblings={1}) == []
+        shop_one, shop_two = Shop(), Shop()
+        assert Relation("asset").matches(shop_one.refunds, il.Collection(shop_one, shop_two)) == []
 
-    def test_fills_answers_from_identities_alone_leaving_siblings_to_the_caller(self) -> None:
+    def test_an_owner_never_matches_itself(self) -> None:
+        shop_one, shop_two = Shop(), Shop()
+        collection = il.Collection(shop_one, shop_two)
+        matched = Relation("asset", "shop.orders", many=True).matches(shop_one.orders, collection)
+        assert [member.id for member in matched] == [shop_two.orders.id]
+
+    def test_disabled_assets_match(self) -> None:
+        shop, finance = Shop(enabled=False), Finance()
+        matched = Relation("asset", "*.orders", many=True).matches(finance.revenue, il.Collection(shop, finance))
+        assert not shop.orders.enabled
+        assert [member.id for member in matched] == [shop.orders.id]
+
+    def test_matches_read_refs_without_building(self) -> None:
+        shop_one, shop_two, finance = Shop(), Shop(), Finance()
+        lazy = LazyCollection(shop_one, shop_two, finance)
+        owner = lazy.get(finance.revenue.id)
+        assert owner is not None
+
+        relation = Relation("asset", "shop.orders", many=True)
+
+        matched = relation.matches(owner, lazy)
+
+        assert all(isinstance(member, il.ComponentRef) for member in matched)
+        assert [member.id for member in matched] == [shop_one.orders.id, shop_two.orders.id]
+        finance.bind(UPSTREAM, shop_one)
+        assert [member.id for member in relation.matches(owner, lazy)] == [shop_one.orders.id]
+        assert lazy.loads == []
+
+    def test_fills_runs_once_per_distinct_identity(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        identities: list[ComponentIdentity] = []
+        fills = Relation.fills
+
+        def counted(relation: Relation, owner: ComponentIdentity, identity: ComponentIdentity) -> bool:
+            identities.append(identity)
+            return fills(relation, owner, identity)
+
+        monkeypatch.setattr(Relation, "fills", counted)
+        collection = il.Collection(*(Shop() for _ in range(10)))
+        matched = Relation("asset", "*.orders", many=True).matches(Finance().revenue, collection)
+
+        assert len(matched) == 10
+        assert identities == [ComponentIdentity("shop", "orders"), ComponentIdentity("shop", "refunds")]
+
+    def test_narrowing_reads_the_asset_then_its_source(self) -> None:
+        shop_one, shop_two, crm, finance = Shop(), Shop(), Crm(), Finance()
+        collection = il.Collection(shop_one, shop_two, crm, finance)
+        relation = Finance.Revenue.relations["orders"]
+
+        def matched() -> list[str]:
+            return [member.id for member in relation.matches(finance.revenue, collection)]
+
+        assert matched() == [shop_one.orders.id, shop_two.orders.id, crm.orders.id]
+        finance.bind(UPSTREAM, shop_one)
+        assert matched() == [shop_one.orders.id]
+        finance.revenue.bind(UPSTREAM, crm)
+        assert matched() == [crm.orders.id]
+
+    def test_narrowing_never_drops_siblings(self) -> None:
+        finance_one, finance_two, crm = Finance(), Finance(), Crm()
+        finance_one.bind(UPSTREAM, crm)
+        collection = il.Collection(finance_one, finance_two, crm)
+        matched = Relation("asset", "*.costs", many=True).matches(finance_one.revenue, collection)
+        assert [member.id for member in matched] == [finance_one.costs.id]
+
+    def test_fills_answers_from_identities_alone(self) -> None:
         relation = Relation("asset", "orders")
         owner = ComponentIdentity("shop", "revenue")
         assert relation.fills(owner, ComponentIdentity("shop", "orders"))

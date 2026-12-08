@@ -33,8 +33,8 @@ no dialect.
 
 A view is unpartitioned and reads no upstream data, so it may sit on partitioned upstreams: it
 refers to the whole table, and the warehouse resolves the query. It is recreated on every run,
-cheaply and idempotently, so it follows the accounts its relations follow, those added later
-included. Put it in a job after its connectors.
+cheaply and idempotently, so it reads every account its automatic relations match, those added
+later included. Put it in a job after its connectors.
 
 An upstream the view cannot refer to is left out of what `data()` receives, with a `LOG` warning
 naming it: one with no destination, none this destination reaches (`reaches`, decided from

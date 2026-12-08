@@ -12,15 +12,16 @@ from __future__ import annotations
 import inspect
 import sys
 import uuid
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from functools import cache
-from typing import TYPE_CHECKING, Any, ClassVar, ForwardRef, Self
+from typing import TYPE_CHECKING, Any, ClassVar, ForwardRef, Self, cast
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 from interloper.component.inherited import InheritedSetting
 from interloper.component.maturity import Maturity
+from interloper.component.ref import ComponentRef
 from interloper.component.relation import UPSTREAM, ComponentIdentity, Relation, unwrap_optional
 from interloper.errors import ConfigError
 from interloper.registry import Registry
@@ -30,6 +31,7 @@ from interloper.utils.text import to_label, to_snake_case
 
 if TYPE_CHECKING:
     from interloper.catalog.base import Catalog
+    from interloper.collection import Collection
     from interloper.partitioning.base import PartitionWindow
     from interloper.serializable.body import ClassBody
 
@@ -122,7 +124,7 @@ class Component(Serializable):
 
     id: str = Field(default="")
 
-    _bound: dict[str, list[Component]] = PrivateAttr(default_factory=dict)
+    _bound: dict[str, list[Component | ComponentRef]] = PrivateAttr(default_factory=dict)
     _parent: Component | None = PrivateAttr(default=None)
 
     # -- Construction ----------------------------------------------------------
@@ -339,6 +341,11 @@ class Component(Serializable):
         return [child for children in self._owned_by_field().values() for child in children]
 
     @property
+    def parent_id(self) -> str | None:
+        """The id of the component that owns this one, ``None`` when it stands alone."""
+        return self._parent.id if self._parent is not None else None
+
+    @property
     def identity(self) -> ComponentIdentity:
         """What this component is for relation matching: its owner's key and its own."""
         return ComponentIdentity.of(self)
@@ -444,22 +451,24 @@ class Component(Serializable):
 
     # -- Relations -------------------------------------------------------------
 
-    def bind(self, name: str, *targets: Component) -> None:
+    def bind(self, name: str, *targets: Component | ComponentRef) -> None:
         """Bind components to one of this component's declared relations.
 
-        A ``many`` relation accumulates, skipping targets it already holds; a
-        single-valued one replaces what it holds, so repointing it is a second
-        `bind` and needs no `unbind` first.
+        A ``many`` relation accumulates, skipping targets it already holds (by
+        id); a single-valued one replaces what it holds, so repointing it is a
+        second `bind` and needs no `unbind` first.
 
         A target whose kind or key the relation does not accept, this
         component itself, and more than one target at once on a single-valued
         relation are all refused with a ``ConfigError`` from
-        `_replace_binding`, which every write path goes through.
+        `_replace_binding`, which every write path goes through. A
+        `ComponentRef` is checked by what it knows of the component and bound
+        as it is: the first read of the relation builds it.
 
         Args:
             name: The relation name as declared on the class.
-            *targets: The components to bind. Binding nothing is a no-op, so a
-                caller may splat an empty list.
+            *targets: The components, or refs to them, to bind. Binding nothing
+                is a no-op, so a caller may splat an empty list.
         """
         if not targets:
             return
@@ -467,27 +476,33 @@ class Component(Serializable):
         held = tuple(self._bound.get(name, [])) if relation.many else ()
         self._replace_binding(name, held + targets)
 
-    def unbind(self, name: str, *targets: Component) -> None:
+    def unbind(self, name: str, *targets: Component | ComponentRef) -> None:
         """Detach components from one of this component's declared relations.
 
-        Detaching nothing the relation holds is a no-op; otherwise what remains
-        goes through the same write path as `bind`, so the same checks
-        apply (a non-optional relation cannot be emptied, ``ConfigError``).
+        A target is matched by id, so a built component detaches the ref of the
+        same id and the other way round. Detaching nothing the relation holds
+        is a no-op; otherwise what remains goes through the same write path as
+        `bind`, so the same checks apply (a non-optional relation cannot be
+        emptied, ``ConfigError``).
 
         Args:
             name: The relation name as declared on the class.
-            *targets: The components to detach; ones the relation does not hold
-                are ignored.
+            *targets: The components, or refs to them, to detach; ones the
+                relation does not hold are ignored.
         """
         self._relation(name)
         current = self._bound.get(name, [])
-        remaining = [held for held in current if all(held is not target for target in targets)]
+        detached = {target.id for target in targets}
+        remaining = [held for held in current if held.id not in detached]
         if len(remaining) == len(current):
             return
         self._replace_binding(name, tuple(remaining))
 
     def bound(self, name: str) -> Component | list[Component] | None:
         """What is explicitly bound to one of this component's declared relations.
+
+        A read of the own binding only: the refs it holds are built first, and
+        an owner's binding is neither read nor built (see `resolve`).
 
         Args:
             name: The relation name as declared on the class.
@@ -497,10 +512,25 @@ class Component(Serializable):
             nothing is bound), otherwise the single bound component or ``None``.
         """
         relation = self._relation(name)
-        values = self._bound.get(name, [])
+        values = self._built_binding(name)
         if relation.many:
-            return list(values)
+            return values
         return values[0] if values else None
+
+    def bound_ids(self, name: str) -> list[str]:
+        """The ids of what is explicitly bound to one of this component's relations.
+
+        Reads the binding without building anything, so a caller that only
+        needs which components are bound never loads them.
+
+        Args:
+            name: The relation name.
+
+        Returns:
+            The ids of the own binding under *name*, in binding order; empty
+            when nothing is bound or the class declares no such relation.
+        """
+        return [target.id for target in self._bound.get(name, [])]
 
     def resolve(self, name: str) -> Any:
         """What one of this component's declared relations actually resolves to.
@@ -513,7 +543,8 @@ class Component(Serializable):
         A fallback is built by the read that needs it and never bound, so
         each such read builds its own, and one that cannot build (a
         connection whose credentials are neither bound nor in the
-        environment) fails the read.
+        environment) fails the read. The refs the read reaches are built
+        first (see `_build_refs`).
 
         Args:
             name: The relation name as declared on the class.
@@ -524,18 +555,20 @@ class Component(Serializable):
             single-valued relation and an empty list for a ``many`` one.
         """
         relation = self._relation(name)
+        self._build_refs(name)
         targets = self._targets(name)
         if relation.many:
             return targets
         return targets[0] if targets else relation.fallback()
 
-    def _targets(self, name: str) -> list[Component]:
+    def _targets(self, name: str) -> list[Component | ComponentRef]:
         """What one of this component's relations holds: its own binding, else what its owner hands it.
 
         An owned component never holds a copy of its owner's bindings; it
         reads them here. The owner's targets under the same name are filtered
         by what this relation `accepts`, every accepted one for a ``many``
-        relation and the first otherwise.
+        relation and the first otherwise. Refs are read as they are, so a
+        check reading this builds nothing.
 
         Args:
             name: The relation name as declared on the class.
@@ -544,10 +577,9 @@ class Component(Serializable):
             The own targets when any are bound; otherwise the owner's accepted
             targets; empty when neither holds any.
         """
-        own = self._bound.get(name, [])
-        owner = self._parent
-        if own or owner is None or name not in type(owner).relations:
-            return list(own)
+        owner = self._read_through(name)
+        if owner is None:
+            return list(self._bound.get(name, []))
         relation = self._relation(name)
         accepted = [
             target
@@ -555,6 +587,102 @@ class Component(Serializable):
             if relation.accepts(target.kind, target.identity, owner=self.identity)
         ]
         return accepted if relation.many else accepted[:1]
+
+    def _read_through(self, name: str) -> Component | None:
+        """The owner one of this component's relations is read through, if it is.
+
+        Args:
+            name: The relation name as declared on the class.
+
+        Returns:
+            The owner when this component binds nothing under *name* and the
+            owner declares it; ``None`` when the own binding is what is read.
+        """
+        owner = self._parent
+        if self._bound.get(name) or owner is None or name not in type(owner).relations:
+            return None
+        return owner
+
+    def _build_refs(self, name: str) -> None:
+        """Build the refs `resolve` reads for one of this component's relations, where they are held.
+
+        The relation reads its own binding, else its owner's (see `_targets`),
+        so the refs are built in the binding that holds them: an owner's refs
+        built by an owned component's read are built once for the owner and
+        every component reading through it.
+
+        Args:
+            name: The relation name as declared on the class.
+        """
+        owner = self._read_through(name)
+        if owner is not None:
+            owner._build_refs(name)
+            return
+        self._load_refs(name, self._held_refs(name))
+
+    def _built_binding(self, name: str) -> list[Component]:
+        """The own binding of one of this component's relations, built, as a list whatever its arity.
+
+        The refs the binding holds are built first (see `_load_refs`), so
+        the list holds instances only; an owner's binding is not read.
+
+        Args:
+            name: The relation name.
+
+        Returns:
+            The bound components, in binding order; empty when nothing is bound.
+        """
+        self._load_refs(name, self._held_refs(name))
+        return list(cast("list[Component]", self._bound.get(name, [])))
+
+    def _held_refs(self, name: str) -> list[ComponentRef]:
+        """The refs the own binding of one of this component's relations holds, not yet built.
+
+        Args:
+            name: The relation name.
+
+        Returns:
+            The refs, in binding order; empty when every target is built or
+            nothing is bound.
+        """
+        return [target for target in self._bound.get(name, []) if isinstance(target, ComponentRef)]
+
+    def _load_refs(self, name: str, refs: Iterable[ComponentRef]) -> None:
+        """Build refs held under one of this component's relations, each instance taking its ref's place.
+
+        The refs are grouped by the collection that made them, and each
+        collection loads its group at once: a relation of any size costs one
+        load per collection.
+
+        Args:
+            name: The relation name the refs are held under.
+            refs: The refs to build, each held under *name*; none loads nothing.
+                A ref held under *name* but not given stays a ref.
+
+        Raises:
+            ConfigError: If a collection returned no instance for an id it was
+                asked to load, naming every such id; the binding is left as it was.
+        """
+        groups: dict[Collection, list[str]] = {}
+        for ref in refs:
+            groups.setdefault(ref.collection, []).append(ref.id)
+        built = {
+            component.id: component
+            for collection, component_ids in groups.items()
+            for component in collection.load(*component_ids)
+        }
+        missing = [
+            component_id
+            for component_ids in groups.values()
+            for component_id in component_ids
+            if component_id not in built
+        ]
+        if missing:
+            raise ConfigError(
+                f"{type(self).__name__}.{name}: its collection loaded no component with id {', '.join(missing)}"
+            )
+        if built:
+            self._bound[name] = [built.get(target.id, target) for target in self._bound[name]]
 
     def validate_relations(self, nodes: Mapping[str, Component] | None = None) -> None:
         """Check that every relation this component holds is sound.
@@ -573,6 +701,7 @@ class Component(Serializable):
         source (`local`), or any one on an owner that
         has no source to fill it from. Nothing before the graph can fill such
         a relation, so nothing before the graph can call it unfilled either.
+        The check reads refs as they are and builds nothing.
 
         Args:
             nodes: Every node materializing in the same run, keyed by id. When
@@ -618,8 +747,9 @@ class Component(Serializable):
 
         A field name sets the field, validated as an assignment would be; on
         an inherited field ``None`` means "inherit again". A relation name
-        rebinds through the write path: a list, a component for a
-        single-valued relation, or ``None`` to clear. The copy keeps its own
+        rebinds through the write path: a list of components or refs to them,
+        one component or ref for a single-valued relation, or ``None`` to
+        clear (see `Relation.targets_from`). The copy keeps its own
         bindings (a new dict, the same targets) and its owner; the components
         it owns are copied and owned by the copy, still bound to each other,
         while every outside target they bind is shared, not duplicated.
@@ -672,9 +802,12 @@ class Component(Serializable):
         What a relation holds sits in ``init`` under the relation's name, a
         list for a ``many`` relation and a single value otherwise, each target
         written as `SerializationContext.emit` decides; a relation with
-        nothing bound is left out. The components this one owns (see
-        `owned`) travel inside this spec, under the field that holds
-        them, as a map of key to init carrying the child's id: an owned
+        nothing bound is left out. Before a relation is written, the refs it
+        holds that the context writes in full (see
+        `SerializationContext.inlines`) are built, one load per collection;
+        every other ref is written from its id, unbuilt. The components this
+        one owns (see `owned`) travel inside this spec, under the field that
+        holds them, as a map of key to init carrying the child's id: an owned
         component never has a spec of its own.
 
         Args:
@@ -689,8 +822,9 @@ class Component(Serializable):
         owned = self._owned_by_field()
         init = self._fields_init(without=owned)
         relations = type(self).relations
-        for name, targets in self._bound.items():
-            values = [value for value in (context.emit(target) for target in targets) if value is not None]
+        for name in self._bound:
+            self._load_refs(name, [ref for ref in self._held_refs(name) if context.inlines(ref)])
+            values = [value for value in (context.emit(target) for target in self._bound[name]) if value is not None]
             if values:
                 init[name] = values if relations[name].many else values[0]
         for field, children in owned.items():
@@ -1090,7 +1224,7 @@ class Component(Serializable):
             if isinstance(field.json_schema_extra, dict) and field.json_schema_extra.get("x-discriminator")
         ]
 
-    def _check_targets(self, name: str, relation: Relation, targets: tuple[Component, ...]) -> None:
+    def _check_targets(self, name: str, relation: Relation, targets: tuple[Component | ComponentRef, ...]) -> None:
         """Check that *targets* are legal for one of this component's relations.
 
         Every target must be one the relation `accepts` and
@@ -1100,12 +1234,13 @@ class Component(Serializable):
         relation may not receive more than one target at once. Performs no
         mutation, so `_replace_binding` can call it before touching
         ``_bound`` and a rejected replacement leaves the existing binding
-        untouched.
+        untouched. A target is told apart by its id and checked by its kind
+        and identity, so a ref is checked without being built.
 
         Args:
             name: The relation name as declared on the class.
             relation: The declared relation *targets* are checked against.
-            targets: The candidate components to check.
+            targets: The candidate components, or refs to them, to check.
 
         Raises:
             ConfigError: If a target is this component itself, if a target's
@@ -1114,8 +1249,8 @@ class Component(Serializable):
         """
         owner = self.identity
         for target in targets:
-            if target is self:
-                raise ConfigError(f"{type(self).__name__}.{name} cannot point at the component itself")
+            if target.id == self.id:
+                raise ConfigError(f"{type(self).__name__}.{name} cannot point at the component itself (id '{self.id}')")
             if not relation.accepts(target.kind, target.identity, owner=owner):
                 raise ConfigError(
                     f"{type(self).__name__}.{name} does not accept {target.kind} '{target.qualified_key}' "
@@ -1124,7 +1259,7 @@ class Component(Serializable):
         if not relation.many and len(targets) > 1:
             raise ConfigError(f"{type(self).__name__}.{name} is single-valued and takes one target at a time")
 
-    def _replace_binding(self, name: str, targets: tuple[Component, ...]) -> None:
+    def _replace_binding(self, name: str, targets: tuple[Component | ComponentRef, ...]) -> None:
         """Replace what is bound to one of this component's relations, atomically.
 
         The one write path: `bind` and `Relation.__set__` both
@@ -1134,8 +1269,10 @@ class Component(Serializable):
 
         Args:
             name: The relation name as declared on the class.
-            targets: The components to hold, replacing whatever is held now;
-                duplicates collapse to the first occurrence.
+            targets: The components, or refs to them, to hold, replacing
+                whatever is held now; targets sharing an id collapse to the
+                first occurrence, a built component taking the place of a ref
+                to it, since the caller handed over the instance.
 
         Raises:
             ConfigError: If a target's kind or key is not one the relation
@@ -1146,11 +1283,12 @@ class Component(Serializable):
         self._check_targets(name, relation, targets)
         if not targets and not relation.optional:
             raise ConfigError(f"{type(self).__name__}.{name} is non-optional and cannot be emptied")
-        deduplicated: list[Component] = []
+        first: dict[str, Component | ComponentRef] = {}
         for target in targets:
-            if all(target is not held for held in deduplicated):
-                deduplicated.append(target)
-        self._bound[name] = deduplicated
+            held = first.setdefault(target.id, target)
+            if isinstance(held, ComponentRef) and isinstance(target, Component):
+                first[target.id] = target
+        self._bound[name] = list(first.values())
 
     def _relation(self, name: str) -> Relation:
         """Look up one of this component's declared relations by name.

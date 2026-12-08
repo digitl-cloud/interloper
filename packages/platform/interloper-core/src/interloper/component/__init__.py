@@ -7,6 +7,7 @@ from interloper.component.base import (
 )
 from interloper.component.decorator import Decorator
 from interloper.component.maturity import Maturity
+from interloper.component.ref import ComponentRef
 from interloper.component.relation import UPSTREAM, ComponentIdentity, Relation, unwrap_optional
 
 __all__ = [
@@ -15,6 +16,7 @@ __all__ = [
     "Component",
     "ComponentDefinition",
     "ComponentIdentity",
+    "ComponentRef",
     "Decorator",
     "Maturity",
     "Relation",

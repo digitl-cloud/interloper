@@ -188,6 +188,15 @@ class TestInheritance:
         assert {asset.key for asset in source.assets} == {"plain", "explicit"}
         assert (source.plain.start, source.explicit.start) == (dt.date(2026, 1, 1), dt.date(2026, 3, 1))
 
+    def test_an_override_naming_an_undeclared_asset_is_refused(self):
+        with pytest.raises(ValidationError, match="declares no asset 'typo'"):
+            Cascade(assets={"typo": {}})  # ty: ignore[invalid-argument-type]
+
+    def test_a_spec_naming_an_undeclared_asset_is_refused(self):
+        spec = Spec(path=Cascade.classpath(), init={"assets": {"plain": {}, "typo": {}}})
+        with pytest.raises(ValidationError, match="declares no asset 'typo'"):
+            Cascade.from_spec(spec)
+
     def test_a_spec_carries_the_assets_own_values_only(self):
         payload = (Cascade(dataset="raw").to_spec().init or {})["assets"]["plain"]
         inherited = {"dataset", "default_destination_key", "materialization_strategy", "normalizer", "retry", "start"}
@@ -561,6 +570,13 @@ class TestAssets:
 
         with pytest.raises(ValidationError, match=r"already belongs to source"):
             FakeSourceWithAssets(assets=[other.assets[0]])
+
+    def test_a_list_naming_an_undeclared_asset_is_refused(self):
+        class Stray(il.Asset):
+            """An asset the source does not declare."""
+
+        with pytest.raises(ValidationError, match="declares no asset 'stray'"):
+            FakeSourceWithAssets(assets=[FakeSourceWithAssets.FakeFirst(), Stray()])
 
     def test_the_refusal_says_how_to_give_a_source_an_asset(self):
         other = FakeSourceWithAssets()
@@ -1034,11 +1050,11 @@ class TestSpecRule:
         assert rebuilt_shop.destinations[0] is rebuilt_finance.destinations[0]
         assert rebuilt_shop.orders.destinations == [rebuilt_shop.destinations[0]]
 
-    def test_resolve_supplies_a_reference_inside_an_asset_override(self):
+    def test_a_collection_supplies_a_reference_inside_an_asset_override(self):
         shop = Shop(connection=FakeConnection(token="t"))
         spec = Spec(path=Finance.classpath(), init={"assets": {"revenue": {"orders": {"ref": shop.orders.id}}}})
 
-        finance = il.Source.from_spec(spec, resolve={shop.orders.id: shop.orders}.__getitem__)
+        finance = il.Source.from_spec(spec, collection=il.Collection(shop.orders))
 
         assert finance.revenue.orders is shop.orders
 

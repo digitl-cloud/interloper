@@ -211,7 +211,7 @@ class FollowedEdges:
 
     A rule reaching another source's assets follows only the assets of the
     upstream sources the owner binds under `UPSTREAM`, else those its parent
-    binds (the *holder*), as `Asset.upstream_sources` reads them in core; its
+    binds (the *holder*), as `Relation.matches` reads them in core; its
     siblings are never narrowed. A parentless asset is only ever followed by a
     parentless owner, its sibling, so upstream sources never narrow it.
     """

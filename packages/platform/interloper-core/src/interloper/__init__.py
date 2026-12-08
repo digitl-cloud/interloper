@@ -2,12 +2,14 @@
 
 from interloper.asset import Asset, AssetDefinition, ExecutionContext, Reference, Upstream, View, asset, reference, view
 from interloper.catalog import Catalog
+from interloper.collection import Collection
 from interloper.component import (
     KINDS,
     UPSTREAM,
     Component,
     ComponentDefinition,
     ComponentIdentity,
+    ComponentRef,
     Maturity,
     Relation,
 )
@@ -101,9 +103,11 @@ __all__ = [
     "CSVDestination",
     "Catalog",
     "CheckResult",
+    "Collection",
     "Component",
     "ComponentDefinition",
     "ComponentIdentity",
+    "ComponentRef",
     "Config",
     "Connection",
     "ConnectionState",

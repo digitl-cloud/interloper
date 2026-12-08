@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -10,6 +9,7 @@ from opentelemetry.trace import StatusCode
 from pydantic import BaseModel
 
 from interloper.asset.base import Asset
+from interloper.collection import Collection
 from interloper.component import Component
 from interloper.errors import AssetNotFoundError, CircularDependencyError, DAGError, PartitionError
 from interloper.operation import Operation, Workload
@@ -41,7 +41,7 @@ class DAGSpec(BaseModel):
         self,
         catalog: Catalog | None = None,
         *,
-        resolve: Callable[[str], Component] | None = None,
+        collection: Collection | None = None,
     ) -> DAG:
         """Reconstruct the DAG from its spec.
 
@@ -61,8 +61,11 @@ class DAGSpec(BaseModel):
             catalog: Catalog used to resolve ``key`` references, shared
                 across all items. Defaults to the settings-configured
                 catalog, built lazily.
-            resolve: Called with the id of a reference no item of the
-                document carries; ``None`` makes such a reference an error.
+            collection: The components that exist beyond the document; a
+                reference the document does not carry resolves through its
+                ``get``, and the DAG built matches its automatic relations
+                against it after its own nodes. ``None`` makes such a
+                reference an error and matches the nodes only.
 
         Returns:
             A new DAG instance with the same structure as the original.
@@ -71,10 +74,10 @@ class DAGSpec(BaseModel):
             "interloper.dag_spec.reconstruct",
             attributes={attributes.DAG_SPEC_ITEMS: len(self.items)},
         ):
-            context = SerializationContext(resolve=resolve)
+            context = SerializationContext(collection=collection)
             roots = [spec.reconstruct(catalog, context=context) for spec in self.items]
             context.bind()
-            return DAG(*roots)  # ty: ignore[invalid-argument-type]
+            return DAG(*roots, collection=collection)  # ty: ignore[invalid-argument-type]
 
 
 # -- DAG -----------------------------------------------------------------------
@@ -84,31 +87,39 @@ class DAG:
     Edges come from the nodes' own bindings: whatever fills an
     ``asset``-kind relation (see
     `upstream_relations`) is a
-    node this one runs after. The DAG validates every live node's relations
+    node this one runs after. An automatic relation left unbound is bound to
+    what it matches among the DAG's own nodes first, then among its
+    collection. The DAG validates every live node's relations
     and provides topological ordering for parallel execution.
     """
 
-    def __init__(self, *items: Workload | type[Workload]) -> None:
+    def __init__(self, *items: Workload | type[Workload], collection: Collection | None = None) -> None:
         """Create a DAG from workloads (assets, sources, jobs, ...).
 
         Args:
             *items: Workload instances or classes to include; each flattens
                 into the operations it provides.
+            collection: The components the DAG's automatic relations match
+                after its own nodes (see `_bind_automatic`); a match the DAG
+                does not hold as a node joins it read-only. ``None`` matches
+                the nodes only.
         """
         self.operations: list[Operation] = []
         self.operation_map: dict[str, Operation] = {}
         self.predecessors: dict[str, list[str]] = {}
         self.successors: dict[str, list[str]] = {}
-        self._build_graph(items)
+        self._build_graph(items, collection)
         self._validate()
 
-    def _build_graph(self, items: tuple[Workload | type[Workload], ...]) -> None:
+    def _build_graph(self, items: tuple[Workload | type[Workload], ...], collection: Collection | None) -> None:
         """Build the dependency graph from the workloads' operations.
 
         Args:
             items: The DAG's constructor arguments, Workload instances or
                 classes; classes are instantiated and every workload is
                 flattened into the operations it provides.
+            collection: The collection the automatic relations match beyond
+                the nodes, ``None`` for the nodes only.
 
         Raises:
             DAGError: If the input is empty, contains duplicates, or has invalid types.
@@ -136,7 +147,7 @@ class DAG:
                 seen.add(operation.id)
             raise DAGError(f"Duplicate operation id found: {duplicates}")
 
-        self._bind_declared()
+        self._bind_automatic(collection)
         self._include_read_only_upstreams()
 
         for operation in self.operations:
@@ -154,75 +165,67 @@ class DAG:
     def _upstream_targets(self, operation: Operation) -> list[Asset]:
         """The assets bound to one operation's upstream relations.
 
+        The read builds the refs a binding holds and swaps the instances in
+        (see `Component._built_binding`), so reading one operation again
+        builds nothing.
+
         Args:
             operation: The node whose bindings are read.
 
         Returns:
-            Every bound asset, ordered by declaration and then by binding.
+            Every bound asset, built, ordered by declaration and then by binding.
         """
         targets: list[Component] = []
         for name in operation.upstream_relations():
-            bound = operation.bound(name)
-            targets.extend(bound if isinstance(bound, list) else [] if bound is None else [bound])
+            targets.extend(operation._built_binding(name))
         # Bind-time validation is what makes the cast sound: only an asset is accepted here.
         return cast("list[Asset]", targets)
 
-    def _bind_declared(self) -> None:
-        """Bind the declared upstream keys nothing has bound yet.
+    def _bind_automatic(self, collection: Collection | None) -> None:
+        """Bind the automatic relations nothing has bound yet.
 
-        For every materializing asset and every unbound upstream relation, the
-        candidates are the DAG's other assets the relation `Relation.matches`:
-        its siblings, and of the others only those of its upstream sources
-        (`Asset.upstream_sources`) when it has any. A ``many`` relation binds
-        every candidate and a single-valued one the only candidate there is;
-        no candidate leaves the relation unbound for `_check_relations` to
-        judge.
+        For every materializing asset and every `Relation.automatic` relation
+        it leaves unbound, the candidates are what `Relation.matches` finds
+        in one pool built once for the whole DAG: the DAG's own nodes first,
+        then *collection*, where a node the collection also holds counts
+        once, as the node. A ``many`` relation binds every candidate and a
+        single-valued one the only candidate there is; no candidate leaves
+        the relation unbound for `_check_relations` to judge.
+
+        Nothing is built here: whether a relation is bound is read from its
+        ids, and a candidate the collection answers as a `ComponentRef` is
+        bound as it is, for the first read of the relation to build.
 
         Binding goes through
         `bind`, so an explicit
         binding is never overwritten, and it writes into the asset instance,
         so one reused across several DAGs keeps its first resolution.
 
+        Args:
+            collection: The components matched after the DAG's own nodes;
+                ``None`` matches the nodes only.
+
         Raises:
             DAGError: If a single-valued relation has several candidates; the
                 caller has to bind it explicitly.
         """
-        assets = {operation.id: operation for operation in self.operations if isinstance(operation, Asset)}
-        identities = {handle: asset.identity for handle, asset in assets.items()}
-        parents = {handle: asset.parent.id if asset.parent is not None else None for handle, asset in assets.items()}
-        for asset in assets.values():
-            if not asset.enabled:
+        pool = Collection(*self.operations, collection=collection)
+        for operation in self.operations:
+            if not isinstance(operation, Asset) or not operation.enabled:
                 continue
-            unbound = {
-                name: relation
-                for name, relation in asset.upstream_relations().items()
-                if relation.keys and not asset.bound(name)
-            }
-            if not unbound:
-                continue
-            others = {handle: identity for handle, identity in identities.items() if handle != asset.id}
-            siblings = {handle for handle in others if assets[handle].parent is asset.parent}
-            upstream = asset.upstream_sources()
-            if upstream is not None:
-                readable = {source.id for source in upstream}
-                others = {
-                    handle: identity
-                    for handle, identity in others.items()
-                    if handle in siblings or parents[handle] in readable
-                }
-            for name, relation in unbound.items():
-                matched = relation.matches(identities[asset.id], others, siblings=siblings)
-                candidates = [assets[handle] for handle in matched]
+            for name, relation in operation.upstream_relations().items():
+                if not relation.automatic or operation.bound_ids(name):
+                    continue
+                candidates = relation.matches(operation, pool)
                 if not candidates:
                     continue
                 if not relation.many and len(candidates) > 1:
                     named = ", ".join(f"{candidate.qualified_key}#{candidate.id[:8]}" for candidate in candidates)
                     raise DAGError(
-                        f"'{asset.qualified_key}' relation '{name}' depends on "
-                        f"'{', '.join(relation.keys)}' and the DAG holds {len(candidates)} matching assets "
-                        f"({named}); bind '{name}' explicitly."
+                        f"relation '{name}' of asset '{operation.qualified_key}' matches {len(candidates)} "
+                        f"assets: {named}; bind '{name}' explicitly."
                     )
-                asset.bind(name, *candidates)
+                operation.bind(name, *candidates)
 
     def _include_read_only_upstreams(self) -> None:
         """Add every bound upstream the run itself does not materialize.
@@ -500,7 +503,7 @@ class DAG:
         spec: DAGSpec,
         catalog: Catalog | None = None,
         *,
-        resolve: Callable[[str], Component] | None = None,
+        collection: Collection | None = None,
     ) -> DAG:
         """Reconstruct a DAG from a spec.
 
@@ -509,13 +512,16 @@ class DAG:
             catalog: Catalog used to resolve ``key`` references, shared
                 across the spec's items. Defaults to the settings-configured
                 catalog, built lazily.
-            resolve: Called with the id of a reference no item of the spec
-                carries; ``None`` makes such a reference an error.
+            collection: The components that exist beyond the document; a
+                reference the document does not carry resolves through its
+                ``get``, and the DAG built matches its automatic relations
+                against it after its own nodes. ``None`` makes such a
+                reference an error and matches the nodes only.
 
         Returns:
             A new DAG with the same structure.
         """
-        return spec.reconstruct(catalog, resolve=resolve)
+        return spec.reconstruct(catalog, collection=collection)
 
     @classmethod
     def from_spec_file(
@@ -523,7 +529,7 @@ class DAG:
         path: str | Path,
         catalog: Catalog | None = None,
         *,
-        resolve: Callable[[str], Component] | None = None,
+        collection: Collection | None = None,
     ) -> DAG:
         """Compile a runnable component spec file into a DAG.
 
@@ -538,8 +544,11 @@ class DAG:
             path: Path to the YAML spec document(s).
             catalog: Catalog used to resolve ``key`` references. Defaults to
                 the settings-configured catalog, built lazily.
-            resolve: Called with the id of a reference no document carries;
-                ``None`` makes such a reference an error.
+            collection: The components that exist beyond the document; a
+                reference the document does not carry resolves through its
+                ``get``, and the DAG built matches its automatic relations
+                against it after its own nodes. ``None`` makes such a
+                reference an error and matches the nodes only.
 
         Invalid documents surface as ``SpecError`` from the spec loader.
 
@@ -549,13 +558,13 @@ class DAG:
         Raises:
             DAGError: If a root's kind declares no workload.
         """
-        context = SerializationContext(resolve=resolve)
+        context = SerializationContext(collection=collection)
         roots = [spec.reconstruct(catalog, context=context) for spec in Spec.all_from_file(path)]
         context.bind()
         for root in roots:
             if not isinstance(root, Workload):
                 raise DAGError(f"'{getattr(root, 'kind', type(root).__name__)}' components are not runnable")
-        return cls(*cast("list[Workload]", roots))
+        return cls(*cast("list[Workload]", roots), collection=collection)
 
     @classmethod
     def from_paths(cls, paths: list[str]) -> DAG:

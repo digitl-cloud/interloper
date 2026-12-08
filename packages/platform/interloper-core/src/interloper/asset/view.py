@@ -61,11 +61,12 @@ class View(Asset):
         The view's own checks need the graph: one destination, and a dialect,
         when declared, that the destination shares. They run at graph build,
         where the DAG supplies ``nodes``, and not when a component is rebuilt
-        from its spec, so a view source hydrates before a job supplies its
-        destination. A manifest loaded through ``DAG.from_spec_file`` still
-        gets them because it builds a DAG. Whether each upstream can be
-        referenced is not checked here: it is judged when the view runs,
-        where one that cannot be is skipped with a warning.
+        from its spec, so a view source can be loaded from storage before a
+        job supplies its destination. A manifest loaded through
+        ``DAG.from_spec_file`` still gets them because it builds a DAG.
+        Whether each upstream can be referenced is not checked here: it is
+        judged when the view runs, where one that cannot be is skipped with
+        a warning.
 
         Args:
             nodes: Every node materializing in the same run, keyed by id, or ``None``.

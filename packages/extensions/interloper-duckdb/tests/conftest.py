@@ -19,7 +19,7 @@ def connection(tmp_path: Path) -> DuckDBConnection:
     Returns:
         The connection.
     """
-    return DuckDBConnection(id="duckdb", database=str(tmp_path / "test.duckdb"))
+    return DuckDBConnection(id="duckdb-connection", database=str(tmp_path / "test.duckdb"))
 
 
 @pytest.fixture
