@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 import interloper as il
 import pytest
+from google.api_core.exceptions import BadRequest
 from google.cloud import bigquery
 from interloper.destination import IOContext, TableReference
 from interloper.errors import ConfigError, DataNotFoundError
@@ -675,6 +676,12 @@ class TestPartitionParam:
         dest.delete("tbl", "ds", None)
         assert mock_client.query.call_args.args[0].startswith("TRUNCATE TABLE")
 
+    def test_a_view_has_no_rows_to_delete(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        mock_client.get_table.return_value.table_type = "VIEW"
+        dest.delete("tbl", "ds", None)
+        assert not mock_client.query.called
+
     def test_a_missing_table_has_nothing_to_delete(self):
         from google.cloud.exceptions import NotFound
 
@@ -865,6 +872,117 @@ class TestWholeTableWrite:
         assert mock_client.query.call_args.args[0].startswith("DELETE FROM")
         job_config = mock_client.load_table_from_dataframe.call_args.kwargs["job_config"]
         assert job_config.write_disposition == bigquery.WriteDisposition.WRITE_APPEND
+
+
+_QUERY = "SELECT 1 AS id, 1.0 AS cost, DATE '2024-01-01' AS day"
+_COLUMNS = "`id`, `cost`, `day`"
+_SELECT = f"SELECT {_COLUMNS} FROM ({_QUERY})"
+_REPLACE = (
+    f"MERGE `test-proj.ds.declared_asset` USING ({_SELECT}) ON FALSE "
+    f"WHEN NOT MATCHED BY SOURCE THEN DELETE WHEN NOT MATCHED THEN INSERT ({_COLUMNS}) VALUES ({_COLUMNS})"
+)
+
+
+class _GrownSchema(Schema):
+    id: int | None = Field(..., description="Row id")
+    region: str = Field(..., description="Sales region")
+
+
+def _calls(mock_client: MagicMock, *names: str) -> list[str]:
+    return [call[0] for call in mock_client.mock_calls if call[0] in names]
+
+
+def _declared_table(mock_client: MagicMock) -> MagicMock:
+    table = mock_client.get_table.return_value
+    table.table_type = "TABLE"
+    table.time_partitioning = None
+    table.schema = to_fields(_RowSchema.field_specs())
+    return table
+
+
+class TestQueryWrite:
+    """A query runs into the declared table as one statement, replacing every row or inserting into a window."""
+
+    def test_an_unpartitioned_query_replaces_every_row_in_one_statement(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        _declared_table(mock_client)
+
+        dest.write_query(_ctx(_declared_asset(), _RowSchema), _QUERY)
+
+        assert [call.args[0] for call in mock_client.query.call_args_list] == [_REPLACE]
+        assert _calls(mock_client, "get_table", "update_table", "query") == ["get_table", "query"]
+        assert not mock_client.load_table_from_dataframe.called
+
+    def test_a_windowed_query_deletes_the_window_then_inserts(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        _declared_table(mock_client)
+        partition = il.TimePartition(datetime.date(2024, 1, 1))
+        context = IOContext(asset=_partitioned_asset(), window=partition.window, schema=_RowSchema)
+
+        dest.write_query(context, _QUERY)
+
+        statements = [call.args[0] for call in mock_client.query.call_args_list]
+        assert statements[0].startswith("DELETE FROM")
+        assert statements[1:] == [f"INSERT INTO `test-proj.ds.partitioned_asset` ({_COLUMNS}) {_SELECT}"]
+
+    def test_a_query_replaces_a_view_of_the_same_name(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        view = MagicMock(table_type="VIEW")
+        mock_client.get_table.side_effect = [view]
+
+        dest.write_query(_ctx(_partitioned_asset(), _RowSchema), _QUERY)
+
+        mock_client.delete_table.assert_called_once_with(view, not_found_ok=True)
+        created = mock_client.create_table.call_args.args[0]
+        assert [field.name for field in created.schema] == ["id", "cost", "day"]
+        assert created.time_partitioning.field == "day"
+        assert created.description == "Daily rows."
+        dry_run, statement = mock_client.query.call_args_list
+        assert (dry_run.args[0], dry_run.kwargs["job_config"].dry_run) == (_SELECT, True)
+        assert statement.args[0].startswith("MERGE `test-proj.ds.partitioned_asset`")
+        assert _calls(mock_client, "delete_table", "create_table", "query") == [
+            "query",
+            "delete_table",
+            "create_table",
+            "query",
+        ]
+
+    def test_a_view_whose_query_does_not_compile_is_kept(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        mock_client.get_table.return_value = MagicMock(table_type="VIEW")
+        mock_client.query.side_effect = BadRequest("No matching signature for operator >")
+
+        with pytest.raises(BadRequest, match="No matching signature"):
+            dest.write_query(_ctx(_declared_asset(), _RowSchema), _QUERY)
+
+        assert not mock_client.delete_table.called
+        assert not mock_client.create_table.called
+
+    def test_a_query_adds_the_declared_columns_the_table_lacks(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        table = _declared_table(mock_client)
+        table.schema = [bigquery.SchemaField("id", "INTEGER", description="Row id")]
+
+        dest.write_query(_ctx(_declared_asset(), _GrownSchema), "SELECT 1 AS id, 'EU' AS region")
+
+        updated, fields = mock_client.update_table.call_args.args
+        assert fields == ["schema"]
+        assert [(field.name, field.mode, field.description) for field in updated.schema] == [
+            ("id", "NULLABLE", "Row id"),
+            ("region", "NULLABLE", "Sales region"),
+        ]
+        assert _calls(mock_client, "update_table", "query") == ["update_table", "query"]
+
+    def test_a_failed_query_keeps_the_previous_rows(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        _declared_table(mock_client)
+        mock_client.query.return_value.result.side_effect = RuntimeError("bad query")
+
+        with pytest.raises(RuntimeError, match="bad query"):
+            dest.write_query(_ctx(_declared_asset(), _RowSchema), _QUERY)
+
+        assert not mock_client.delete_table.called
+        assert [call.args[0] for call in mock_client.query.call_args_list] == [_REPLACE]
 
 
 class TestDefinition:

@@ -6,7 +6,7 @@ from typing import Any
 
 from interloper.asset.base import Asset
 from interloper.asset.compute import Sql
-from interloper.asset.storage import External, View
+from interloper.asset.storage import External, Table, View
 from interloper.component.decorator import Decorator
 
 
@@ -57,10 +57,14 @@ class AssetDecorator(Decorator[Asset]):
     def order_totals(orders: list[il.Upstream]) -> str:
         return " UNION ALL ".join(f"SELECT date, total FROM {upstream.data.name}" for upstream in orders)
     ```
+
+    ``sql_asset`` runs the same query into a table created from the declared
+    ``schema``, which it therefore needs.
     """
 
 
 asset = AssetDecorator(Asset)
+sql_asset = AssetDecorator(Asset, compute=Sql(), storage=Table())
 sql_view = AssetDecorator(Asset, compute=Sql(), storage=View())
 
 

@@ -6,7 +6,7 @@ import ibis
 import ibis.expr.types as ir
 import interloper as il
 from interloper.errors import ConfigError
-from interloper_sql import ibis_view, latest
+from interloper_sql import ibis_asset, ibis_view, latest
 
 from interloper_assets.amazon_ads.star_schema import schemas
 
@@ -99,7 +99,7 @@ class AmazonAdsStarSchema(il.Source):
     dimensions take each entity's own row where it is collected, else its
     latest report, and the campaigns are completed by the fact's keys; the
     account dimension comes from each profile's entity row, else the facts.
-    Views are recreated on every run
+    Facts are views and dimensions tables, both rebuilt on every run
     over every profile of the organisation, a profile added later included;
     one with no table yet is skipped with a warning.
     """
@@ -188,7 +188,7 @@ class AmazonAdsStarSchema(il.Source):
             campaign_type=summed["campaign_type"],
         )
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAccounts,
         tags=["Dimension"],
         relations={"profiles": il.Relation("asset", "amazon_ads.profiles", many=True, optional=True)},
@@ -234,7 +234,7 @@ class AmazonAdsStarSchema(il.Source):
         )
         return latest(rows, "account_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimCampaigns,
         tags=["Dimension"],
         relations={
@@ -330,7 +330,7 @@ class AmazonAdsStarSchema(il.Source):
         )
         return latest(rows, "campaign_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAdGroups,
         tags=["Dimension"],
         relations={
@@ -390,7 +390,7 @@ class AmazonAdsStarSchema(il.Source):
         )
         return latest(rows, "ad_group_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAds,
         tags=["Dimension"],
         relations={

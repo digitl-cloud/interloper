@@ -198,3 +198,16 @@ class Destination(Component):
             ConfigError: Always; this destination holds no views.
         """
         raise ConfigError(f"Destination '{self.key}' does not support views")
+
+    def write_query(self, context: IOContext, query: Any) -> None:
+        """Replace the rows the context covers with a query's result, run where the data lives.
+
+        Args:
+            context: IO context carrying the target asset, the window and the declared schema.
+            query: Whatever a query compute's ``data()`` returned, in this
+                destination's own terms.
+
+        Raises:
+            ConfigError: Always; this destination runs no queries.
+        """
+        raise ConfigError(f"Destination '{self.key}' cannot store a query's result")

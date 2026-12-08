@@ -7,7 +7,7 @@ import pytest
 
 import interloper as il
 from interloper.destination import DatabaseDestination, IOContext, TableReference
-from interloper.errors import ConfigError, DataNotFoundError
+from interloper.errors import ConfigError, DataNotFoundError, RepresentationError
 from interloper.partitioning import (
     ListPartition,
     ListPartitionConfig,
@@ -52,6 +52,9 @@ class RecordingDatabase(DatabaseDestination):
     def replace_view(self, table, dataset, sql):
         self.calls.append(("replace_view", (table, dataset, sql)))
 
+    def insert_query(self, table, dataset, sql, context):
+        self.calls.append(("insert_query", (table, dataset, sql)))
+
 
 class TablelessDatabase(RecordingDatabase):
     """Database destination holding no table at all."""
@@ -70,6 +73,13 @@ class ViewlessDatabase(RecordingDatabase):
 
     def replace_view(self, table, dataset, sql):
         DatabaseDestination.replace_view(self, table, dataset, sql)
+
+
+class QuerylessDatabase(RecordingDatabase):
+    """Database destination that implements no query hook."""
+
+    def insert_query(self, table, dataset, sql, context):
+        DatabaseDestination.insert_query(self, table, dataset, sql, context)
 
 
 class OpenDatabase(RecordingDatabase):
@@ -223,6 +233,48 @@ class TestWrite:
         partition = TimePartition(datetime.date(2024, 1, 1))
         with pytest.warns(UserWarning, match="Partition column 'date' not found"):
             destination.write(make_io_context(partitioned_asset(), partition), [{"other": 1}])
+
+
+class TestWriteQuery:
+    """A query is written by running it into the table, after the window's rows are deleted."""
+
+    def test_a_query_replaces_the_window_then_inserts_its_result(self):
+        destination = RecordingDatabase(id="db")
+        partition = TimePartition(datetime.date(2024, 1, 1))
+        destination.write_query(make_io_context(partitioned_asset(), partition, schema=DateSchema), "SELECT 1")
+        where = PartitionFilter("date", bounds=(datetime.date(2024, 1, 1), datetime.date(2024, 1, 2)))
+        assert destination.calls == [
+            ("delete", ("partitioned_asset", None, where)),
+            ("insert_query", ("partitioned_asset", None, "SELECT 1")),
+        ]
+
+    def test_a_compilable_is_compiled_for_the_dialect(self):
+        class Definition:
+            def compile(self, dialect: str) -> str:
+                return f"SELECT '{dialect}' AS dialect"
+
+        destination = RecordingDatabase(id="db")
+        destination.write_query(make_io_context(plain_asset()), Definition())
+        assert destination.calls == [
+            ("delete", ("plain_asset", None, None)),
+            ("insert_query", ("plain_asset", None, "SELECT 'duckdb' AS dialect")),
+        ]
+
+    def test_a_backend_that_runs_no_queries_refuses_one(self):
+        destination = QuerylessDatabase(id="db")
+        with pytest.raises(ConfigError, match="cannot store a query's result"):
+            destination.write_query(make_io_context(plain_asset()), "SELECT 1")
+
+    def test_a_destination_that_holds_no_tables_refuses_one(self):
+        destination = il.MemoryDestination(id="memory")
+        with pytest.raises(ConfigError, match="cannot store a query's result"):
+            destination.write_query(make_io_context(plain_asset()), "SELECT 1")
+
+    def test_text_written_as_data_is_never_run(self):
+        destination = RecordingDatabase(id="db")
+        with pytest.raises(RepresentationError, match="No representation matches str"):
+            destination.write(make_io_context(plain_asset()), "SELECT 1")
+        assert ("insert_query", ("plain_asset", None, "SELECT 1")) not in destination.calls
 
 
 class TestInsertDataHook:

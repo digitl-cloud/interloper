@@ -6,7 +6,7 @@ import ibis
 import ibis.expr.types as ir
 import interloper as il
 from interloper.errors import ConfigError
-from interloper_sql import ibis_view, latest, local_date, union
+from interloper_sql import ibis_asset, ibis_view, latest, local_date, union
 
 from interloper_assets.snapchat_ads.star_schema import schemas
 
@@ -136,7 +136,7 @@ class SnapchatAdsStarSchema(il.Source):
     views give amounts in the account currency, taken from the account
     snapshot. Dimensions take their rows from the entity snapshots and fall
     back to the facts' keys, so every key a fact carries resolves; schedules
-    are read in the account's own timezone. Views are recreated on every run
+    are read in the account's own timezone. Facts are views and dimensions tables, both rebuilt on every run
     over every account of the organisation, an account added later included;
     one with no table yet is skipped with a warning.
     """
@@ -202,7 +202,7 @@ class SnapchatAdsStarSchema(il.Source):
             revenue=rows["revenue"],
         )
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAccounts,
         tags=["Dimension"],
         relations={"ad_accounts": il.Relation("asset", "snapchat_ads.ad_accounts", many=True, optional=True)},
@@ -239,7 +239,7 @@ class SnapchatAdsStarSchema(il.Source):
         )
         return latest(rows, "account_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimCampaigns,
         tags=["Dimension"],
         relations={"campaigns": il.Relation("asset", "snapchat_ads.campaigns", many=True, optional=True)},
@@ -295,7 +295,7 @@ class SnapchatAdsStarSchema(il.Source):
         )
         return latest(rows, "campaign_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAdGroups,
         tags=["Dimension"],
         relations={"ad_squads": il.Relation("asset", "snapchat_ads.ad_squads", many=True, optional=True)},
@@ -324,7 +324,7 @@ class SnapchatAdsStarSchema(il.Source):
         )
         return latest(squads, "ad_group_id", squads["as_of_date"].desc())
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAds,
         tags=["Dimension"],
         relations={"ads": il.Relation("asset", "snapchat_ads.ads", many=True, optional=True)},

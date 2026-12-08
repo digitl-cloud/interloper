@@ -5,7 +5,7 @@ from __future__ import annotations
 import ibis
 import interloper as il
 from interloper.errors import ConfigError
-from interloper_sql import ibis_view, latest, local_date, union
+from interloper_sql import ibis_asset, ibis_view, latest, local_date, union
 
 from interloper_assets.criteo.connector.source import Criteo
 from interloper_assets.criteo.star_schema import schemas
@@ -78,7 +78,7 @@ class CriteoStarSchema(il.Source):
     days. Campaigns carry no status, and nothing carries a
     creation or change time. An ad's campaign comes from its ad set, since
     the ad's own snapshot names only the ad set.
-    Views are recreated on every run
+    Facts are views and dimensions tables, both rebuilt on every run
     over every advertiser of the organisation, an advertiser added later included;
     one with no table yet is skipped with a warning.
     """
@@ -162,7 +162,7 @@ class CriteoStarSchema(il.Source):
             revenue=summed["revenue"],
         )
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAccounts,
         tags=["Dimension"],
         relations={
@@ -224,7 +224,7 @@ class CriteoStarSchema(il.Source):
         )
         return latest(rows, "account_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimCampaigns,
         tags=["Dimension"],
         relations={
@@ -291,7 +291,7 @@ class CriteoStarSchema(il.Source):
         )
         return latest(rows, "campaign_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAdGroups,
         tags=["Dimension"],
         relations={
@@ -391,7 +391,7 @@ class CriteoStarSchema(il.Source):
         )
         return latest(rows, "ad_group_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAds,
         tags=["Dimension"],
         relations={

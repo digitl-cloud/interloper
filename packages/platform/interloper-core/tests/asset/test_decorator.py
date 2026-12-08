@@ -264,3 +264,23 @@ class TestReferenceDecorator:
 
             @il.reference(table="events_*", bogus=1)
             def events() -> None: ...
+
+
+class TestSqlAssetDecorator:
+    """``il.sql_asset`` declares a query whose result is stored as a table."""
+
+    def test_the_query_is_stored_as_a_table(self):
+        @il.sql_asset(schema=DecoratorSchema, tags=["Dimension"])
+        def totals() -> str:
+            return "SELECT 1 AS value"
+
+        assert totals.compute == il.Sql()
+        assert isinstance(totals.storage, il.Table)
+        assert totals.tags == ["Dimension"]
+
+    def test_a_dialect_is_pinned_like_a_views(self):
+        @il.sql_asset(schema=DecoratorSchema, compute=il.Sql("bigquery"))
+        def totals() -> str:
+            return "SELECT 1 AS value"
+
+        assert totals.compute == il.Sql("bigquery")

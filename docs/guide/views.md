@@ -73,6 +73,19 @@ def totals(self, orders: list[il.Upstream]) -> ibis.Table:
 
 Every upstream of a `ibis_view` must declare a schema: that is what types its table.
 
+### Query tables
+
+`@il.sql_asset` is written like `@il.sql_view`, and `ibis_asset` like `ibis_view`, and both are
+stored as a table: each run runs the query into the asset's table, so a read scans the table
+instead of the query's upstreams. Use one for a query too
+costly to recompute on every read, such as a dimension built from every day of raw history. The
+table is created from the declared schema and keeps its columns and types (on BigQuery its modes and
+descriptions too), whatever the query's own; the query's columns are matched by name. It replaces a
+view of the same name, and a rebuild that fails leaves the previous rows. DuckDB and BigQuery run
+queries; a query asset over any other destination is refused when its graph is built. An
+unpartitioned table is rebuilt whole by every run, each run of a backfill included, so give it a job
+of its own.
+
 ## References
 
 ```py

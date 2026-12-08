@@ -1,6 +1,6 @@
 """Interloper SQL integration: portable Ibis queries, and a SQLAlchemy-backed destination behind the postgres extra."""
 
-from interloper_sql.query import Ibis, ibis_view, latest, local_date, union
+from interloper_sql.query import Ibis, ibis_asset, ibis_view, latest, local_date, union
 
 try:
     from interloper_sql.connection import SQLConnection
@@ -11,6 +11,7 @@ except ModuleNotFoundError as error:
         raise
     __all__ = [
         "Ibis",
+        "ibis_asset",
         "ibis_view",
         "latest",
         "local_date",
@@ -21,6 +22,7 @@ else:
         "Ibis",
         "SQLConnection",
         "SQLDestination",
+        "ibis_asset",
         "ibis_view",
         "latest",
         "local_date",

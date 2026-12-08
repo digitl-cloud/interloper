@@ -2,7 +2,7 @@
 
 How a platform's star schema is written in `interloper-assets`. Naming of the raw assets it reads is in [AGENTS.md](../../AGENTS.md#asset-naming) and their contents in [assets.md](assets.md); these rules govern the views built over them. They are binding for all produced code.
 
-A star schema is the platform's **public contract**: Looker, LEA, the cross-platform sources and client queries bind to its view names and columns. The views themselves are cheap to change (recreated on every run, no stored data, no backfill); their consumers are not. So the names below are fixed from the first implementation: a view gains a column when its platform starts filling one, and never renames, retypes or drops one. The internals behind it are free to evolve.
+A star schema is the platform's **public contract**: Looker, LEA, the cross-platform sources and client queries bind to its view names and columns. The views themselves are cheap to change: facts are views recreated on every run, dimensions are tables rebuilt by every run, and none is backfilled; their consumers are not. So the names below are fixed from the first implementation: a view gains a column when its platform starts filling one, and never renames, retypes or drops one. The internals behind it are free to evolve.
 
 ## 1. Every platform publishes the same views
 
@@ -86,6 +86,8 @@ The tiers are ranked with `interloper_sql.latest(rows, key, priority asc, as_of_
 
 Dimensions are type 1: the latest row wins. `as_of_date` says which day it reflects.
 
+A dimension is a table the star run rebuilds, so it holds the raw tables as of that run, while the facts, being views, read them live: a raw run that finishes after the star run (a retry, a backfill) shows in the facts at once and in the dimensions at the next star run, its new keys resolving only then. Run the star after such a raw run when a consumer cannot wait for the next schedule.
+
 ## 6. `as_of_date`, not `date`, on a dimension
 
 `date` is the fact's time key: one row per day, the column every query filters and the partition every job targets. A dimension's day is something else, the day the winning row was observed. Giving it the same name makes a fact-to-dimension join carry two `date` columns (BigQuery rejects `SELECT *` over them, Looker suffixes one silently) and invites filtering a dimension by day as if it were partitioned. `as_of_date` names what it is: the snapshot day the row reflects, not when its attributes became true. Entity assets are snapshot-partitioned ([assets.md](assets.md) rule 2), so an entity tier's `as_of_date` is exactly the day the vendor was read. A campaign's own schedule is `start_date` and `end_date` (rule 2); attribute history, if a client ever needs it, is a separate view at version grain with `valid_from` and `valid_to`, derived from the daily entity snapshots, never a change to the type 1 dimension.
@@ -96,6 +98,7 @@ Dimensions are type 1: the latest row wins. `as_of_date` says which day it refle
 - Relation names are the raw asset's key (`campaigns_stats`, `profiles`, `ads`). A relation over several keys lists them (`["amazon_ads.products_campaigns_stats", ...]`).
 - Upstreams follow the organisation: a relation with no binding reads every asset of the organisation it matches, so an account added later joins the views on their next run, and one with no table yet is skipped with a warning naming it. A binding (API, MCP, spec file) curates the relation to exactly what it names. Say so in the source docstring.
 - A star's own upstream sources (its `upstream` relation, the app's Upstream step) narrow it to chosen accounts: its relations then read only those sources' assets.
+- A star schema runs in its own job, scheduled after its platform's raw jobs: a backfill is one run per partition, and would rebuild every dimension in each of them.
 
 ## 8. Tests
 

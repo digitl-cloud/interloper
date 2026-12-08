@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
+from typing import ClassVar
 
 import pytest
 
 import interloper as il
+from interloper.events import Event, EventBus, EventType
 from interloper.runner import ExecutionStatus
+from tests.conftest import LazyCollection
 
 from .test_compute import RecordingWarehouse, Reporting, Shop
 
@@ -15,6 +18,21 @@ from .test_compute import RecordingWarehouse, Reporting, Shop
 class Events(il.Schema):
     event_date: str
     event_name: str
+
+
+class Total(il.Schema):
+    total: int | None
+
+
+@il.source
+class Rollup(il.Source):
+    @il.asset(
+        compute=il.Sql(),
+        schema=Total,
+        relations={"orders": il.Relation("asset", "shop.orders", many=True, optional=True)},
+    )
+    def totals(self, orders: list[il.Upstream]) -> str:
+        return " UNION ALL ".join(f"SELECT total FROM {upstream.data.name}" for upstream in orders)
 
 
 @il.source
@@ -32,8 +50,8 @@ class TestDeclaration:
             class Orphan(il.Asset):
                 compute = None
 
-    def test_a_table_a_query_computes_is_refused(self):
-        with pytest.raises(TypeError, match="computes a query"):
+    def test_a_query_table_without_a_schema_is_refused(self):
+        with pytest.raises(TypeError, match="declares no schema"):
 
             class Totals(il.Asset):
                 compute = il.Sql()
@@ -43,6 +61,48 @@ class TestDeclaration:
 
             class Rows(il.Asset):
                 storage = il.View()
+
+
+class QueryWarehouse(RecordingWarehouse):
+    """Warehouse double recording the queries it runs into tables."""
+
+    queries: ClassVar[list[tuple[str, str | None, str]]] = []
+
+    def insert_query(self, table, dataset, sql, context):
+        self.queries.append((table, dataset, sql))
+
+
+class TestTable:
+    def test_a_query_is_not_reported_empty(self):
+        @il.asset(compute=il.Sql(), schema=Total)
+        def totals() -> str:
+            return "SELECT 1 AS total"
+
+        captured: list[Event] = []
+        EventBus.subscribe(captured.append)
+        try:
+            totals(destinations=[QueryWarehouse(id="warehouse")]).materialize()
+            EventBus.flush(timeout=5.0)
+        finally:
+            EventBus.unsubscribe(captured.append)
+
+        assert QueryWarehouse.queries == [("totals", None, "SELECT 1 AS total")]
+        assert not [event for event in captured if "produced no data" in (event.metadata.get("message") or "")]
+        written = [event for event in captured if event.type is EventType.DEST_WRITE_COMPLETED]
+        assert [event.metadata.get("rows") for event in written] == [None]
+
+    def test_a_query_reads_the_upstreams_its_collection_loads(self):
+        warehouse = QueryWarehouse(id="warehouse")
+        shop_a = Shop(id="a", destinations=[warehouse])
+        shop_b = Shop(id="b", destinations=[warehouse])
+        collection = LazyCollection(shop_a, shop_b)
+
+        il.DAG(Rollup(destinations=[warehouse]), collection=collection).materialize()
+
+        assert QueryWarehouse.queries == [
+            ("totals", "rollup", 'SELECT total FROM "shop"."orders" UNION ALL SELECT total FROM "shop"."orders"')
+        ]
+        assert collection.loads == [(shop_a.orders.id, shop_b.orders.id)]
 
 
 class TestView:
@@ -248,5 +308,6 @@ class TestEditable:
 
 @pytest.fixture(autouse=True)
 def _reset() -> None:
+    QueryWarehouse.queries.clear()
     RecordingWarehouse.views.clear()
     il.MemoryDestination.clear()

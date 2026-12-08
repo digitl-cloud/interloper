@@ -149,7 +149,7 @@ class TestWiring:
 
     def test_views_are_unpartitioned_and_tagged(self):
         for asset in FacebookAdsStarSchema.asset_types:
-            assert isinstance(asset.storage, il.View)
+            assert isinstance(asset.storage, il.Table if asset.key.startswith("dim_") else il.View)
             assert asset.partitioning is None
             assert asset.schema is not None
         assert FacebookAdsStarSchema.fact_campaign_performance.tags == ["Fact"]
@@ -178,6 +178,28 @@ class TestStamping:
 
 
 class TestOnDuckDB:
+    def test_dimensions_are_tables_after_a_run(self, warehouse):
+        _seed(warehouse, "111", campaigns_entity=True)
+        _materialize(warehouse, _account("111", warehouse))
+        cursor = warehouse.connection.client.cursor()
+        try:
+            kinds = dict(
+                cursor.execute(
+                    "SELECT table_name, table_type FROM information_schema.tables "
+                    "WHERE table_schema = 'facebook_ads' AND (table_name LIKE 'dim%' OR table_name LIKE 'fact%')"
+                ).fetchall()
+            )
+        finally:
+            cursor.close()
+        assert kinds == {
+            "dim_accounts": "BASE TABLE",
+            "dim_ad_groups": "BASE TABLE",
+            "dim_ads": "BASE TABLE",
+            "dim_campaigns": "BASE TABLE",
+            "fact_ad_performance": "VIEW",
+            "fact_campaign_performance": "VIEW",
+        }
+
     def test_the_campaign_fact_sums_to_one_row_per_campaign_and_day(self, warehouse):
         first, second = _account("111", warehouse), _account("222", warehouse)
         _seed(warehouse, "111", campaigns_entity=True, two_report_rows=True)

@@ -6,7 +6,7 @@ import ibis
 import ibis.expr.types as ir
 import interloper as il
 from interloper.errors import ConfigError
-from interloper_sql import ibis_view, latest, union
+from interloper_sql import ibis_asset, ibis_view, latest, union
 
 from interloper_assets.facebook_ads import constants
 from interloper_assets.facebook_ads.star_schema import schemas
@@ -159,7 +159,7 @@ class FacebookAdsStarSchema(il.Source):
     one is collected, else from the report, else from the fact's own keys, so
     every key a fact carries resolves. Budgets, which Facebook sends in
     hundredths of most currencies but whole yen or won, are given in the
-    account's currency using its own offset. Views are recreated on every run
+    account's currency using its own offset. Facts are views and dimensions tables, both rebuilt on every run
     over every account of the organisation, an account added later included;
     one with no table yet is skipped with a warning.
     """
@@ -247,7 +247,7 @@ class FacebookAdsStarSchema(il.Source):
             revenue=rows["action_values_purchase"].cast("float64"),
         )
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAccounts,
         tags=["Dimension"],
         relations={
@@ -310,7 +310,7 @@ class FacebookAdsStarSchema(il.Source):
         )
         return latest(rows, "account_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimCampaigns,
         tags=["Dimension"],
         relations={
@@ -396,7 +396,7 @@ class FacebookAdsStarSchema(il.Source):
         campaigns = latest(rows, "campaign_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
         return _budget(campaigns, dim_accounts)
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAdGroups,
         tags=["Dimension"],
         relations={
@@ -481,7 +481,7 @@ class FacebookAdsStarSchema(il.Source):
         ad_groups = latest(rows, "ad_group_id", rows["priority"].asc(), rows["as_of_date"].desc()).drop("priority")
         return _budget(ad_groups, dim_accounts)
 
-    @ibis_view(
+    @ibis_asset(
         schema=schemas.DimAds,
         tags=["Dimension"],
         relations={
