@@ -3,7 +3,10 @@
 
 Every organisation one invocation adds gets the same population: demo sources
 with their assets, cron jobs over a share of them, connections, members
-with sessions, and a history of backfills, runs, executions and events. The
+with sessions, and a history of backfills, runs, executions and events;
+with ``--star-schemas``, also each advertising platform's connection,
+connector accounts and star schema, the campaign source and a Slack hook
+watching them and every job. The
 invocation's first organisation's components go through the store, as the app
 creates them; the others clone those rows, and a later invocation adds
 organisations of another shape after them. History is copied in with ``COPY``
@@ -54,6 +57,7 @@ STATE = Path(__file__).parent / "state"
 SESSIONS = STATE / "sessions.json"
 SOURCE_KEY = "demo_source"
 CONNECTION_KEY = "adtraction_connection"
+CAMPAIGN_KEY = "campaign_performance_analysis"
 MISSED_DAY_SHARE = 0.1
 ROLES = ("admin", "editor", "viewer")
 ERRORS = (
@@ -66,6 +70,43 @@ ERRORS = (
 
 
 # -- Shape ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class StarPlatform:
+    """An advertising platform whose connector accounts and star schema a population holds.
+
+    Attributes:
+        connector: Catalog key of the connector source, one per account.
+        connection: Catalog key of the connection the connectors share.
+        connection_config: Placeholder credentials the connection is created with.
+        discriminator: The connector's field naming its account.
+        star_schema: Catalog key of the platform's star schema source.
+    """
+
+    connector: str
+    connection: str
+    connection_config: dict[str, str]
+    discriminator: str
+    star_schema: str
+
+
+STAR_PLATFORMS = (
+    StarPlatform(
+        "facebook_ads",
+        "facebook_ads_connection",
+        {"access_token": "scale-placeholder", "app_id": "scale-placeholder", "app_secret": "scale-placeholder"},
+        "account_id",
+        "facebook_ads_star_schema",
+    ),
+    StarPlatform(
+        "tiktok_ads",
+        "tiktok_ads_connection",
+        {"access_token": "scale-placeholder"},
+        "advertiser_id",
+        "tiktok_ads_star_schema",
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -87,6 +128,8 @@ class Shape:
             one time in ten.
         connections: Connections, their secrets encrypted as the app stores them.
         members: Members per organisation, each with a session.
+        star_schemas: Connector accounts per platform, each platform with its star schema; with any, the
+            organisation also gets the campaign source and a hook watching them and every job (0 adds none).
     """
 
     sources: int
@@ -100,6 +143,7 @@ class Shape:
     gap_share: float
     connections: int
     members: int
+    star_schemas: int = 0
 
     @classmethod
     def from_args(cls, args: argparse.Namespace) -> Shape:
@@ -123,6 +167,7 @@ class Shape:
             gap_share=args.gap_share,
             connections=args.connections,
             members=args.members,
+            star_schemas=args.star_schemas,
         )
 
 
@@ -627,7 +672,7 @@ class Population:
         self._connection.execute("ANALYZE")
 
     def _components(self, org_id: uuid.UUID) -> None:
-        """Create the template organisation's destination, sources and jobs through the store, as the app does.
+        """Create the template organisation's components through the store, as the app does.
 
         The demo assets read their upstreams back from a destination, so
         every source writes to a CSV destination under ``state/csv``, which
@@ -659,7 +704,7 @@ class Population:
                 config={"api_token": f"scale-token-{index:03d}"},
             )
         targeted = sources[: int(len(sources) * self._shape.job_share)]
-        for index in range(self._shape.jobs):
+        jobs = [
             self._store.components.create(
                 org_id,
                 kind="job",
@@ -668,6 +713,71 @@ class Population:
                 config={"cron": f"{(index * 7) % 60} {5 + index % 4} * * *", "enabled": True},
                 relations={"targets": [source.id for source in targeted[index :: self._shape.jobs]]},
             )
+            for index in range(self._shape.jobs)
+        ]
+        if self._shape.star_schemas > 0:
+            self._star_schemas(org_id, destination.id, [source.id for source in targeted], [job.id for job in jobs])
+
+    def _star_schemas(
+        self, org_id: uuid.UUID, destination_id: uuid.UUID, watched: list[uuid.UUID], jobs: list[uuid.UUID]
+    ) -> None:
+        """Create each platform's connection, connector accounts and star schema, the campaign source and a hook.
+
+        No upstream or asset relation is written, so every cross-source relation stays automatic.
+
+        Args:
+            org_id: The organisation.
+            destination_id: The destination every source writes to.
+            watched: The demo sources the hook watches besides the ones created here.
+            jobs: The organisation's jobs, which the hook watches too: the scheduler matches a run's hooks
+                through its target, and every run targets a job.
+        """
+        star_ids = []
+        for platform in STAR_PLATFORMS:
+            connection = self._store.components.create(
+                org_id,
+                kind="connection",
+                key=platform.connection,
+                name=f"{platform.connector} connection",
+                config=platform.connection_config,
+            )
+            for index in range(self._shape.star_schemas):
+                self._store.components.create(
+                    org_id,
+                    kind="source",
+                    key=platform.connector,
+                    name=f"{platform.connector} {index:02d}",
+                    config={platform.discriminator: str(1000 + index)},
+                    relations={"connection": [connection.id], "destinations": [destination_id]},
+                )
+            star = self._store.components.create(
+                org_id,
+                kind="source",
+                key=platform.star_schema,
+                name=platform.star_schema,
+                config={},
+                relations={"destinations": [destination_id]},
+            )
+            star_ids.append(star.id)
+        campaign = self._store.components.create(
+            org_id,
+            kind="source",
+            key=CAMPAIGN_KEY,
+            name=CAMPAIGN_KEY,
+            config={},
+            relations={"destinations": [destination_id]},
+        )
+        slack = self._store.components.create(
+            org_id, kind="connection", key="slack_connection", name="Slack", config={"bot_token": "scale-placeholder"}
+        )
+        self._store.components.create(
+            org_id,
+            kind="hook",
+            key="slack_hook",
+            name="Slack failures",
+            config={"channel": "scale", "events": ["run_failed"]},
+            relations={"connection": [slack.id], "watches": [*watched, *star_ids, campaign.id, *jobs]},
+        )
 
     def _clone(self, org_id: uuid.UUID) -> None:
         """Copy the template organisation's components and relations into another.
@@ -683,10 +793,10 @@ class Population:
                 parameters,
             )
             self._connection.execute(
-                "INSERT INTO components (id, org_id, kind, key, name, parent_id, config, encrypted, created_at, "
-                "updated_at) SELECT m.new_id, %(org)s, c.kind, c.key, c.name, p.new_id, c.config, c.encrypted, now(), "
-                "now() FROM components c JOIN clone_map m ON m.old_id = c.id LEFT JOIN clone_map p ON p.old_id = "
-                "c.parent_id",
+                "INSERT INTO components (id, org_id, kind, key, name, parent_id, config, state, data, encrypted, "
+                "created_at, updated_at) SELECT m.new_id, %(org)s, c.kind, c.key, c.name, p.new_id, c.config, "
+                "c.state, c.data, c.encrypted, now(), now() FROM components c JOIN clone_map m ON m.old_id = c.id "
+                "LEFT JOIN clone_map p ON p.old_id = c.parent_id",
                 parameters,
             )
             self._connection.execute(
@@ -775,7 +885,15 @@ def main() -> None:
     parser.add_argument("--gap-share", type=float, default=0.0, help="share of executed assets that miss days")
     parser.add_argument("--connections", type=int, default=0, help="connections per organisation")
     parser.add_argument("--members", type=int, default=5, help="members per organisation, each with a session")
+    parser.add_argument(
+        "--star-schemas",
+        type=int,
+        default=0,
+        help="connector accounts per platform, each platform with its star schema; adds the campaign source and a hook",
+    )
     args = parser.parse_args()
+    if args.star_schemas > 0 and args.live_failure_rate > 0:
+        parser.error("--star-schemas needs --live-failure-rate 0: its hook would post to slack.com on a failed run")
 
     shape = Shape.from_args(args)
     population = Population(shape)

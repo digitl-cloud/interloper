@@ -1,6 +1,6 @@
 .PHONY: build docker-build docker-build-linux docker-push docker-build-push \
         compose-up compose-down compose-seed \
-        scale-up scale-down scale-reset scale-generate scale-scheduler scale-load
+        scale-up scale-down scale-reset scale-generate scale-scheduler scale-load scale-lineage
 
 
 # ###############
@@ -204,6 +204,7 @@ compose-seed:
 #   make scale-generate ARGS="--orgs 20"        # add organisations with history and sessions
 #   make scale-scheduler ARGS="--live-runs 3"   # scheduler loops + pods, in one terminal
 #   make scale-load ARGS="--stages 10,25,50"    # browsers, in another
+#   make scale-lineage ARGS="--repeat 5"        # time the toolkit's lineage tools on the database
 #   make scale-down                             # stop it and drop the database
 SCALE_DIR := dev/scale
 SCALE_ENV := INTERLOPER_POSTGRES_HOST=localhost \
@@ -236,3 +237,6 @@ scale-scheduler:
 
 scale-load:
 	cd $(DEV_DIR) && uv run python scale/load.py $(ARGS)
+
+scale-lineage:
+	cd $(DEV_DIR) && $(SCALE_ENV) uv run python scale/lineage.py $(ARGS)
