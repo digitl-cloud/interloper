@@ -11,8 +11,9 @@ the MCP annotations a client keys its behaviour on (``readOnlyHint``,
 tool's effect; the spec's defaults are the pessimistic ones, so reads say so
 explicitly. The writes are gated in
 the toolkit on the caller's role there; the annotations only tell the client when
-to ask the user first. A tool whose arguments carry credentials is not
-registered: they would travel through the client.
+to ask the user first. ``create_connections`` takes credentials already in
+the conversation; ``request_connection_setup`` is how a model asks the user
+for them.
 """
 
 from __future__ import annotations
@@ -207,8 +208,6 @@ def register_tools(mcp: MCPServer) -> None:
         mcp: The MCP server instance.
     """
     for tool in TOOLS:
-        if tool.carries_secrets:
-            continue
         mcp.add_tool(
             tool.bind(get_ctx, trailing=[ORGANISATION]),
             title=tool.title,

@@ -4,9 +4,7 @@ A surface (the agent, the MCP server) registers this table, plus its own
 tools for what only it can do, such as handing the user a form. The effect
 is the one fact a surface derives its behaviour from: MCP maps it to the
 annotations a client keys on, the agent to which calls wait for the user's
-approval. ``carries_secrets`` marks a tool whose arguments would carry
-credentials; a surface that transports arguments through a third party
-leaves it out.
+approval.
 """
 
 from __future__ import annotations
@@ -45,13 +43,11 @@ class Tool:
         effect: What it does to the platform.
         title: Its human-readable name, an imperative a person can scan
             (``Trigger a run``), for surfaces that show tools to people.
-        carries_secrets: Whether its arguments carry credentials.
     """
 
     fn: types.FunctionType
     effect: Effect
     title: str
-    carries_secrets: bool = False
 
     @property
     def name(self) -> str:
@@ -173,7 +169,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool(collection.bind_relation, Effect.EDIT, "Bind a relation"),
     Tool(collection.unbind_relation, Effect.EDIT, "Unbind a relation"),
     Tool(collection.check_connection, Effect.READ_PROVIDER, "Check a connection"),
-    Tool(collection.create_connections, Effect.CREATE, "Create connections", carries_secrets=True),
+    Tool(collection.create_connections, Effect.CREATE, "Create connections"),
     # Sources and jobs
     Tool(sources.resolve_source_field_options, Effect.READ_PROVIDER, "Fetch a source field's options"),
     Tool(sources.create_source, Effect.CREATE, "Create a source"),
