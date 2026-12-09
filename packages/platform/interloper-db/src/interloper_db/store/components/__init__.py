@@ -2,8 +2,8 @@
 
 from interloper_db.store.components.base import (
     COMPONENT_LOAD_OPTIONS,
+    SENSITIVE_KINDS,
     Applied,
-    ComponentOutline,
     ComponentQuery,
     ComponentReading,
     ComponentStatus,
@@ -14,8 +14,8 @@ from interloper_db.store.components.declaration import Declaration, Declarations
 
 __all__ = [
     "COMPONENT_LOAD_OPTIONS",
+    "SENSITIVE_KINDS",
     "Applied",
-    "ComponentOutline",
     "ComponentQuery",
     "ComponentReading",
     "ComponentStatus",

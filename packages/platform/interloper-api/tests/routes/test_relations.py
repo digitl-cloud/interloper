@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from interloper_db import Organisation, Page, Profile, RelationQuery
+from interloper_db import Edge, Organisation, Page, Profile, RelationQuery
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
 from interloper_api.auth import Login
@@ -36,8 +36,8 @@ def _viewer_scope(org_id: UUID) -> OrgScope:
     return OrgScope(credential=caller, organisation=cast(Organisation, SimpleNamespace(id=org_id)), role="viewer")
 
 
-def _relation(relation: str, from_kind: str, to_kind: str) -> SimpleNamespace:
-    return SimpleNamespace(from_id=uuid4(), relation=relation, to_id=uuid4(), from_kind=from_kind, to_kind=to_kind)
+def _relation(relation: str, from_kind: str, to_kind: str) -> Edge:
+    return Edge(str(uuid4()), relation, str(uuid4()), from_kind, to_kind)
 
 
 class RelationStore:
@@ -45,11 +45,11 @@ class RelationStore:
 
     def __init__(self) -> None:
         """Set up the rows and the recorder."""
-        self.rows: list[Any] = []
+        self.rows: list[Edge] = []
         self.listed: list[tuple[UUID, RelationQuery]] = []
         self.edges = self._edges
 
-    def _edges(self, query: RelationQuery) -> Page[Any]:
+    def _edges(self, query: RelationQuery) -> Page[Edge]:
         self.listed.append((_ORG_ID, query))
         rows = [
             row

@@ -26,10 +26,10 @@ from __future__ import annotations
 
 import builtins
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
-from datetime import date, datetime
+from dataclasses import dataclass, field
+from datetime import datetime
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import interloper as il
@@ -37,8 +37,7 @@ from interloper.catalog import Catalog
 from interloper.errors import CatalogKeyError, ConfigError
 from interloper.partitioning import TimeGranularity
 from sqlalchemy import Engine, or_
-from sqlalchemy import select as sa_select
-from sqlalchemy.orm import aliased, selectinload
+from sqlalchemy.orm import selectinload
 from sqlmodel import Session, col, select
 
 from interloper_db.errors import ComponentExistsError, InUseError, NotFoundError, ReadOnlyError
@@ -48,6 +47,9 @@ from interloper_db.store.components.declaration import Declaration
 from interloper_db.store.page import Page, PageQuery
 from interloper_db.store.quotas import QUOTA_MAX_ASSETS_PER_SOURCE, QuotaStore
 from interloper_db.store.relations import RelationStore
+
+if TYPE_CHECKING:
+    from interloper_db.store.collection import ComponentRef
 
 SENSITIVE_KINDS = tuple(kind for kind, anchor in il.KINDS.items() if anchor.sensitive)
 """The kinds whose payload is stored encrypted, so reading a row of one has to decode it."""
@@ -145,130 +147,6 @@ class ComponentReading:
 
 #: The state key holding the digest of what a file last declared for a row.
 DECLARED_DIGEST = "declared_digest"
-
-
-@dataclass(frozen=True)
-class ComponentOutline:
-    """A component reduced to what names it and tells its state, with no payload and no relation.
-
-    Attributes:
-        id: The component.
-        kind: Its kind.
-        parent_id: The source that owns it, for an owned asset.
-        enabled: Whether its config leaves it enabled, as ``Component.enabled`` reads it.
-        status: Its status, the one :meth:`ComponentStore.read` gives its row.
-        key: Its definition key.
-        source_key: The key of the source that owns it, for an owned asset.
-        name: Its name, ``None`` when it has none.
-        start: The first day its partitions are owed, as ``Component.start`` reads it.
-    """
-
-    id: UUID
-    kind: str
-    parent_id: UUID | None
-    enabled: bool
-    status: ComponentStatus
-    key: str
-    source_key: str | None
-    name: str | None
-    start: date | None
-
-    @property
-    def qualified_key(self) -> str:
-        """The catalog key, qualified by the owning source's key, as ``Component.qualified_key`` reads it.
-
-        Returns:
-            ``source.asset`` for an owned asset, the bare key otherwise.
-        """
-        return str(il.ComponentIdentity(self.source_key, self.key))
-
-    @classmethod
-    def read_organisation(
-        cls, engine: Engine, org_id: UUID, catalog: Catalog, *, component_id: UUID | None = None
-    ) -> builtins.list[ComponentOutline]:
-        """Read the outlines of an organisation's components in one statement, decrypting nothing.
-
-        Args:
-            engine: The database engine to read through.
-            org_id: The organisation.
-            catalog: The catalog the keys resolve against.
-            component_id: Keep only this component; ``None`` keeps every one.
-
-        Returns:
-            One outline per row, in no particular order.
-        """
-        parent = aliased(Component)
-        statement = (
-            sa_select(*cls.columns(Component, parent))
-            .outerjoin(parent, col(parent.id) == col(Component.parent_id))
-            .where(col(Component.org_id) == org_id)
-        )
-        if component_id is not None:
-            statement = statement.where(col(Component.id) == component_id)
-        with session_scope(engine) as session:
-            rows = session.connection().execute(statement).all()
-        return cls.from_rows(rows, catalog)
-
-    @staticmethod
-    def columns(component: type[Component], parent: type[Component]) -> tuple[Any, ...]:
-        """The columns an outline is read from, which `from_rows` takes in this order.
-
-        Args:
-            component: The component table, or an alias of it, outlined.
-            parent: An alias of the component table, outer-joined as the
-                component's parent.
-
-        Returns:
-            The id, kind, parent id, enabled flag, owning source's key, key,
-            name, and the component's and its source's ``start``.
-        """
-        return (
-            col(component.id),
-            col(component.kind),
-            col(component.parent_id),
-            col(component.config)["enabled"].as_boolean().is_not(False),
-            col(parent.key),
-            col(component.key),
-            col(component.name),
-            col(component.config)["start"].as_string(),
-            col(parent.config)["start"].as_string(),
-        )
-
-    @classmethod
-    def from_rows(cls, rows: Iterable[Sequence[Any]], catalog: Catalog) -> builtins.list[ComponentOutline]:
-        """Outline rows read through `columns`, decrypting nothing.
-
-        The status is the catalog's answer for the key (`ComponentStatus.of_key`),
-        resolved once per definition however many rows instantiate it.
-
-        Args:
-            rows: The rows, each holding the values `columns` reads, in its order.
-            catalog: The catalog the keys resolve against.
-
-        Returns:
-            One outline per row, in the rows' order.
-        """
-        statuses: dict[il.ComponentIdentity, ComponentStatus] = {}
-        outlines = []
-        for row_id, kind, parent_id, enabled, source_key, key, name, own_start, source_start in rows:
-            identity = il.ComponentIdentity(source_key, key)
-            if identity not in statuses:
-                statuses[identity] = ComponentStatus.of_key(str(identity), catalog)
-            start = own_start or source_start
-            outlines.append(
-                cls(
-                    row_id,
-                    kind,
-                    parent_id,
-                    enabled,
-                    statuses[identity],
-                    key=key,
-                    source_key=source_key,
-                    name=name,
-                    start=date.fromisoformat(start) if start else None,
-                )
-            )
-        return outlines
 
 
 @dataclass(frozen=True)
@@ -836,29 +714,6 @@ class ComponentStore:
             discriminator=str(discriminator) if discriminator else None,
         )
 
-    def outlines(self, org_id: UUID, *, kinds: Sequence[str] | None = None) -> builtins.list[ComponentOutline]:
-        """Outline the components of an organisation without loading their rows.
-
-        The outlines are read in one statement. A row is loaded
-        only where its status depends on its own content: a sensitive kind's
-        payload has to decode.
-
-        Args:
-            org_id: Organisation UUID.
-            kinds: Keep these kinds; ``None`` keeps every kind.
-
-        Returns:
-            One outline per component, in no particular order.
-        """
-        outlines = ComponentOutline.read_organisation(self._engine, org_id, self._catalog)
-        if kinds is not None:
-            outlines = [outline for outline in outlines if outline.kind in kinds]
-        sensitive_kinds = [kind for kind in SENSITIVE_KINDS if kinds is None or kind in kinds]
-        sensitive = select(Component).where(Component.org_id == org_id, col(Component.kind).in_(sensitive_kinds))
-        with session_scope(self._engine) as session:
-            decoded = {row.id: self.read(row).status for row in session.exec(sensitive).all()}
-        return [replace(outline, status=decoded.get(outline.id, outline.status)) for outline in outlines]
-
     def _current_config(self, db_component: Component) -> dict[str, Any] | None:
         """The row's stored config payload, decoding secret kinds.
 
@@ -1210,23 +1065,24 @@ class ComponentStore:
             )
         return granularities
 
-    def asset_partitionings(self, assets: Iterable[Component | ComponentOutline]) -> dict[UUID, il.TimePartitionConfig]:
-        """The partitioning of each partitioned asset among some asset rows.
+    def asset_partitionings(self, assets: Iterable[ComponentRef]) -> dict[str, il.TimePartitionConfig]:
+        """The partitioning of each partitioned asset among some assets.
 
         Partitioning lives on the catalog definition, never on the row, which
         resolves by its qualified key, so the assets of one definition share
-        one partitioning. A row whose key does not resolve (a drifted key, a
-        disabled or missing source) is skipped, as is an unpartitioned asset.
+        one partitioning. An asset whose key does not resolve (a drifted key,
+        a disabled or missing source) is skipped, as is an unpartitioned asset.
 
         Args:
-            assets: The asset rows, their parents loaded, or their outlines.
+            assets: The assets' refs.
 
         Returns:
-            Each time- or snapshot-partitioned asset's partitioning by row id; an asset
-            partitioned another way has no coverage yet and is skipped.
+            Each time- or snapshot-partitioned asset's partitioning by its
+            ref's id; an asset partitioned another way has no coverage yet and
+            is skipped.
         """
         by_key: dict[str, il.TimePartitionConfig | None] = {}
-        partitionings: dict[UUID, il.TimePartitionConfig] = {}
+        partitionings: dict[str, il.TimePartitionConfig] = {}
         for asset in assets:
             key = asset.qualified_key
             if key not in by_key:
@@ -1245,7 +1101,7 @@ class ComponentStore:
             job: The job row, its relations loaded.
 
         Returns:
-            The asset rows, oldest first, their parents loaded.
+            The asset rows, oldest first.
         """
         targets = [relation.to_id for relation in job.out_relations if relation.relation == "targets"]
         statement = (
@@ -1254,7 +1110,6 @@ class ComponentStore:
                 Component.kind == "asset",
                 col(Component.id).in_(targets) | col(Component.parent_id).in_(targets),
             )
-            .options(selectinload(Component.parent))  # ty: ignore[invalid-argument-type]
             .order_by(col(Component.created_at), col(Component.id))
         )
         with session_scope(self._engine) as session:

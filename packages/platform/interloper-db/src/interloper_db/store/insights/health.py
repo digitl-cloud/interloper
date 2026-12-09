@@ -23,7 +23,8 @@ from uuid import UUID
 from interloper.partitioning import TimePartitionWindow
 
 from interloper_db.models import Component, Run, RunStatus
-from interloper_db.store.components import ComponentOutline, ComponentStatus
+from interloper_db.store.collection import ComponentRef
+from interloper_db.store.components import ComponentStatus
 from interloper_db.store.insights.failures import ErrorGroup
 
 OVERDUE_AFTER = dt.timedelta(minutes=15)
@@ -169,28 +170,34 @@ class Attention:
         return items
 
     @staticmethod
-    def drifted(outlines: list[ComponentOutline]) -> dict[UUID, ComponentStatus]:
-        """The components to flag as drifted: those whose catalog status is not ``ok``.
+    def drifted(refs: list[ComponentRef], unreadable: set[str]) -> dict[str, ComponentStatus]:
+        """The components to flag as drifted: those whose key does not resolve, or whose payload does not decrypt.
 
-        An owned asset whose source is itself drifted is left out: it drifts
-        because its source does, and the source's one item covers it.
+        The key answers first, as `ComponentStore.read` has it: a ref whose
+        status is not ``ok`` drifts with that status, and one whose key
+        resolves drifts as ``unreadable`` when its payload does not decrypt,
+        which only a read of its row tells. An owned asset whose source is
+        itself drifted is left out: it drifts because its source does, and
+        the source's one item covers it.
 
         Args:
-            outlines: Every component's outline.
+            refs: Every component's ref.
+            unreadable: The ids of the components whose payload does not decrypt.
 
         Returns:
             The status of each drifted component whose parent, if any, is not
             drifted, by component id.
         """
-        drifted = {outline.id for outline in outlines if outline.status is not ComponentStatus.OK}
-        return {
-            outline.id: outline.status
-            for outline in outlines
-            if outline.id in drifted and outline.parent_id not in drifted
-        }
+        statuses: dict[str, ComponentStatus] = {}
+        for ref in refs:
+            if ref.status is not ComponentStatus.OK:
+                statuses[ref.id] = ref.status
+            elif ref.id in unreadable:
+                statuses[ref.id] = ComponentStatus.UNREADABLE
+        return {ref.id: statuses[ref.id] for ref in refs if ref.id in statuses and ref.parent_id not in statuses}
 
     @classmethod
-    def from_drift(cls, components: list[Component], statuses: dict[UUID, ComponentStatus]) -> list[Attention]:
+    def from_drift(cls, components: list[Component], statuses: dict[str, ComponentStatus]) -> list[Attention]:
         """Flag the drifted components.
 
         Args:
@@ -200,7 +207,7 @@ class Attention:
         Returns:
             One item per row, in the rows' order.
         """
-        return [cls("drift", None, component=component, status=statuses[component.id]) for component in components]
+        return [cls("drift", None, component=component, status=statuses[str(component.id)]) for component in components]
 
     @classmethod
     def from_overdue(cls, jobs: list[JobHealth]) -> list[Attention]:
@@ -236,32 +243,32 @@ class KindInventory:
     disabled: int
 
     @classmethod
-    def from_outlines(
-        cls, outlines: list[ComponentOutline], failing: set[UUID], attention: set[UUID]
-    ) -> list[KindInventory]:
+    def from_refs(cls, refs: list[ComponentRef], failing: set[str], attention: set[str]) -> list[KindInventory]:
         """Count each kind's components by state, first match winning: disabled, failing, attention, healthy.
 
         Args:
-            outlines: Every component's outline.
-            failing: The failing components.
-            attention: Components needing attention for a reason other than drift.
+            refs: Every component's ref.
+            failing: The ids of the failing components.
+            attention: The ids of the components needing attention for what
+                their ref's status does not say: a failed renewal, a payload
+                that does not decrypt.
 
         Returns:
             One row per kind in :data:`INVENTORY_KINDS`, in that order.
         """
         counts: dict[str, Counter[str]] = {kind: Counter() for kind in INVENTORY_KINDS}
-        for outline in outlines:
-            if outline.kind not in counts:
+        for ref in refs:
+            if ref.kind not in counts:
                 continue
-            if not outline.enabled:
+            if not ref.enabled:
                 state = "disabled"
-            elif outline.id in failing:
+            elif ref.id in failing:
                 state = "failing"
-            elif outline.status is not ComponentStatus.OK or outline.id in attention:
+            elif ref.status is not ComponentStatus.OK or ref.id in attention:
                 state = "attention"
             else:
                 state = "healthy"
-            counts[outline.kind][state] += 1
+            counts[ref.kind][state] += 1
         return [
             cls(kind, tally.total(), tally["healthy"], tally["failing"], tally["attention"], tally["disabled"])
             for kind, tally in counts.items()
@@ -274,13 +281,13 @@ class OrgHealth:
 
     Attributes:
         jobs: Every job's health.
-        failing: The failing components: jobs, assets, the sources of failing
-            assets, and hooks.
+        failing: The ids of the failing components: jobs, assets, the sources
+            of failing assets, and hooks.
         attention: What needs a person, unsorted.
         inventory: Each kind's components by state.
     """
 
     jobs: list[JobHealth]
-    failing: set[UUID]
+    failing: set[str]
     attention: list[Attention]
     inventory: list[KindInventory]

@@ -3,11 +3,9 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from uuid import UUID
 
 from interloper_db import NotFoundError, RelationQuery
-from interloper_db.store import Collection
-from interloper_db.store.components import ComponentOutline
+from interloper_db.store import Collection, ComponentRef
 
 from interloper_toolkit.context import ToolkitContext
 from interloper_toolkit.models import (
@@ -38,7 +36,7 @@ def get_upstream(ctx: ToolkitContext, asset_id: str) -> UpstreamResult | ToolErr
     try:
         collection = ctx.store.collection(ctx.org_id)
         assets = _assets(collection)
-        target = _require_asset(assets, asset_id)
+        target = _require_asset(collection, asset_id)
 
         upstream = []
         for dep in collection.edges(_ASSET_EDGES).items:
@@ -46,7 +44,7 @@ def get_upstream(ctx: ToolkitContext, asset_id: str) -> UpstreamResult | ToolErr
                 asset = assets[dep.to_id]
                 upstream.append(
                     RelationEdge(
-                        asset_id=str(dep.to_id),
+                        asset_id=dep.to_id,
                         relation=dep.relation,
                         asset_key=asset.key,
                         source_id=str(asset.parent_id),
@@ -69,7 +67,7 @@ def get_downstream(ctx: ToolkitContext, asset_id: str) -> DownstreamResult | Too
     try:
         collection = ctx.store.collection(ctx.org_id)
         assets = _assets(collection)
-        target = _require_asset(assets, asset_id)
+        target = _require_asset(collection, asset_id)
 
         downstream = []
         for dep in collection.edges(_ASSET_EDGES).items:
@@ -77,7 +75,7 @@ def get_downstream(ctx: ToolkitContext, asset_id: str) -> DownstreamResult | Too
                 asset = assets[dep.from_id]
                 downstream.append(
                     RelationEdge(
-                        asset_id=str(dep.from_id),
+                        asset_id=dep.from_id,
                         relation=dep.relation,
                         asset_key=asset.key,
                         source_id=str(asset.parent_id),
@@ -101,12 +99,12 @@ def get_full_lineage(ctx: ToolkitContext, asset_id: str, direction: str = "upstr
     try:
         collection = ctx.store.collection(ctx.org_id)
         assets = _assets(collection)
-        target = _require_asset(assets, asset_id)
+        target = _require_asset(collection, asset_id)
         adj, asset_info = _build_adjacency(collection, assets, direction)
 
-        visited: set[UUID] = set()
+        visited: set[str] = set()
         result: list[LineageItem] = []
-        queue: list[tuple[UUID, int]] = [(target, 0)]
+        queue: list[tuple[str, int]] = [(target, 0)]
 
         while queue:
             current, depth = queue.pop(0)
@@ -115,7 +113,7 @@ def get_full_lineage(ctx: ToolkitContext, asset_id: str, direction: str = "upstr
             visited.add(current)
             if current != target:
                 info = asset_info.get(current, {})
-                result.append(LineageItem(asset_id=str(current), depth=depth, **info))
+                result.append(LineageItem(asset_id=current, depth=depth, **info))
             queue.extend((neighbor, depth + 1) for neighbor in adj.get(current, []) if neighbor not in visited)
 
         return LineageResult(
@@ -139,12 +137,12 @@ def impact_analysis(ctx: ToolkitContext, asset_id: str) -> ImpactAnalysis | Tool
     try:
         collection = ctx.store.collection(ctx.org_id)
         assets = _assets(collection)
-        target = _require_asset(assets, asset_id)
+        target = _require_asset(collection, asset_id)
         adj, asset_info = _build_adjacency(collection, assets, "downstream")
 
-        visited: set[UUID] = set()
+        visited: set[str] = set()
         affected: list[LineageItem] = []
-        queue: list[tuple[UUID, int]] = [(target, 0)]
+        queue: list[tuple[str, int]] = [(target, 0)]
 
         while queue:
             current, depth = queue.pop(0)
@@ -153,7 +151,7 @@ def impact_analysis(ctx: ToolkitContext, asset_id: str) -> ImpactAnalysis | Tool
             visited.add(current)
             if current != target:
                 info = asset_info.get(current, {})
-                affected.append(LineageItem(asset_id=str(current), depth=depth, **info))
+                affected.append(LineageItem(asset_id=current, depth=depth, **info))
             queue.extend((neighbor, depth + 1) for neighbor in adj.get(current, []) if neighbor not in visited)
 
         # Group by source
@@ -178,13 +176,11 @@ def cross_source_dependencies(ctx: ToolkitContext) -> CrossSourceDependencies | 
     """
     try:
         collection = ctx.store.collection(ctx.org_id)
-        asset_source: dict[UUID, UUID | None] = {}
-        asset_info: dict[UUID, AssetRef] = {}
+        asset_source: dict[str, str | None] = {}
+        asset_info: dict[str, AssetRef] = {}
         for asset_id, asset in _assets(collection).items():
             asset_source[asset_id] = asset.parent_id
-            asset_info[asset_id] = AssetRef(
-                asset_key=asset.key, source_id=str(asset.parent_id) if asset.parent_id else ""
-            )
+            asset_info[asset_id] = AssetRef(asset_key=asset.key, source_id=asset.parent_id or "")
 
         cross_deps = []
         for dep in collection.edges(_ASSET_EDGES).items:
@@ -193,9 +189,9 @@ def cross_source_dependencies(ctx: ToolkitContext) -> CrossSourceDependencies | 
             if src_down and src_up and src_down != src_up:
                 cross_deps.append(
                     CrossSourceEdge(
-                        downstream_asset_id=str(dep.from_id),
+                        downstream_asset_id=dep.from_id,
                         downstream=asset_info.get(dep.from_id, AssetRef()),
-                        upstream_asset_id=str(dep.to_id),
+                        upstream_asset_id=dep.to_id,
                         upstream=asset_info.get(dep.to_id, AssetRef()),
                         relation=dep.relation,
                     )
@@ -209,42 +205,44 @@ def cross_source_dependencies(ctx: ToolkitContext) -> CrossSourceDependencies | 
 # -- Helpers -------------------------------------------------------------------
 
 
-def _assets(collection: Collection) -> dict[UUID, ComponentOutline]:
+def _assets(collection: Collection) -> dict[str, ComponentRef]:
     """The organisation's assets by id, from the collection's one read.
 
     Args:
         collection: The collection the tool call reads through.
 
     Returns:
-        Each asset's outline, keyed by its id.
+        Each asset's ref, keyed by its id.
     """
-    return {outline.id: outline for outline in collection.outlines() if outline.kind == "asset"}
+    return {ref.id: ref for ref in collection.refs() if ref.kind == "asset"}
 
 
-def _require_asset(assets: dict[UUID, ComponentOutline], asset_id: str) -> UUID:
+def _require_asset(collection: Collection, asset_id: str) -> str:
     """Resolve an asset id the caller passed to an asset of the organisation.
 
+    Called once `_assets` read the organisation, so the lookup costs no statement.
+
     Args:
-        assets: The organisation's assets by id.
-        asset_id: The id as the tool received it.
+        collection: The collection the tool call reads through.
+        asset_id: The id as the tool received it, in any spelling of its UUID.
 
     Returns:
-        The asset's id.
+        The asset's id, as the collection keys it.
 
     Raises:
-        NotFoundError: If the id names no asset of the organisation.
+        NotFoundError: If the id names no asset of the organisation, or is no UUID.
     """
-    target = UUID(asset_id)
-    if target not in assets:
-        raise NotFoundError(f"Asset {target} not found")
-    return target
+    asset = collection.get(asset_id)
+    if asset is None or asset.kind != "asset":
+        raise NotFoundError(f"Asset {asset_id} not found")
+    return asset.id
 
 
 def _build_adjacency(
     collection: Collection,
-    assets: dict[UUID, ComponentOutline],
+    assets: dict[str, ComponentRef],
     direction: str,
-) -> tuple[dict[UUID, list[UUID]], dict[UUID, dict[str, str]]]:
+) -> tuple[dict[str, list[str]], dict[str, dict[str, str]]]:
     """Build an adjacency map and asset info lookup from all asset-to-asset relations.
 
     Args:
@@ -259,13 +257,13 @@ def _build_adjacency(
     asset_info = {
         asset_id: {
             "asset_key": asset.key,
-            "source_id": str(asset.parent_id) if asset.parent_id else "",
+            "source_id": asset.parent_id or "",
             "source_key": (asset.source_key or "unknown") if asset.parent_id else "",
         }
         for asset_id, asset in assets.items()
     }
 
-    adj: dict[UUID, list[UUID]] = defaultdict(list)
+    adj: dict[str, list[str]] = defaultdict(list)
     for dep in collection.edges(_ASSET_EDGES).items:
         if direction == "upstream":
             adj[dep.from_id].append(dep.to_id)

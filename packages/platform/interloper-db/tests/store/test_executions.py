@@ -286,7 +286,7 @@ class TestLatestFailed:
         _components(recovered, broke, never_ran)
         _components(renewal, kind="connection")
 
-        assert store.executions.latest_failed(_ORG_ID) == {broke, renewal}
+        assert store.executions.latest_failed(_ORG_ID) == {str(broke), str(renewal)}
 
     def test_other_organisations_and_deleted_components_stay_out(self, store: Store) -> None:
         other_org = uuid4()
@@ -300,7 +300,7 @@ class TestLatestFailed:
         _components(foreign, org_id=other_org)
 
         assert store.executions.latest_failed(_ORG_ID) == set()
-        assert store.executions.latest_failed(other_org) == {foreign}
+        assert store.executions.latest_failed(other_org) == {str(foreign)}
 
 
 class TestCounts:

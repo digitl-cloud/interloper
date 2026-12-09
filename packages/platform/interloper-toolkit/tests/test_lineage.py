@@ -75,6 +75,14 @@ class TestLineage:
         assert result.status == "error"
         assert result.error == f"Asset {ids['c']} not found"
 
+    def test_an_id_that_is_no_uuid_is_not_found(self, ctx: ToolkitContext):
+        _seed_chain(ctx.org_id)
+
+        result = lineage.get_upstream(ctx, "nope")
+
+        assert result.status == "error"
+        assert result.error == "Asset nope not found"
+
     def test_get_upstream_reports_relation_name(
         self, ctx: ToolkitContext, store: Store, create_source: Callable[[UUID, str], Component]
     ):
@@ -144,6 +152,37 @@ class TestLineage:
         assert result.status == "success"
         assert result.lineage_count == 1
         assert all(item.asset_key for item in result.lineage)
+
+
+def test_lineage_outputs_keep_their_shape(ctx: ToolkitContext):
+    ids = _seed_chain(ctx.org_id)
+    solo = Component(org_id=ctx.org_id, kind="asset", key="solo")
+    solo_id = str(solo.id)
+    reads_solo = ComponentRelation(
+        from_id=ids["a"], to_id=solo.id, relation="solo", org_id=ctx.org_id, from_kind="asset", to_kind="asset"
+    )
+    with Session(engine_module.get_engine()) as session:
+        session.add_all([solo, reads_solo])
+        session.commit()
+    source_id = str(ids["source"])
+
+    upstream = lineage.get_upstream(ctx, str(ids["a"]))
+    full = lineage.get_full_lineage(ctx, str(ids["c"]), "upstream")
+    crossing = lineage.cross_source_dependencies(ctx)
+
+    assert upstream.model_dump() == {
+        "status": "success",
+        "asset_id": str(ids["a"]),
+        "upstream": [{"asset_id": solo_id, "relation": "solo", "asset_key": "solo", "source_id": "None"}],
+    }
+    assert full.status == "success"
+    assert crossing.status == "success"
+    assert [item.model_dump() for item in full.lineage] == [
+        {"asset_id": str(ids["b"]), "depth": 1, "asset_key": "b", "source_id": source_id, "source_key": "facebook_ads"},
+        {"asset_id": str(ids["a"]), "depth": 2, "asset_key": "a", "source_id": source_id, "source_key": "facebook_ads"},
+        {"asset_id": solo_id, "depth": 3, "asset_key": "solo", "source_id": "", "source_key": ""},
+    ]
+    assert crossing.cross_source_count == 0
 
 
 def test_lineage_statements_do_not_grow_with_edges(ctx: ToolkitContext):

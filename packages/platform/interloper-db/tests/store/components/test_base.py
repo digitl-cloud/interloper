@@ -18,8 +18,8 @@ from sqlmodel import Session, select
 from interloper_db import ComponentExistsError, InUseError, NotFoundError, ReadOnlyError
 from interloper_db.models import Component, ComponentRelation, table_of
 from interloper_db.settings import QuotaSettings
-from interloper_db.store import ComponentQuery, RelationQuery, Store
-from interloper_db.store.components import ComponentOutline, ComponentStatus
+from interloper_db.store import ComponentQuery, ComponentRef, RelationQuery, Store
+from interloper_db.store.components import ComponentStatus
 from interloper_db.store.components.declaration import Declaration
 
 _ORG = uuid4()
@@ -593,10 +593,10 @@ class TestServedCollection:
         store.components.apply(_ORG, [up, narrowed])
 
         rows = store.collection(_ORG).edges(RelationQuery(relation=il.UPSTREAM)).items
-        assert [(edge.from_id, edge.to_id) for edge in rows] == [(down.id, up.id)]
-        reader = Declaration.child_id(down.id, "reader")
+        assert [(edge.from_id, edge.to_id) for edge in rows] == [(str(down.id), str(up.id))]
+        reader = str(Declaration.child_id(down.id, "reader"))
         matched = store.collection(_ORG).edges(RelationQuery(relation="rows")).items
-        assert {edge.to_id for edge in matched if edge.from_id == reader} == {Declaration.child_id(up.id, "rows")}
+        assert {edge.to_id for edge in matched if edge.from_id == reader} == {str(Declaration.child_id(up.id, "rows"))}
 
     def test_a_declaration_creates_its_rows_with_their_ids(self, store: Store):
         source = self._source()
@@ -957,13 +957,13 @@ class TestIntraSourceWiring:
         source = store.components.create(_ORG, kind="source", key="wire_up_source")
 
         rows = store.collection(_ORG).edges(RelationQuery(from_kind="asset", to_kind="asset")).items
-        assert {(row.relation, row.to_id) for row in rows} == {("rows", _child(source, "rows").id)}
+        assert {(row.relation, row.to_id) for row in rows} == {("rows", str(_child(source, "rows").id))}
 
     def test_full_dag_wired_on_create(self, demo_store: Store):
         source = demo_store.components.create(_ORG, kind="source", key="demo_source")
         assert sorted(child.key for child in source.children) == ["a", "b", "c", "d", "e"]
 
-        keys = {child.id: child.key for child in source.children}
+        keys = {str(child.id): child.key for child in source.children}
         edges = demo_store.collection(_ORG).edges(RelationQuery(from_kind="asset", to_kind="asset")).items
         assert {(keys[edge.from_id], edge.relation, keys[edge.to_id]) for edge in edges} == {
             ("b", "a", "a"),
@@ -982,7 +982,7 @@ class TestIntraSourceWiring:
         assert sorted(child.key for child in updated.children) == ["a", "b"]
         edges = demo_store.collection(_ORG).edges(RelationQuery(from_kind="asset", to_kind="asset")).items
         assert [(edge.from_id, edge.relation, edge.to_id) for edge in edges] == [
-            (_child(updated, "b").id, "a", _child(updated, "a").id)
+            (str(_child(updated, "b").id), "a", str(_child(updated, "a").id))
         ]
 
     def test_children_enabled_later_get_inbound_edges(self, demo_store: Store):
@@ -994,7 +994,7 @@ class TestIntraSourceWiring:
         edges = demo_store.collection(_ORG).edges(RelationQuery()).items
         by_name = {row.relation: (row.from_id, row.to_id) for row in edges}
         assert set(by_name) == {"a", "b"}
-        assert by_name["a"] == (_child(updated, "b").id, _child(updated, "a").id)
+        assert by_name["a"] == (str(_child(updated, "b").id), str(_child(updated, "a").id))
 
     def test_wiring_is_idempotent(self, demo_store: Store):
         source = demo_store.components.create(_ORG, kind="source", key="demo_source")
@@ -1391,128 +1391,6 @@ class TestReading:
         assert reading.public_config == {}
 
 
-class TestOutlines:
-    """Every component of an organisation as ``read`` tells its state, without loading its row."""
-
-    @pytest.fixture
-    def installed(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Hold the installed code to the two demo sources, of which a store's catalog exposes one."""
-        code = il.Catalog.from_assets([DemoSource, DemoMonthlySource])
-        monkeypatch.setattr(il.Catalog, "discover", classmethod(lambda cls: code))
-
-    @staticmethod
-    def _rows(engine: Engine, org_id: UUID) -> list[Component]:
-        """Seed an organisation with live, drifted and disabled rows.
-
-        Args:
-            engine: The database to write to.
-            org_id: The organisation owning the rows.
-
-        Returns:
-            The rows, their parents loaded.
-        """
-        live = Component(org_id=org_id, kind="source", key=DemoSource.key, name="Live", config={"start": "2026-01-01"})
-        twin = Component(org_id=org_id, kind="source", key=DemoSource.key, config={"enabled": False})
-        gone = Component(org_id=org_id, kind="source", key="gone_source", config={})
-        rows = [
-            live,
-            twin,
-            gone,
-            Component(org_id=org_id, kind="asset", key="a", parent=live, config={"enabled": True}),
-            Component(org_id=org_id, kind="asset", key="a", parent=twin, config={"enabled": None}),
-            Component(org_id=org_id, kind="asset", key="renamed_away", parent=live, config={"start": "2026-03-01"}),
-            Component(org_id=org_id, kind="asset", key="a", parent=gone, config={"enabled": False}),
-            Component(org_id=org_id, kind="source", key=DemoMonthlySource.key),
-        ]
-        with Session(engine, expire_on_commit=False) as session:
-            session.add_all(rows)
-            session.commit()
-        return rows
-
-    def test_each_outline_tells_what_reading_the_row_tells(self, component_db: Engine, installed: None):
-        store = Store(catalog=il.Catalog.from_assets([DemoSource]))
-        rows = self._rows(component_db, _ORG)
-        live, twin, gone, owned, _, stray, orphan, hidden = rows
-
-        outlines = {outline.id: outline for outline in store.components.outlines(_ORG)}
-
-        assert outlines == {
-            row.id: ComponentOutline(
-                row.id,
-                row.kind,
-                row.parent_id,
-                row.enabled,
-                store.components.read(row).status,
-                key=row.key,
-                source_key=row.identity.source_key,
-                name=row.name,
-                start=row.start,
-            )
-            for row in rows
-        }
-        assert {outlines[row.id].status for row in (live, twin, owned)} == {ComponentStatus.OK}
-        assert {outlines[row.id].status for row in (gone, stray, orphan)} == {ComponentStatus.MISSING}
-        assert outlines[hidden.id].status is ComponentStatus.DISABLED
-        assert [row.key for row in rows if not outlines[row.id].enabled] == [DemoSource.key, "a"]
-        assert outlines[owned.id].parent_id == live.id
-        assert (outlines[owned.id].qualified_key, outlines[owned.id].start) == ("demo_source.a", dt.date(2026, 1, 1))
-        assert outlines[stray.id].start == dt.date(2026, 3, 1)
-
-    def test_kinds_keep_those_kinds_alone(self, component_db: Engine, installed: None):
-        store = Store(catalog=il.Catalog.from_assets([DemoSource]))
-        rows = self._rows(component_db, _ORG)
-
-        outlines = store.components.outlines(_ORG, kinds=["source"])
-
-        assert sorted(outline.id for outline in outlines) == sorted(row.id for row in rows if row.kind == "source")
-
-    def test_the_catalog_resolves_each_definition_once(self, component_db: Engine, monkeypatch: pytest.MonkeyPatch):
-        store = Store(catalog=il.Catalog.from_assets([DemoSource]))
-        with Session(component_db) as session:
-            for _ in range(3):
-                source = Component(org_id=_ORG, kind="source", key=DemoSource.key)
-                session.add_all([source, Component(org_id=_ORG, kind="asset", key="a", parent=source)])
-            session.commit()
-        resolved: list[str] = []
-        lookup = il.Catalog.get
-
-        def _get(catalog: il.Catalog, key: str) -> Any:
-            resolved.append(key)
-            return lookup(catalog, key)
-
-        monkeypatch.setattr(il.Catalog, "get", _get)
-
-        outlines = store.components.outlines(_ORG)
-
-        assert len(outlines) == 6
-        assert sorted(resolved) == ["demo_source", "demo_source.a"]
-
-    def test_a_payload_that_does_not_decode_is_unreadable(self, component_db: Engine):
-        catalog = il.Catalog(components={PublicToggleConnection.key: PublicToggleConnection.definition()})
-        written = Store(catalog=catalog, encrypt=lambda b: b[::-1], decrypt=lambda b: b[::-1])
-        row = written.components.create(
-            _ORG, kind="connection", key=PublicToggleConnection.key, config={"api_key": "s3cret"}
-        )
-
-        def _wrong_key(_data: bytes) -> bytes:
-            raise InvalidToken
-
-        rotated = Store(catalog=catalog, encrypt=lambda b: b[::-1], decrypt=_wrong_key)
-
-        assert [(outline.id, outline.status) for outline in written.components.outlines(_ORG)] == [
-            (row.id, ComponentStatus.OK)
-        ]
-        assert [(outline.id, outline.status, outline.enabled) for outline in rotated.components.outlines(_ORG)] == [
-            (row.id, ComponentStatus.UNREADABLE, True)
-        ]
-
-    def test_another_organisations_components_stay_out(self, component_db: Engine):
-        store = Store(catalog=il.Catalog.from_assets([DemoSource]))
-        self._rows(component_db, uuid4())
-
-        assert store.components.outlines(_ORG) == []
-
-
 class TestConfigWriteBack:
     """merge_config: the write-back primitive for operation config effects."""
 
@@ -1697,20 +1575,20 @@ class HourlySource(il.Source):
         return []
 
 
-def _assets(store: Store) -> list[Component]:
-    """The organisation's asset rows, their parents loaded.
+def _assets(store: Store) -> list[ComponentRef]:
+    """The organisation's asset refs.
 
     Args:
         store: The store holding them.
 
     Returns:
-        The rows.
+        The refs.
     """
-    return store.components.list(_ORG, ComponentQuery(kind=["asset"], roots_only=False, limit=None)).items
+    return [ref for ref in store.collection(_ORG).refs() if ref.kind == "asset"]
 
 
 class TestAssetPartitionings:
-    """Every partitioned asset row resolves its catalog partitioning."""
+    """Every partitioned asset ref resolves its catalog partitioning."""
 
     def test_owned_and_standalone_assets_resolve_their_partitioning(self, component_db: Engine) -> None:
         store = Store(catalog=il.Catalog.from_assets([DemoSource, DemoMonthlySource, HourlySource, demo_asset]))
@@ -1721,12 +1599,12 @@ class TestAssetPartitionings:
 
         day = il.TimePartitionConfig(column="date")
         assert store.components.asset_partitionings(_assets(store)) == {
-            **{child.id: day for child in daily.children},
-            monthly.children[0].id: il.TimePartitionConfig(column="date", granularity=TimeGranularity.MONTH),
-            next(child for child in hourly.children if child.key == "clicks").id: il.TimePartitionConfig(
+            **{str(child.id): day for child in daily.children},
+            str(monthly.children[0].id): il.TimePartitionConfig(column="date", granularity=TimeGranularity.MONTH),
+            str(next(child for child in hourly.children if child.key == "clicks").id): il.TimePartitionConfig(
                 column="date", granularity=TimeGranularity.HOUR
             ),
-            standalone.id: day,
+            str(standalone.id): day,
         }
 
     def test_a_drifted_asset_is_skipped(self, component_db: Engine) -> None:
@@ -1737,7 +1615,7 @@ class TestAssetPartitionings:
             session.add(Component(org_id=_ORG, kind="asset", key="demo_asset", parent_id=daily.id))
             session.commit()
 
-        assert set(store.components.asset_partitionings(_assets(store))) == {child.id for child in daily.children}
+        assert set(store.components.asset_partitionings(_assets(store))) == {str(child.id) for child in daily.children}
 
     def test_the_assets_of_one_definition_share_one_partitioning(self, component_db: Engine) -> None:
         store = Store(catalog=il.Catalog.from_assets([DemoSource]))
@@ -1746,8 +1624,8 @@ class TestAssetPartitionings:
 
         partitionings = store.components.asset_partitionings(_assets(store))
 
-        first_a = next(child.id for child in first.children if child.key == "a")
-        second_a = next(child.id for child in second.children if child.key == "a")
+        first_a = next(str(child.id) for child in first.children if child.key == "a")
+        second_a = next(str(child.id) for child in second.children if child.key == "a")
         assert partitionings[first_a] is partitionings[second_a]
 
 

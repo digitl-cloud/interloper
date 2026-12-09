@@ -40,8 +40,7 @@ from interloper.settings import ServerSettings
 from interloper.telemetry.tracer import meter
 from interloper_db import BackfillStatus, NotFoundError, RunStatus, Store
 from interloper_db.models import Backfill, Component, Run
-from interloper_db.store import Collection
-from interloper_db.store.components import ComponentOutline
+from interloper_db.store import Collection, ComponentRef
 
 from interloper_scheduler.controller import Controller
 
@@ -57,7 +56,7 @@ _TERMINAL_EVENT_TYPES = {RunStatus.SUCCESS: "run_completed", RunStatus.FAILED: "
 _BACKFILL_EVENT_TYPES = {BackfillStatus.SUCCESS: "backfill_completed", BackfillStatus.FAILED: "backfill_failed"}
 
 
-def _claim_id(hook_id: UUID, subject_id: UUID) -> str:
+def _claim_id(hook_id: str, subject_id: UUID) -> str:
     """Deterministic event id for one hook firing on one subject.
 
     Args:
@@ -122,7 +121,7 @@ class HookController(Controller):
         event_type = _TERMINAL_EVENT_TYPES[run.status]
 
         metadata = self._event_metadata(run, target, event_type)
-        for hook_outline, hook, claim in self._unclaimed_hooks(run.org_id, target, run.id, event_type):
+        for hook_ref, hook, claim in self._unclaimed_hooks(run.org_id, target, run.id, event_type):
             watched_ids = set(hook.bound_ids("watches"))
             context = il.HookContext(
                 event_type=event_type,
@@ -133,7 +132,7 @@ class HookController(Controller):
                 metadata=metadata,
                 trigger=lambda component_id, watched_ids=watched_ids: self._trigger(run, component_id, watched_ids),
             )
-            self._fire(hook_outline, hook, context, claim, org_id=run.org_id, run_id=run.id, subject=f"run {run.id}")
+            self._fire(hook_ref, hook, context, claim, org_id=run.org_id, run_id=run.id, subject=f"run {run.id}")
 
     def _evaluate_backfill(self, backfill: Backfill) -> None:
         """Fire every unclaimed, matching hook for one terminal backfill.
@@ -147,7 +146,7 @@ class HookController(Controller):
         event_type = _BACKFILL_EVENT_TYPES[backfill.status]
 
         metadata = self._backfill_metadata(backfill, target, event_type)
-        for hook_outline, hook, claim in self._unclaimed_hooks(backfill.org_id, target, backfill.id, event_type):
+        for hook_ref, hook, claim in self._unclaimed_hooks(backfill.org_id, target, backfill.id, event_type):
             watched_ids = set(hook.bound_ids("watches"))
             context = il.HookContext(
                 event_type=event_type,
@@ -162,7 +161,7 @@ class HookController(Controller):
                 ),
             )
             self._fire(
-                hook_outline,
+                hook_ref,
                 hook,
                 context,
                 claim,
@@ -194,7 +193,7 @@ class HookController(Controller):
 
     def _unclaimed_hooks(
         self, org_id: UUID, target: Component, subject_id: UUID, event_type: str
-    ) -> list[tuple[ComponentOutline, il.Hook, str]]:
+    ) -> list[tuple[ComponentRef, il.Hook, str]]:
         """The enabled hooks watching *target* that subscribe to *event_type* and have not fired on *subject_id*.
 
         Args:
@@ -204,18 +203,18 @@ class HookController(Controller):
             event_type: The hook event type the subject's status produced.
 
         Returns:
-            ``(outline, loaded hook, claim id)`` per hook still to fire.
+            ``(ref, loaded hook, claim id)`` per hook still to fire.
         """
         collection = self._store.collection(org_id)
-        matches: list[tuple[ComponentOutline, il.Hook, str]] = []
-        for hook_outline in self._matching_hooks(collection, target):
-            claim = _claim_id(hook_outline.id, subject_id)
+        matches: list[tuple[ComponentRef, il.Hook, str]] = []
+        for hook_ref in self._matching_hooks(collection, target):
+            claim = _claim_id(hook_ref.id, subject_id)
             if self._claimed(claim, org_id):
                 continue
-            (hook,) = collection.load(str(hook_outline.id))
+            (hook,) = collection.load(hook_ref.id)
             if not isinstance(hook, il.Hook) or not hook.enabled or event_type not in hook.events:
                 continue
-            matches.append((hook_outline, hook, claim))
+            matches.append((hook_ref, hook, claim))
         return matches
 
     def _event_metadata(self, run: Run, target: Component, event_type: str) -> dict[str, Any]:
@@ -308,26 +307,26 @@ class HookController(Controller):
             return False
         return True
 
-    def _matching_hooks(self, collection: Collection, target: Component) -> list[ComponentOutline]:
+    def _matching_hooks(self, collection: Collection, target: Component) -> list[ComponentRef]:
         """Hooks watching *target* (the subject's component) or its parent.
 
         Args:
-            collection: The subject's organisation, read once for the outlines and the relation rows.
+            collection: The subject's organisation, read once for the refs and the relation rows.
             target: The subject's component.
 
         Returns:
-            The outlines of the matching hooks.
+            The refs of the matching hooks.
         """
         watched_ids = {str(target.id)} | ({str(target.parent_id)} if target.parent_id else set())
         return [
-            outline
-            for outline in collection.outlines()
-            if outline.kind == "hook" and watched_ids.intersection(collection.bound_ids(str(outline.id), "watches"))
+            ref
+            for ref in collection.refs()
+            if ref.kind == "hook" and watched_ids.intersection(collection.bound_ids(ref.id, "watches"))
         ]
 
     def _fire(
         self,
-        hook_outline: ComponentOutline,
+        hook_ref: ComponentRef,
         hook: il.Hook,
         context: il.HookContext,
         claim: str,
@@ -340,7 +339,7 @@ class HookController(Controller):
         """Fire one hook, record the outcome on its claim, and stamp the hook's state.
 
         Args:
-            hook_outline: The hook's outline, naming it.
+            hook_ref: The hook's ref, naming it.
             hook: The loaded hook to fire.
             context: What the hook sees.
             claim: Deterministic claim id, making the firing idempotent.
@@ -352,22 +351,22 @@ class HookController(Controller):
         error: str | None = None
         try:
             hook.fire(context)
-            logger.info("Hook '%s' fired for %s (%s)", hook_outline.name, subject, context.event_type)
+            logger.info("Hook '%s' fired for %s (%s)", hook_ref.name, subject, context.event_type)
         except Exception as e:
             error = str(e) or type(e).__name__
-            logger.exception("Hook '%s' failed for %s", hook_outline.name, subject)
+            logger.exception("Hook '%s' failed for %s", hook_ref.name, subject)
 
         outcome = il.EventType.HOOK_FAILED if error else il.EventType.HOOK_FIRED
-        self._firings.add(1, {"status": "failed" if error else "fired", "component_key": hook_outline.key})
+        self._firings.add(1, {"status": "failed" if error else "fired", "component_key": hook_ref.key})
         self._store.events.save(
             il.Event(
                 id=claim,
                 type=outcome,
                 metadata={
-                    "component_id": str(hook_outline.id),
+                    "component_id": hook_ref.id,
                     "component_kind": "hook",
-                    "component_key": hook_outline.key,
-                    "message": f"Hook '{hook_outline.name}' ({hook_outline.key}) reacted to {context.event_type}",
+                    "component_key": hook_ref.key,
+                    "message": f"Hook '{hook_ref.name}' ({hook_ref.key}) reacted to {context.event_type}",
                     "error": error,
                     **(data or {}),
                 },
@@ -377,7 +376,7 @@ class HookController(Controller):
         )
 
         self._store.components.stamp_state(
-            hook_outline.id,
+            UUID(hook_ref.id),
             last_fired_at=dt.datetime.now(dt.UTC),
             last_error=error,
             **({"last_run_id": str(run_id)} if run_id else {}),

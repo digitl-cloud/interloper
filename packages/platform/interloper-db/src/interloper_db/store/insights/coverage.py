@@ -44,15 +44,14 @@ from uuid import UUID
 from interloper.partitioning import TimeGranularity, TimePartition, TimePartitionConfig
 from interloper.utils import coerce_to_datetime
 
-from interloper_db.models import Component
-from interloper_db.store.components import ComponentOutline
+from interloper_db.store.collection import ComponentRef
 
 
 class PartitionResult(NamedTuple):
     """What one asset's executions came to for one time partition, from runs of any target.
 
     Attributes:
-        asset_id: The asset.
+        asset_id: The asset's id, as its ref holds it.
         partition_key: The partition, in its own granularity's key format.
         succeeded: Whether any execution of the asset for that partition succeeded.
         failed: Whether any execution of the asset for that partition failed,
@@ -62,7 +61,7 @@ class PartitionResult(NamedTuple):
             asset failed, or ``None``.
     """
 
-    asset_id: UUID
+    asset_id: str
     partition_key: str
     succeeded: bool
     failed: bool
@@ -169,21 +168,21 @@ class PartitionSummary(NamedTuple):
     """One asset's partitions of one key format over a window, counted rather than listed.
 
     Attributes:
-        asset_id: The asset.
+        asset_id: The asset's id, as its ref holds it.
         count: How many of them the window holds, whatever they came to.
         first_key: The earliest of them.
         last_key: The latest of them.
     """
 
-    asset_id: UUID
+    asset_id: str
     count: int
     first_key: str
     last_key: str
 
     @classmethod
     def series(
-        cls, summaries: list[PartitionSummary], partitionings: Mapping[UUID, TimePartitionConfig]
-    ) -> dict[UUID, Period]:
+        cls, summaries: list[PartitionSummary], partitionings: Mapping[str, TimePartitionConfig]
+    ) -> dict[str, Period]:
         """The assets a summary tells everything about but which of their partitions did not succeed.
 
         Such an asset attempted every period from its first key to its last,
@@ -289,14 +288,14 @@ class AssetPartitions:
 
     def __init__(
         self,
-        asset: Component | ComponentOutline,
+        asset: ComponentRef,
         partitioning: TimePartitionConfig | None,
         results: list[PeriodResult],
     ) -> None:
         """Bind an asset to its results.
 
         Args:
-            asset: The asset row, its parent loaded, or its outline.
+            asset: The asset's ref.
             partitioning: The asset's partitioning, time or snapshot, from its
                 catalog definition; ``None`` when the catalog has none for it.
             results: The asset's results, in any order, none overlapping another.
@@ -309,10 +308,10 @@ class AssetPartitions:
     @classmethod
     def from_results(
         cls,
-        assets: Sequence[Component | ComponentOutline],
-        partitionings: Mapping[UUID, TimePartitionConfig],
+        assets: Sequence[ComponentRef],
+        partitionings: Mapping[str, TimePartitionConfig],
         results: Iterable[PartitionResult],
-        series: Mapping[UUID, Period] | None = None,
+        series: Mapping[str, Period] | None = None,
     ) -> Iterator[AssetPartitions]:
         """Give each asset its own results, one asset at a time.
 
@@ -327,7 +326,7 @@ class AssetPartitions:
         successes, read as one result.
 
         Args:
-            assets: The asset rows, their parents loaded, or their outlines.
+            assets: The assets' refs.
             partitionings: Each partitioned asset's partitioning by id.
             results: The results read, of these assets and any other, grouped by asset.
             series: The period of each asset read as a series, by asset id;
@@ -341,7 +340,7 @@ class AssetPartitions:
         """
         pending = {asset.id: asset for asset in assets}
         spans = series or {}
-        read: set[UUID] = set()
+        read: set[str] = set()
         for asset_id, owned in groupby(results, key=attrgetter("asset_id")):
             if asset_id in read:
                 raise ValueError(f"Partition results are not grouped by asset: {asset_id} comes back after another")
@@ -647,26 +646,26 @@ class GroupCoverage:
     """One calendar group, a source with its assets or a standalone asset, with its days.
 
     Attributes:
-        component: The source, or the standalone asset: its row or its outline.
+        component: The source's ref, or the standalone asset's.
         days: The group's days, summed over its assets.
     """
 
-    component: Component | ComponentOutline
+    component: ComponentRef
     days: DayCoverage
 
     @classmethod
     def from_components(
         cls,
-        components: Sequence[Component | ComponentOutline],
-        targeted: set[UUID],
-        partitionings: Mapping[UUID, TimePartitionConfig],
+        components: Sequence[ComponentRef],
+        targeted: set[str],
+        partitionings: Mapping[str, TimePartitionConfig],
         results: Iterable[PartitionResult],
-        attempted: Mapping[UUID, Period],
+        attempted: Mapping[str, Period],
         *,
         since: dt.date,
         until: dt.date,
         now: dt.datetime,
-        series: Mapping[UUID, Period] | None = None,
+        series: Mapping[str, Period] | None = None,
     ) -> list[GroupCoverage]:
         """Roll each partitioned asset's days up by group, keeping only the groups with a day in the window.
 
@@ -674,8 +673,8 @@ class GroupCoverage:
         so what is held is the groups' days and one asset's results.
 
         Args:
-            components: The organisation's source and asset rows, their parents
-                loaded, or their outlines; an asset's source among them.
+            components: The organisation's source and asset refs, an asset's
+                source among them.
             targeted: The components an enabled job targets.
             partitionings: Each partitioned asset's partitioning by id; an
                 asset absent from it (unpartitioned, drifted) is left out.
@@ -696,8 +695,8 @@ class GroupCoverage:
         """
         by_id = {component.id: component for component in components}
         assets = [asset for asset in components if asset.kind == "asset" and asset.id in partitionings]
-        groups: dict[UUID, Component | ComponentOutline] = {}
-        days: dict[UUID, DayCoverage] = {}
+        groups: dict[str, ComponentRef] = {}
+        days: dict[str, DayCoverage] = {}
         for asset in AssetPartitions.from_results(assets, partitionings, results, series):
             group = by_id[asset.asset.parent_id] if asset.asset.parent_id else asset.asset
             scheduled = asset.asset.id in targeted or asset.asset.parent_id in targeted
@@ -712,20 +711,20 @@ class GroupCoverage:
         coverages = [cls(group, days[group_id]) for group_id, group in groups.items()]
         return sorted(
             coverages,
-            key=lambda coverage: (coverage.component.name or coverage.component.key, str(coverage.component.id)),
+            key=lambda coverage: (coverage.component.name or coverage.component.key, coverage.component.id),
         )
 
     @staticmethod
     def _span(
         asset: AssetPartitions,
-        group: Component | ComponentOutline,
+        group: ComponentRef,
         scheduled: bool,
         attempted: Period | None,
         now: dt.datetime,
     ) -> tuple[dt.date, dt.date] | None:
         """The days an asset's partitions count over, before clipping to a window.
 
-        The span starts at the asset's history start (see `Component.start`)
+        The span starts at the asset's history start (see `ComponentRef.start`)
         when one is set, else on the first day of its earliest attempted
         partition. It ends on the last day of its latest attempted partition;
         a scheduled asset that is enabled, under an enabled group, also counts
@@ -735,7 +734,7 @@ class GroupCoverage:
 
         Args:
             asset: The asset, partitioned.
-            group: The row it counts toward on the calendar.
+            group: The ref of the group it counts toward on the calendar.
             scheduled: Whether an enabled job targets the asset or its parent source.
             attempted: The period its attempted partitions span, all-time;
                 ``None`` when it was never attempted.
@@ -809,7 +808,7 @@ class KeyCoverage:
     """One asset's coverage over a range of partition keys.
 
     Attributes:
-        asset_id: The asset.
+        asset_id: The asset's id, as its ref holds it.
         asset_key: The asset's key.
         successful: The keys with a successful execution.
         failed: The keys with a failed execution and no successful one.
@@ -819,7 +818,7 @@ class KeyCoverage:
             count, and are never worth a backfill.
     """
 
-    asset_id: UUID
+    asset_id: str
     asset_key: str
     successful: frozenset[str]
     failed: frozenset[str]
@@ -872,8 +871,8 @@ class JobCoverage:
         cls,
         job_id: UUID,
         keys: list[str],
-        assets: list[Component],
-        partitionings: Mapping[UUID, TimePartitionConfig],
+        assets: list[ComponentRef],
+        partitionings: Mapping[str, TimePartitionConfig],
         results: Iterable[PartitionResult],
         *,
         now: dt.datetime,
@@ -883,7 +882,7 @@ class JobCoverage:
         Args:
             job_id: The job.
             keys: Every key of the range, oldest first.
-            assets: The job's target asset rows, their parents loaded.
+            assets: The refs of the job's target assets.
             partitionings: The partitioning of the target assets that have one, by id.
             results: The results of those assets overlapping the range, of any
                 granularity, grouped by asset.
