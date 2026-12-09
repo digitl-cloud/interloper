@@ -69,7 +69,8 @@ class Compute(ABC):
 
         Args:
             asset: The asset that ran.
-            result: The value ``data()`` returned.
+            result: The value ``data()`` returned, as returned; a generator
+                arrives consumed, as a list.
 
         Returns:
             The output.

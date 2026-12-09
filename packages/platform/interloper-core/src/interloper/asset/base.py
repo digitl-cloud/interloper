@@ -7,6 +7,7 @@ import datetime as dt
 import functools
 import inspect
 import warnings
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, ClassVar, TypeVar, cast, get_args, get_origin, get_type_hints, overload
 
 from pydantic import Field
@@ -718,7 +719,9 @@ class Asset(Operation, metaclass=AssetMeta):
         context = ExecutionContext(self, window, metadata)
         kwargs = await self._build_kwargs(context, window, dag, compute)
         with Step(StepKind.ASSET_DATA, self.event_metadata(metadata, window), subject=f"'{self.key}'"):
-            result = Output._rows(await invoke(self.data, **kwargs))
+            result = await invoke(self.data, **kwargs)
+            if isinstance(result, Iterator):
+                result = list(result)
         return await asyncio.to_thread(compute.output, self, result)
 
     def _check_window(self, window: PartitionWindow | None) -> None:
