@@ -2736,33 +2736,35 @@ definition rather than a component silently missing a relation.</p>
 reads in one method, <code>inherited(child, name, own)</code>: the base returns <code>own</code> when set, else the
 owner's own value under that name. <code>Source</code> overrides it to fill a dataset's <code>{field}</code> template
 and to disable its assets while it is disabled. Specs and configs carry stored values only.</p>
-<p><strong>Asset kinds</strong> vary through three hooks, and override nothing else of the pipeline:</p>
+<p><strong>Assets</strong> vary through two class attributes, and override nothing else of the pipeline.
+<code>compute</code> says how <code>data()</code> receives its upstreams and what its result is; <code>storage</code> says what a
+run keeps it as:</p>
 <table>
 <thead>
 <tr>
-<th>Hook</th>
-<th><code>Asset</code> does</th>
-<th>Overridden by</th>
+<th>Attribute</th>
+<th>Methods</th>
+<th>Values</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>_upstream(target, window, metadata)</code></td>
-<td>reads the upstream's data (<code>Upstream.read</code>), or refers to it when the class sets <code>reads_upstream_data = False</code></td>
-<td><code>IbisView</code>, to type the reference as an Ibis table</td>
+<td><code>compute</code></td>
+<td><code>upstreams(reader, name, targets, dag, window, metadata)</code>, <code>output(asset, result)</code>, <code>check(asset)</code></td>
+<td><code>il.Python()</code> (the default: reads each upstream's data, shapes rows with <code>Output.from_result</code>), <code>il.Sql(dialect)</code> (refers to each upstream, keeps the query, checks one destination speaking <code>dialect</code>), <code>interloper_sql.Ibis()</code> (types each reference as an Ibis table, checks the expression against the schema), <code>None</code> (nothing computes the asset)</td>
 </tr>
 <tr>
-<td><code>_output(result)</code></td>
-<td>shapes, normalizes and conforms what <code>data()</code> returned (<code>Output.from_result</code>)</td>
-<td><code>View</code>, to keep the definition as it is; <code>IbisView</code>, to check and wrap it</td>
-</tr>
-<tr>
-<td><code>_land(output, window, metadata)</code></td>
-<td>writes to every destination, one observed step each</td>
-<td><code>View</code>, to create the view</td>
+<td><code>storage</code></td>
+<td><code>check(asset)</code>, <code>write(asset, output, window, metadata)</code></td>
+<td><code>il.Table()</code> (the default: writes to every destination, one observed step each), <code>il.View()</code> (creates the view in the one destination), <code>il.External(table, editable)</code> (a run writes nothing)</td>
 </tr>
 </tbody>
 </table>
+<p>The decorators are presets of the two, named for the compute, then the storage, <code>asset</code> standing
+for the default table: <code>@il.sql_view</code> is <code>compute=il.Sql()</code> with <code>storage=il.View()</code>, and
+<code>interloper_sql.ibis_view</code> is <code>compute=Ibis()</code> with <code>storage=il.View()</code>. <code>@il.reference</code>, which
+nothing computes, is <code>compute=None</code> with <code>storage=il.External(...)</code>. Another kind is a subclass of
+<code>Compute</code> or <code>Storage</code>.</p>
 <p>A relation name is also a constructor keyword and an assignable attribute; assignment goes
 through <code>Relation.__set__</code>, which shares <code>bind</code>'s single write path: the replacement is checked
 before the existing binding is touched (so a rejected assignment leaves the previous one exactly

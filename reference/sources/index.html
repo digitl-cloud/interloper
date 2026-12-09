@@ -2913,7 +2913,7 @@ dumps.</p>
 
 <a href="#interloper.Source.internal_fields" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">internal_fields</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">(</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="p">{</span><span class="s2">"normalizer"</span><span class="p">,</span> <span class="s2">"assets"</span><span class="p">,</span> <span class="s2">"enabled"</span><span class="p">}</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="p">{</span><span class="s2">"normalizer"</span><span class="p">,</span> <span class="s2">"enabled"</span><span class="p">,</span> <span class="s2">"assets"</span><span class="p">}</span>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span>
 </span></code></pre></div>
 
@@ -3233,7 +3233,7 @@ from the validated definitions, never from the declared class values.</p>
     <div class="doc doc-contents ">
 
         <p>Fill a location template with this source's fields.</p>
-<p>An asset's <code>dataset</code> and a reference's <code>table</code> may name a field of
+<p>An asset's <code>dataset</code> and its storage's <code>table</code> may name a field of
 the source in braces (<code>"analytics_{property_id}"</code>), which is how a
 declaration written once in the class body varies per instance.</p>
 
@@ -3626,15 +3626,15 @@ a wildcard, needs a pool of candidates and is left to it.</p>
     <div class="doc doc-contents ">
 
         <p>The physical table name of one of this source's assets.</p>
-<p>A reference's table is its <code>table_name</code> as written, with this
-source's fields filled in by <code>format</code>. Any other asset's is the asset
+<p>A table the asset's storage names (see <code>External</code>) is that name as
+written, with this source's fields filled in by <code>format</code>. Any other asset's is the asset
 key suffixed with the instance's <code>discriminator</code> (the config field
 marked <code>discriminator=True</code>) and coerced to a valid identifier, so
 instances of a multi-account source materialize side by side in one
 dataset instead of overwriting each other's data. Without a
 discriminator the asset key is used as-is.</p>
 <p>Override for another composition; keep the <code>{asset.key}__{suffix}</code>
-shape so tables stay wildcard-queryable per asset, leave references
+shape so tables stay wildcard-queryable per asset, leave named tables
 to <code>super()</code>, and return a valid identifier: the result is
 validated when the source resolves its assets, not coerced.</p>
 

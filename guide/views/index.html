@@ -2560,10 +2560,16 @@ respect, with lineage, relations, a schema and a place in the catalog.</p>
 </tr>
 </tbody>
 </table>
+<p>All three are one <code>il.Asset</code> declaring two settings: <code>compute</code>, how <code>data()</code> receives its upstreams
+and what its result is, and <code>storage</code>, what a run keeps it as. An asset is <code>compute=il.Python()</code>
+with <code>storage=il.Table()</code>, the defaults; a view <code>compute=il.Sql()</code> with <code>storage=il.View()</code>, which
+<code>@il.sql_view</code> declares; a reference <code>compute=None</code> with <code>storage=il.External(table, editable)</code>, which
+<code>@il.reference</code> declares. A preset is named for its compute, then its storage, <code>asset</code> standing for
+the default table.</p>
 <h2 id="views">Views<a class="headerlink" href="#views" title="Permanent link">&para;</a></h2>
 <div class="language-py highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nd">@il</span><span class="o">.</span><span class="n">source</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="k">class</span><span class="w"> </span><span class="nc">Reporting</span><span class="p">(</span><span class="n">il</span><span class="o">.</span><span class="n">Source</span><span class="p">):</span>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="nd">@il</span><span class="o">.</span><span class="n">view</span><span class="p">(</span><span class="n">relations</span><span class="o">=</span><span class="p">{</span><span class="s2">"orders"</span><span class="p">:</span> <span class="n">il</span><span class="o">.</span><span class="n">Relation</span><span class="p">(</span><span class="s2">"asset"</span><span class="p">,</span> <span class="s2">"shop.orders"</span><span class="p">,</span> <span class="n">many</span><span class="o">=</span><span class="kc">True</span><span class="p">)})</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="nd">@il</span><span class="o">.</span><span class="n">sql_view</span><span class="p">(</span><span class="n">relations</span><span class="o">=</span><span class="p">{</span><span class="s2">"orders"</span><span class="p">:</span> <span class="n">il</span><span class="o">.</span><span class="n">Relation</span><span class="p">(</span><span class="s2">"asset"</span><span class="p">,</span> <span class="s2">"shop.orders"</span><span class="p">,</span> <span class="n">many</span><span class="o">=</span><span class="kc">True</span><span class="p">)})</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="k">def</span><span class="w"> </span><span class="nf">order_totals</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">orders</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="n">il</span><span class="o">.</span><span class="n">Upstream</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="nb">str</span><span class="p">:</span>
 </span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>        <span class="k">return</span> <span class="s2">" UNION ALL "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">"SELECT date, total FROM </span><span class="si">{</span><span class="n">upstream</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">name</span><span class="si">}</span><span class="s2">"</span> <span class="k">for</span> <span class="n">upstream</span> <span class="ow">in</span> <span class="n">orders</span><span class="p">)</span>
 </span></code></pre></div>
@@ -2571,9 +2577,9 @@ respect, with lineage, relations, a schema and a place in the catalog.</p>
 the destination's reference to that upstream in <code>data</code>: on a SQL warehouse a <code>TableReference</code>,
 whose <code>name</code> is the qualified table, quoted for the dialect. The function composes the definition
 from those references; a many-valued relation is a list, and the author writes the <code>UNION ALL</code>.</p>
-<p>A raw-SQL view is written in one dialect. <code>dialect="bigquery"</code> pins it to BigQuery destinations;
-the default, <code>None</code>, is the author's assertion that the SQL is portable, and it is checked against
-no dialect.</p>
+<p>A raw-SQL view is written in one dialect. <code>@il.sql_view(compute=il.Sql("bigquery"))</code> pins it to
+BigQuery destinations; <code>il.Sql()</code>, the default, is the author's assertion that the SQL is portable,
+and it is checked against no dialect.</p>
 <p>A view is unpartitioned and reads no upstream data, so it may sit on partitioned upstreams: it
 refers to the whole table, and the warehouse resolves the query. It is recreated on every run,
 cheaply and idempotently, so it reads every account its automatic relations match, those added
