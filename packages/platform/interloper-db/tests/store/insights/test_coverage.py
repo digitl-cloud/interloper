@@ -8,7 +8,8 @@ from uuid import UUID, uuid4
 import interloper as il
 import pytest
 
-from interloper_db.models import Component
+from interloper_db.store import ComponentRef
+from interloper_db.store.components import ComponentStatus
 from interloper_db.store.insights.coverage import (
     AssetPartitions,
     DayCoverage,
@@ -25,7 +26,7 @@ _NOW = dt.datetime(2026, 8, 13, 9, 30, tzinfo=dt.UTC)
 DAY = il.TimeGranularity.DAY
 
 
-def _result(asset_id: UUID, key: str, verdict: str, failed_run_id: UUID | None = None) -> PartitionResult:
+def _result(asset_id: str, key: str, verdict: str, failed_run_id: UUID | None = None) -> PartitionResult:
     """One asset-partition's result: ``success``, ``failed`` or ``open`` (attempted, no verdict yet).
 
     Args:
@@ -47,21 +48,55 @@ def _result(asset_id: UUID, key: str, verdict: str, failed_run_id: UUID | None =
     )
 
 
-def _asset(key: str, start: str | None = None, source: Component | None = None) -> Component:
-    """An asset row, with its history start and its source.
+def _source(key: str, *, start: str | None = None, name: str | None = None) -> ComponentRef:
+    """A source's ref, under a fresh id.
+
+    Args:
+        key: The source's key.
+        start: Its history start, as stored.
+        name: Its name.
+
+    Returns:
+        The ref.
+    """
+    return ComponentRef(
+        id=str(uuid4()),
+        kind="source",
+        key=key,
+        source_key=None,
+        parent_id=None,
+        enabled=True,
+        collection=il.Collection(),
+        status=ComponentStatus.OK,
+        name=name,
+        start=dt.date.fromisoformat(start) if start else None,
+    )
+
+
+def _asset(key: str, start: str | None = None, source: ComponentRef | None = None) -> ComponentRef:
+    """An asset's ref, under a fresh id, with its history start and its source.
 
     Args:
         key: The asset's key.
-        start: Its own history start, as stored.
+        start: Its own history start, as stored; when left out, its source's.
         source: The source it belongs to.
 
     Returns:
-        The row.
+        The ref.
     """
-    asset = Component(org_id=uuid4(), kind="asset", key=key, config={"start": start} if start else None, parent=source)
-    if source is not None:
-        asset.parent_id = source.id
-    return asset
+    own = dt.date.fromisoformat(start) if start else None
+    return ComponentRef(
+        id=str(uuid4()),
+        kind="asset",
+        key=key,
+        source_key=source.key if source else None,
+        parent_id=source.id if source else None,
+        enabled=True,
+        collection=il.Collection(),
+        status=ComponentStatus.OK,
+        name=None,
+        start=own or (source.start if source else None),
+    )
 
 
 def _partitions(
@@ -192,7 +227,7 @@ class TestPartitionSummary:
     """Which assets a count of their partitions tells everything about but what did not succeed."""
 
     def test_an_asset_that_attempted_every_period_from_its_first_key_to_its_last_is_a_series(self):
-        daily, monthly = uuid4(), uuid4()
+        daily, monthly = str(uuid4()), str(uuid4())
         dated = il.TimePartitionConfig(column="date")
         summaries = [
             PartitionSummary(daily, 12, "2026-07-30", "2026-08-10"),
@@ -207,7 +242,7 @@ class TestPartitionSummary:
         }
 
     def test_a_gap_two_key_formats_hours_a_snapshot_and_an_unknown_partitioning_are_left_out(self):
-        gapped, mixed, hourly, snapshot, drifted = (uuid4() for _ in range(5))
+        gapped, mixed, hourly, snapshot, drifted = (str(uuid4()) for _ in range(5))
         dated = il.TimePartitionConfig(column="date")
         summaries = [
             PartitionSummary(gapped, 11, "2026-07-30", "2026-08-10"),
@@ -235,9 +270,9 @@ class TestDatedVerdict:
         partitions = _partitions(
             il.TimePartitionConfig(column="date"),
             [
-                PartitionResult(uuid4(), "2026-07-01", succeeded=True, failed=True, failed_run_id=uuid4()),
-                _result(uuid4(), "2026-07-02", "failed", failed_run),
-                _result(uuid4(), "2026-07-03", "open"),
+                PartitionResult(str(uuid4()), "2026-07-01", succeeded=True, failed=True, failed_run_id=uuid4()),
+                _result(str(uuid4()), "2026-07-02", "failed", failed_run),
+                _result(str(uuid4()), "2026-07-03", "open"),
             ],
         )
 
@@ -257,7 +292,7 @@ class TestDatedVerdict:
         assert partitions.verdict(Period.from_key("2026-07-02"), _NOW) == (Verdict.MISSING, None)
 
     def test_an_asset_the_catalog_has_no_partitioning_for_reads_as_dated(self):
-        partitions = _partitions(None, [_result(uuid4(), "2026-07-01", "success")])
+        partitions = _partitions(None, [_result(str(uuid4()), "2026-07-01", "success")])
 
         assert partitions.windowed
         assert partitions.verdict(Period.from_key("2026-07-01"), _NOW) == (Verdict.SUCCESSFUL, None)
@@ -269,24 +304,25 @@ class TestSnapshotVerdict:
     def test_a_current_period_fails_and_a_past_one_is_missed(self):
         failed_run = uuid4()
         partitions = _snapshot(
-            DAY, [_result(uuid4(), "2026-08-12", "failed"), _result(uuid4(), "2026-08-13", "failed", failed_run)]
+            DAY,
+            [_result(str(uuid4()), "2026-08-12", "failed"), _result(str(uuid4()), "2026-08-13", "failed", failed_run)],
         )
 
         assert partitions.verdict(Period.from_key("2026-08-12"), _NOW) == (Verdict.MISSED, None)
         assert partitions.verdict(Period.from_key("2026-08-13"), _NOW) == (Verdict.FAILED, failed_run)
 
     def test_a_period_never_attempted_does_not_count(self):
-        partitions = _snapshot(DAY, [_result(uuid4(), "2026-08-10", "success")])
+        partitions = _snapshot(DAY, [_result(str(uuid4()), "2026-08-10", "success")])
 
         assert partitions.verdict(Period.from_key("2026-08-11"), _NOW) is None
 
     def test_an_attempt_without_a_verdict_is_missing_while_current(self):
-        partitions = _snapshot(DAY, [_result(uuid4(), "2026-08-13", "open")])
+        partitions = _snapshot(DAY, [_result(str(uuid4()), "2026-08-13", "open")])
 
         assert partitions.verdict(Period.from_key("2026-08-13"), _NOW) == (Verdict.MISSING, None)
 
     def test_a_coarser_period_is_successful_over_every_finer_period_inside_it(self):
-        partitions = _snapshot(il.TimeGranularity.MONTH, [_result(uuid4(), "2026-07", "success")])
+        partitions = _snapshot(il.TimeGranularity.MONTH, [_result(str(uuid4()), "2026-07", "success")])
 
         assert partitions.verdict(Period.from_key("2026-07-01"), _NOW) == (Verdict.SUCCESSFUL, None)
         assert partitions.verdict(Period.from_key("2026-07-31"), _NOW) == (Verdict.SUCCESSFUL, None)
@@ -295,7 +331,7 @@ class TestSnapshotVerdict:
     def test_a_coarser_period_is_successful_once_any_finer_one_is(self):
         partitions = _snapshot(
             il.TimeGranularity.HOUR,
-            [_result(uuid4(), "2026-08-12T05", "failed"), _result(uuid4(), "2026-08-12T09", "success")],
+            [_result(str(uuid4()), "2026-08-12T05", "failed"), _result(str(uuid4()), "2026-08-12T09", "success")],
         )
 
         assert partitions.verdict(Period.from_key("2026-08-12"), _NOW) == (Verdict.SUCCESSFUL, None)
@@ -323,7 +359,7 @@ class TestAssetPartitions:
             _result(refunds.id, "2026-08-10", "success"),
             _result(orders.id, "2026-08-10", "failed"),
             _result(orders.id, "2026-08-11", "success"),
-            _result(uuid4(), "2026-08-10", "success"),
+            _result(str(uuid4()), "2026-08-10", "success"),
         ]
 
         partitions = AssetPartitions.from_results([orders, refunds, idle], {}, results)
@@ -407,7 +443,7 @@ class TestJobCoverage:
         )
 
     def test_since_its_sources_start_a_snapshot_misses_the_keys_it_never_observed(self):
-        source = Component(org_id=uuid4(), kind="source", key="ads", config={"start": "2026-08-10"})
+        source = _source("ads", start="2026-08-10")
         entities = _asset("e", source=source)
         results = [_result(entities.id, "2026-08-11", "success")]
         keys = ["2026-08-09", "2026-08-10", "2026-08-11", "2026-08-12", "2026-08-13"]
@@ -422,7 +458,7 @@ class TestJobCoverage:
         )
 
     def test_a_dated_asset_counts_the_keys_from_its_own_start_over_its_sources(self):
-        source = Component(org_id=uuid4(), kind="source", key="ads", config={"start": "2026-07-01"})
+        source = _source("ads", start="2026-07-01")
         orders = _asset("orders", start="2026-07-02", source=source)
         keys = ["2026-07-01", "2026-07-02", "2026-07-03"]
 
@@ -436,7 +472,7 @@ class TestGroupCoverage:
 
     def test_an_asset_with_no_days_inside_the_window_has_no_group(self):
         dated = il.TimePartitionConfig(column="date")
-        results = [_result(uuid4(), "2026-07-01", "success")]
+        results = [_result(str(uuid4()), "2026-07-01", "success")]
         now = dt.datetime(2026, 8, 13, tzinfo=dt.UTC)
 
         assert _calendar(dated, ["2026-07-01"], results, dt.date(2026, 6, 1), dt.date(2026, 6, 30), now=now) is None
@@ -445,9 +481,9 @@ class TestGroupCoverage:
     def test_a_dated_asset_counts_its_successful_failed_and_missing_partitions(self):
         failed_run = uuid4()
         results = [
-            _result(uuid4(), "2026-08-10", "success"),
-            _result(uuid4(), "2026-08-11", "failed", failed_run),
-            _result(uuid4(), "2026-08-12", "open"),
+            _result(str(uuid4()), "2026-08-10", "success"),
+            _result(str(uuid4()), "2026-08-11", "failed", failed_run),
+            _result(str(uuid4()), "2026-08-12", "open"),
         ]
         keys = ["2026-08-10", "2026-08-12"]
 
@@ -478,7 +514,7 @@ class TestGroupCoverage:
     ):
         dated = il.TimePartitionConfig(column="date", granularity=granularity)
         failed_run = uuid4()
-        every = [_result(uuid4(), key, unsucceeded.get(key, "success"), failed_run) for key in keys]
+        every = [_result(str(uuid4()), key, unsucceeded.get(key, "success"), failed_run) for key in keys]
         listed = [result for result in every if not result.succeeded]
         series = Period.enclosing([Period.from_key(keys[0]), Period.from_key(keys[-1])])
         window = (dt.date(2026, 6, 15), dt.date(2026, 8, 31))
@@ -491,7 +527,7 @@ class TestGroupCoverage:
             assert as_series == by_partition
 
     def test_an_hourly_asset_counts_the_hours_elapsed_today(self):
-        results = [_result(uuid4(), "2026-08-12T05", "success"), _result(uuid4(), "2026-08-13T01", "success")]
+        results = [_result(str(uuid4()), "2026-08-12T05", "success"), _result(str(uuid4()), "2026-08-13T01", "success")]
         hourly = il.TimePartitionConfig(column="date", granularity=il.TimeGranularity.HOUR)
 
         days = _calendar(hourly, ["2026-08-12T05", "2026-08-13T01"], results, dt.date(2026, 8, 1), dt.date(2026, 8, 31))
@@ -502,9 +538,9 @@ class TestGroupCoverage:
     def test_a_daily_snapshot_counts_its_observed_days_and_misses_the_past_failures(self):
         failed_run = uuid4()
         results = [
-            _result(uuid4(), "2026-08-10", "success"),
-            _result(uuid4(), "2026-08-11", "failed"),
-            _result(uuid4(), "2026-08-13", "failed", failed_run),
+            _result(str(uuid4()), "2026-08-10", "success"),
+            _result(str(uuid4()), "2026-08-11", "failed"),
+            _result(str(uuid4()), "2026-08-13", "failed", failed_run),
         ]
         snapshot = il.SnapshotPartitionConfig(column="date")
 
@@ -520,7 +556,7 @@ class TestGroupCoverage:
         )
 
     def test_a_snapshot_with_a_start_misses_every_ended_day_since_without_an_observation(self):
-        results = [_result(uuid4(), "2026-08-10", "success"), _result(uuid4(), "2026-08-13", "open")]
+        results = [_result(str(uuid4()), "2026-08-10", "success"), _result(str(uuid4()), "2026-08-13", "open")]
         snapshot = il.SnapshotPartitionConfig(column="date")
 
         days = _calendar(
@@ -542,14 +578,14 @@ class TestGroupCoverage:
 
     def test_a_snapshot_never_attempted_or_outside_the_window_has_no_group(self):
         snapshot = il.SnapshotPartitionConfig(column="date")
-        observed = [_result(uuid4(), "2026-08-10", "success")]
+        observed = [_result(str(uuid4()), "2026-08-10", "success")]
 
         assert _calendar(snapshot, [], [], dt.date(2026, 8, 1), dt.date(2026, 8, 31)) is None
         assert _calendar(snapshot, ["2026-08-10"], observed, dt.date(2026, 7, 1), dt.date(2026, 7, 31)) is None
 
     def test_a_monthly_snapshot_is_successful_each_day_of_its_month_up_to_today(self):
         snapshot = il.SnapshotPartitionConfig(column="date", granularity=il.TimeGranularity.MONTH)
-        results = [_result(uuid4(), "2026-08", "success")]
+        results = [_result(str(uuid4()), "2026-08", "success")]
 
         days = _calendar(snapshot, ["2026-08"], results, dt.date(2026, 8, 10), dt.date(2026, 8, 31))
 
@@ -558,9 +594,9 @@ class TestGroupCoverage:
 
     def test_an_hourly_snapshot_counts_one_partition_a_day(self):
         results = [
-            _result(uuid4(), "2026-08-12T05", "failed"),
-            _result(uuid4(), "2026-08-12T09", "success"),
-            _result(uuid4(), "2026-08-13T09", "open"),
+            _result(str(uuid4()), "2026-08-12T05", "failed"),
+            _result(str(uuid4()), "2026-08-12T09", "success"),
+            _result(str(uuid4()), "2026-08-13T09", "open"),
         ]
         snapshot = il.SnapshotPartitionConfig(column="date", granularity=il.TimeGranularity.HOUR)
 
@@ -572,7 +608,7 @@ class TestGroupCoverage:
         assert (days.successful, days.failed, days.missing, days.missed) == ([1, 0], [0, 0], [0, 1], [0, 0])
 
     def test_assets_of_one_source_sum_onto_its_group(self):
-        source = Component(org_id=uuid4(), kind="source", key="ads", name="Ads")
+        source = _source("ads", name="Ads")
         first, second = _asset("first", source=source), _asset("second", source=source)
         dated = il.TimePartitionConfig(column="date")
         results = [_result(first.id, "2026-08-10", "success"), _result(second.id, "2026-08-10", "failed")]
@@ -608,7 +644,7 @@ def _group(key: str, start: str, **days: list[int]) -> GroupCoverage:
     coverage = DayCoverage.empty(dt.date.fromisoformat(start), len(next(iter(days.values()))))
     for state, counts in days.items():
         setattr(coverage, state, counts)
-    return GroupCoverage(Component(org_id=uuid4(), kind="source", key=key, name=key), coverage)
+    return GroupCoverage(_source(key, name=key), coverage)
 
 
 class TestTypeCoverage:

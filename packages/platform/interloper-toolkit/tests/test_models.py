@@ -65,7 +65,7 @@ class TestAssetCoverage:
     def test_a_missed_snapshot_is_counted_but_never_offered_for_a_backfill(self):
         keys = ["2026-07-01", "2026-07-02", "2026-07-03"]
         snapshot = KeyCoverage(
-            uuid4(),
+            str(uuid4()),
             "campaigns",
             successful=frozenset(),
             failed=frozenset({"2026-07-03"}),

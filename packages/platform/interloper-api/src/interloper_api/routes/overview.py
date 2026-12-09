@@ -179,13 +179,13 @@ class CoverageSource(BaseModel):
 
     @classmethod
     def from_group(cls, group: insights.GroupCoverage) -> CoverageSource:
-        """Name a calendar group after its row, with its definition key, and attach its days.
+        """Name a calendar group after its source or standalone asset, with its definition key, and attach its days.
 
         Args:
-            group: The insight coverage group.
+            group: The insight coverage group, holding its source's or standalone asset's ref.
 
         Returns:
-            The group, named by the row's name or else its key.
+            The group, named by that component's name or else its key.
         """
         component, days = group.component, group.days
         return cls(

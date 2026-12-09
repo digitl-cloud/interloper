@@ -82,7 +82,7 @@ class ExecutionStore:
         with session_scope(self._engine) as session:
             return Page.read(session, statement.order_by(*order), query)
 
-    def latest_failed(self, org_id: UUID) -> set[UUID]:
+    def latest_failed(self, org_id: UUID) -> set[str]:
         """The components whose newest execution failed.
 
         Only the newest status of each component is read, so the answer loads
@@ -92,7 +92,8 @@ class ExecutionStore:
             org_id: Organisation UUID.
 
         Returns:
-            The components' ids.
+            The components' ids, as canonical text (``str(UUID)``), the
+            spelling a `ComponentRef` holds.
         """
         statement = select(Component.id).where(
             Component.org_id == org_id,
@@ -100,7 +101,7 @@ class ExecutionStore:
             self._newest(org_id, Execution.status) == "failed",
         )
         with session_scope(self._engine) as session:
-            return set(session.exec(statement).all())
+            return {str(component_id) for component_id in session.exec(statement).all()}
 
     @staticmethod
     def _newest(org_id: UUID, column: Any) -> Any:

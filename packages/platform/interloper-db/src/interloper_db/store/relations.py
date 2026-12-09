@@ -26,7 +26,7 @@ foreign keys verify.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import NamedTuple
+from dataclasses import dataclass
 from uuid import UUID
 
 import interloper as il
@@ -82,21 +82,29 @@ class RelationQuery(PageQuery):
             (not self.relation or edge.relation == self.relation)
             and (not self.from_kind or edge.from_kind == self.from_kind)
             and (not self.to_kind or edge.to_kind == self.to_kind)
-            and (not self.to_id or edge.to_id in self.to_id)
+            and (not self.to_id or edge.to_id in {str(to_id) for to_id in self.to_id})
         )
 
 
-class Edge(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class Edge:
     """One relation in effect, as a listing reads it: a stored row, or an edge an automatic relation matches.
 
     An automatic edge has no row to load, and a listing reads thousands of
-    either, so it reads columns and hands each back as this tuple.
+    either, so it reads columns and hands each back as this value. Every
+    edge a collection lists is of its organisation.
+
+    Attributes:
+        from_id: The component the relation goes from, as canonical text.
+        relation: The relation's name.
+        to_id: The component the relation points at, as canonical text.
+        from_kind: The kind of the component it goes from.
+        to_kind: The kind of the component it points at.
     """
 
-    from_id: UUID
+    from_id: str
     relation: str
-    to_id: UUID
-    org_id: UUID
+    to_id: str
     from_kind: str
     to_kind: str
 

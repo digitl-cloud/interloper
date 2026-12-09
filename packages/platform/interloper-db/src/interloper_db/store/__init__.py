@@ -52,7 +52,7 @@ an existing member) says so in its own docstring.
 from interloper_db.session import transaction
 from interloper_db.store.backfills import BackfillQuery, BackfillStore
 from interloper_db.store.base import Store
-from interloper_db.store.collection import Collection
+from interloper_db.store.collection import Collection, ComponentRef
 from interloper_db.store.components import ComponentQuery, ComponentReading, ComponentStore, DeleteImpact
 from interloper_db.store.conversations import ConversationStore
 from interloper_db.store.events import EventQuery, EventStore
@@ -75,6 +75,7 @@ __all__ = [
     "Collection",
     "ComponentQuery",
     "ComponentReading",
+    "ComponentRef",
     "ComponentStore",
     "ConversationStore",
     "DeleteImpact",

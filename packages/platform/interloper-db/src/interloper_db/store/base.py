@@ -134,7 +134,9 @@ class Store:
             self.relations,
             served_from=served_from,
         )
-        self.insights = InsightStore(self._engine, catalog, self.components, self.runs, self.backfills, self.executions)
+        self.insights = InsightStore(
+            self._engine, catalog, self.components, self.runs, self.backfills, self.executions, self.collection
+        )
 
     @classmethod
     def from_settings(

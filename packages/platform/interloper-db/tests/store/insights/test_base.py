@@ -7,13 +7,15 @@ doubles as the view's schema.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 from itertools import groupby
 from typing import Any
 from uuid import UUID, uuid4
 
 import interloper as il
 import pytest
+from cryptography.fernet import InvalidToken
 from interloper.errors import ConfigError
 from sqlalchemy import event
 from sqlalchemy.pool import StaticPool
@@ -40,6 +42,7 @@ from interloper_db.models import (
     table_of,
 )
 from interloper_db.store import PageQuery, Store
+from interloper_db.store.components import ComponentStatus
 from interloper_db.store.insights import ActivityEntry
 from interloper_db.store.insights import base as insights_base
 from interloper_db.store.runs import partition_keys_overlapping
@@ -69,6 +72,12 @@ class SnapshotSource(il.Source):
         return []
 
 
+class TokenConnection(il.Connection):
+    """A connection holding one secret."""
+
+    api_key: str = il.SecretField()
+
+
 @pytest.fixture
 def store() -> Iterator[Store]:
     """A store over a fresh in-memory database with every table the facet reads.
@@ -87,7 +96,7 @@ def store() -> Iterator[Store]:
     for model in (*tenant, Component, ComponentRelation, Backfill, Run, Event, Execution, Partition, Quota, Usage):
         table_of(model).create(engine)
     try:
-        yield Store(catalog=il.Catalog.from_assets([DemoSource, SnapshotSource]))
+        yield Store(catalog=il.Catalog.from_assets([DemoSource, SnapshotSource, TokenConnection]))
     finally:
         engine.dispose()
         engine_module._engine = None
@@ -227,6 +236,29 @@ class TestErrorGroups:
             store.insights.error_groups(_ORG, group_by=("job", "colour"))
 
 
+def _statements(store: Store, read: Callable[[], object]) -> int:
+    """Count the statements one read sends.
+
+    Args:
+        store: The store the read goes through.
+        read: The read, called once.
+
+    Returns:
+        How many statements reached the database.
+    """
+    sent: list[str] = []
+
+    def record(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+        sent.append(statement)
+
+    event.listen(store.engine, "before_cursor_execute", record)
+    try:
+        read()
+    finally:
+        event.remove(store.engine, "before_cursor_execute", record)
+    return len(sent)
+
+
 def _window(first: dt.date, last: dt.date) -> list[Any]:
     return [partition_keys_overlapping(col(Partition.partition_key), first, last)]
 
@@ -241,11 +273,19 @@ class TestPartitionResults:
             _execution(_run(job, partition_key=key), asset, "success")
 
         rows = list(
-            store.insights._partition_results(_ORG, [asset], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 31)))
+            store.insights._partition_results(_ORG, [str(asset)], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 31)))
         )
 
         assert sorted(row.partition_key for row in rows) == sorted(inside)
-        assert all(row.asset_id == asset and row.succeeded for row in rows)
+        assert all(row.asset_id == str(asset) and row.succeeded for row in rows)
+
+    def test_results_name_each_asset_by_its_ref_id(self, store: Store) -> None:
+        asset = _component("asset")
+        _execution(_run(uuid4(), partition_key="2026-07-01"), asset, "success")
+
+        rows = store.insights._partition_results(_ORG, [str(asset)], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 1)))
+
+        assert {row.asset_id for row in rows} == {str(asset)}
 
     def test_an_assets_rows_come_back_together(self, store: Store) -> None:
         job, first, second = uuid4(), _component("asset"), _component("asset")
@@ -255,10 +295,10 @@ class TestPartitionResults:
             _execution(run, second, "success")
 
         rows = store.insights._partition_results(
-            _ORG, [second, first], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 3))
+            _ORG, [str(second), str(first)], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 3))
         )
 
-        assert [asset_id for asset_id, _ in groupby(row.asset_id for row in rows)] == sorted([first, second])
+        assert [asset_id for asset_id, _ in groupby(row.asset_id for row in rows)] == sorted([str(first), str(second)])
 
     def test_runs_of_every_target_fold_into_one_result_per_asset_and_partition(self, store: Store) -> None:
         asset = _component("asset")
@@ -268,9 +308,9 @@ class TestPartitionResults:
         _execution(_run(asset, partition_key="2026-07-01"), asset, "success")
         _execution(by_a_deleted_target, asset, "failed")
 
-        [row] = store.insights._partition_results(_ORG, [asset], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 1)))
+        [row] = store.insights._partition_results(_ORG, [str(asset)], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 1)))
 
-        assert (row.asset_id, row.partition_key, row.succeeded, row.failed) == (asset, "2026-07-01", True, True)
+        assert (row.asset_id, row.partition_key, row.succeeded, row.failed) == (str(asset), "2026-07-01", True, True)
         assert row.failed_run_id == max(by_job, by_a_deleted_target)
 
     def test_only_a_failed_execution_marks_the_result_failed(self, store: Store) -> None:
@@ -278,7 +318,7 @@ class TestPartitionResults:
         for key, status in (("2026-07-01", "failed"), ("2026-07-02", "running"), ("2026-07-03", "canceled")):
             _execution(_run(job, partition_key=key), asset, status)
 
-        rows = store.insights._partition_results(_ORG, [asset], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 3)))
+        rows = store.insights._partition_results(_ORG, [str(asset)], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 3)))
 
         assert {row.partition_key: (row.succeeded, row.failed) for row in rows} == {
             "2026-07-01": (False, True),
@@ -294,7 +334,9 @@ class TestPartitionResults:
         _execution(_run(uuid4(), partition_key="2026-07-01", org_id=elsewhere), asset, "success")
 
         assert (
-            list(store.insights._partition_results(_ORG, [asset], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 1))))
+            list(
+                store.insights._partition_results(_ORG, [str(asset)], _window(dt.date(2026, 7, 1), dt.date(2026, 7, 1)))
+            )
             == []
         )
 
@@ -306,10 +348,11 @@ class TestPartitionResults:
         run = _run(uuid4(), partition_key="2026-07-01")
         for asset in assets:
             _execution(run, asset, "success")
+        asset_ids = [str(asset) for asset in assets]
 
-        rows = store.insights._partition_results(_ORG, assets, _window(dt.date(2026, 7, 1), dt.date(2026, 7, 1)))
+        rows = store.insights._partition_results(_ORG, asset_ids, _window(dt.date(2026, 7, 1), dt.date(2026, 7, 1)))
 
-        assert [row.asset_id for row in rows] == sorted(assets)
+        assert [row.asset_id for row in rows] == sorted(asset_ids)
 
     def test_keeps_the_partitions_that_did_not_succeed(self, store: Store) -> None:
         job, asset = uuid4(), _component("asset")
@@ -320,7 +363,7 @@ class TestPartitionResults:
         _execution(_run(asset, partition_key="2026-07-04"), asset, "success")
         window = _window(dt.date(2026, 7, 1), dt.date(2026, 7, 31))
 
-        rows = store.insights._partition_results(_ORG, [asset], window, succeeded=False)
+        rows = store.insights._partition_results(_ORG, [str(asset)], window, succeeded=False)
 
         assert sorted((row.partition_key, row.failed) for row in rows) == [("2026-07-02", True), ("2026-07-03", False)]
 
@@ -336,12 +379,12 @@ class TestPartitionSummaries:
         _execution(_run(job, partition_key="2026-07-03", org_id=uuid4()), second, "failed")
         window = _window(dt.date(2026, 7, 1), dt.date(2026, 7, 31))
 
-        summaries = store.insights._partition_summaries(_ORG, [first, second, idle], window)
+        summaries = store.insights._partition_summaries(_ORG, [str(first), str(second), str(idle)], window)
 
-        assert sorted(summaries, key=lambda summary: (summary.asset_id != first, summary.first_key)) == [
-            (first, 1, "2026-07", "2026-07"),
-            (first, 3, "2026-07-01", "2026-07-04"),
-            (second, 1, "2026-07-03", "2026-07-03"),
+        assert sorted(summaries, key=lambda summary: (summary.asset_id != str(first), summary.first_key)) == [
+            (str(first), 1, "2026-07", "2026-07"),
+            (str(first), 3, "2026-07-01", "2026-07-04"),
+            (str(second), 1, "2026-07-03", "2026-07-03"),
         ]
 
     def test_assets_beyond_one_statement_are_read_in_several(
@@ -352,10 +395,13 @@ class TestPartitionSummaries:
         run = _run(uuid4(), partition_key="2026-07-01")
         for asset in assets:
             _execution(run, asset, "success")
+        asset_ids = [str(asset) for asset in assets]
 
-        summaries = store.insights._partition_summaries(_ORG, assets, _window(dt.date(2026, 7, 1), dt.date(2026, 7, 1)))
+        summaries = store.insights._partition_summaries(
+            _ORG, asset_ids, _window(dt.date(2026, 7, 1), dt.date(2026, 7, 1))
+        )
 
-        assert [summary.asset_id for summary in summaries] == sorted(assets)
+        assert [summary.asset_id for summary in summaries] == sorted(asset_ids)
 
 
 class TestCoverageByDay:
@@ -372,10 +418,10 @@ class TestCoverageByDay:
         _execution(failed_run, unbroken, "failed")
         for day in ("2026-06-01", "2026-06-04"):
             _execution(_run(source.id, partition_key=day), gapped, "success")
-        read: list[tuple[list[UUID], bool | None]] = []
+        read: list[tuple[list[str], bool | None]] = []
         partition_results = store.insights._partition_results
 
-        def _recorded(org_id: UUID, asset_ids: list[UUID], keys: list[Any], *, succeeded: bool | None = None) -> Any:
+        def _recorded(org_id: UUID, asset_ids: list[str], keys: list[Any], *, succeeded: bool | None = None) -> Any:
             read.append((asset_ids, succeeded))
             return partition_results(org_id, asset_ids, keys, succeeded=succeeded)
 
@@ -383,8 +429,8 @@ class TestCoverageByDay:
 
         [group] = store.insights.coverage_by_day(_ORG, since=dt.date(2026, 6, 1), until=dt.date(2026, 6, 4), now=_T0)
 
-        assert read == [([gapped], None), ([unbroken], False)]
-        assert group.component.id == source.id
+        assert read == [([str(gapped)], None), ([str(unbroken)], False)]
+        assert group.component.id == str(source.id)
         assert (group.days.start, group.days.successful) == (dt.date(2026, 6, 1), [2, 0, 1, 2])
         assert (group.days.failed, group.days.missing) == ([0, 1, 0, 0], [0, 1, 1, 0])
         assert group.days.failed_run_ids == {1: failed_run}
@@ -394,10 +440,10 @@ class TestCoverageByDay:
         snapshot = store.components.create(_ORG, kind="source", key="snapshot_source", name="Snapshot")
         for source in (demo, snapshot):
             _execution(_run(source.id, partition_key="2026-06-03"), source.children[0].id, "success")
-        read: list[list[UUID]] = []
+        read: list[list[str]] = []
         partition_summaries = store.insights._partition_summaries
 
-        def _recorded(org_id: UUID, asset_ids: list[UUID], keys: list[Any]) -> Any:
+        def _recorded(org_id: UUID, asset_ids: list[str], keys: list[Any]) -> Any:
             read.append(sorted(asset_ids))
             return partition_summaries(org_id, asset_ids, keys)
 
@@ -407,9 +453,9 @@ class TestCoverageByDay:
         every = store.insights.coverage_by_day(_ORG, since=since, until=until, now=_T0)
         [group] = store.insights.coverage_by_day(_ORG, since=since, until=until, now=_T0, key="demo_source")
 
-        assert [coverage.component.id for coverage in every] == [demo.id, snapshot.id]
-        assert group == next(coverage for coverage in every if coverage.component.id == demo.id)
-        assert read[1] == sorted(child.id for child in demo.children)
+        assert [coverage.component.id for coverage in every] == [str(demo.id), str(snapshot.id)]
+        assert group == next(coverage for coverage in every if coverage.component.id == str(demo.id))
+        assert read[1] == sorted(str(child.id) for child in demo.children)
 
 
 class TestAttemptedSpans:
@@ -426,8 +472,11 @@ class TestAttemptedSpans:
 
         spans = store.insights._attempted_spans(_ORG)
 
-        assert (spans[monthly].first_day, spans[monthly].last_day) == (dt.date(2025, 11, 1), dt.date(2026, 3, 31))
-        assert (spans[daily].first_day, spans[daily].last_day) == (dt.date(2026, 6, 30), dt.date(2026, 7, 2))
+        assert (spans[str(monthly)].first_day, spans[str(monthly)].last_day) == (
+            dt.date(2025, 11, 1),
+            dt.date(2026, 3, 31),
+        )
+        assert (spans[str(daily)].first_day, spans[str(daily)].last_day) == (dt.date(2026, 6, 30), dt.date(2026, 7, 2))
 
     def test_an_asset_never_attempted_or_with_no_time_key_has_none(self, store: Store) -> None:
         source = store.components.create(_ORG, kind="source", key="demo_source")
@@ -454,7 +503,9 @@ class TestCoverageByKey:
 
         assert coverage.keys == ["2026-07-01", "2026-07-02"]
         by_key = {asset.asset_key: asset for asset in coverage.assets}
-        assert set(by_key) == set(assets)
+        assert {key: asset.asset_id for key, asset in by_key.items()} == {
+            key: str(asset_id) for key, asset_id in assets.items()
+        }
         assert (by_key["a"].successful, by_key["a"].failed, by_key["a"].missing) == (
             {"2026-07-01"},
             {"2026-07-02"},
@@ -487,6 +538,21 @@ class TestCoverageByKey:
             {"2026-07-01"},
         )
 
+    def test_coverage_statements_are_pinned(self, store: Store) -> None:
+        source = store.components.create(_ORG, kind="source", key="demo_source")
+        job = store.components.create(_ORG, kind="job", key="cron_job", relations={"targets": [source.id]})
+        unbroken, gapped = (child.id for child in sorted(source.children, key=lambda child: child.key))
+        for day in ("2026-06-01", "2026-06-02", "2026-06-03"):
+            _execution(_run(job.id, partition_key=day), unbroken, "success")
+        for day in ("2026-06-01", "2026-06-03"):
+            _execution(_run(job.id, partition_key=day), gapped, "success")
+        by_key = partial(
+            store.insights.coverage_by_key, _ORG, job.id, start_key="2026-06-01", end_key="2026-06-03", now=_T0
+        )
+        by_day = partial(store.insights.coverage_by_day, _ORG, since=dt.date(2026, 6, 1), until=_T0.date(), now=_T0)
+
+        assert (_statements(store, by_key), _statements(store, by_day)) == (7, 6)
+
 
 class TestHealth:
     """Each job's state and next firing."""
@@ -505,6 +571,56 @@ class TestHealth:
         [health] = store.insights.health(_ORG, now=_T0).jobs
 
         assert (health.next_run_at, health.window) == (_T0, None)
+
+    def test_health_statements_do_not_grow_with_components(self, store: Store) -> None:
+        sources = [self._source(store, index) for index in range(2)]
+        store.components.create(
+            _ORG, kind="job", key="cron_job", relations={"targets": [source.id for source in sources]}
+        )
+        store.components.create(_ORG, kind="connection", key=TokenConnection.key, config={"api_key": "s3cret"})
+        health = partial(store.insights.health, _ORG, now=_T0)
+        counts = [_statements(store, health)]
+        for index in range(2, 6):
+            self._source(store, index)
+        counts.append(_statements(store, health))
+
+        assert counts == [11, 11]
+
+    def test_an_unreadable_connection_is_drift_and_needs_attention(self, store: Store) -> None:
+        catalog = il.Catalog.from_assets([TokenConnection])
+        written = Store(
+            catalog=catalog, engine=store.engine, encrypt=lambda data: data[::-1], decrypt=lambda data: data[::-1]
+        )
+        row = written.components.create(_ORG, kind="connection", key=TokenConnection.key, config={"api_key": "s3cret"})
+
+        def _wrong_key(_data: bytes) -> bytes:
+            raise InvalidToken
+
+        rotated = Store(catalog=catalog, engine=store.engine, encrypt=lambda data: data[::-1], decrypt=_wrong_key)
+
+        health = rotated.insights.health(_ORG, now=_T0)
+
+        [item] = health.attention
+        assert (item.kind, item.status, item.component.id if item.component else None) == (
+            "drift",
+            ComponentStatus.UNREADABLE,
+            row.id,
+        )
+        assert {inventory.kind: inventory.attention for inventory in health.inventory}["connection"] == 1
+        assert "drift" not in {entry.kind for entry in written.insights.health(_ORG, now=_T0).attention}
+
+    @staticmethod
+    def _source(store: Store, index: int) -> Component:
+        """Add a demo source of its own dataset, with its two assets.
+
+        Args:
+            store: The store to add it through.
+            index: What tells its dataset from the other sources'.
+
+        Returns:
+            The source row.
+        """
+        return store.components.create(_ORG, kind="source", key="demo_source", config={"dataset": f"demo_{index}"})
 
 
 class TestFeed:

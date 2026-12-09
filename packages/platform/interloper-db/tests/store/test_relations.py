@@ -12,7 +12,7 @@ from sqlmodel import Session, select
 
 from interloper_db import NotFoundError
 from interloper_db.models import Component, ComponentRelation
-from interloper_db.store import RelationQuery, Store
+from interloper_db.store import Edge, RelationQuery, Store
 
 _ORG = uuid4()
 
@@ -224,6 +224,17 @@ def connection(store: Store) -> Component:
     return store.components.create(_ORG, kind="connection", key="wire_connection", config={}, encrypted=False)
 
 
+class TestRelationQuery:
+    """Which edges a listing keeps."""
+
+    def test_keeps_compares_destinations_by_their_text(self):
+        a, target = uuid4(), uuid4()
+        query = RelationQuery(to_id=[target])
+
+        assert query.keeps(Edge(str(a), "r", str(target), "asset", "asset"))
+        assert not query.keeps(Edge(str(a), "r", str(uuid4()), "asset", "asset"))
+
+
 class TestAdd:
     """``add`` binds by name, through the declared relation's acceptance rule."""
 
@@ -347,7 +358,7 @@ class TestRemove:
         with Session(component_db) as session:
             assert _relations(session, required.id) == []
         (edge,) = store.collection(_ORG).edges(RelationQuery(relation="up")).items
-        assert (edge.from_id, edge.to_id) == (required.id, upstream.id)
+        assert (edge.from_id, edge.to_id) == (str(required.id), str(upstream.id))
 
     def test_last_row_of_an_optional_relation_detaches(self, store: Store, component_db: Engine):
         upstream = store.components.create(_ORG, kind="asset", key="guard_upstream")
@@ -416,7 +427,7 @@ class TestSyncRelations:
         store.components.update(required.id, relations={"up": [second.id]})
 
         (row,) = store.collection(_ORG).edges(RelationQuery(relation="up")).items
-        assert row.to_id == second.id
+        assert row.to_id == str(second.id)
 
     def test_rejects_an_undeclared_name(self, store: Store, connection: Component):
         with pytest.raises(ConfigError, match="declares no relation 'nope'"):

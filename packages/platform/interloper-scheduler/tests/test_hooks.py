@@ -32,7 +32,7 @@ from sqlalchemy import event
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, select
 
-from interloper_scheduler.hooks import HookController
+from interloper_scheduler.hooks import HookController, _claim_id
 
 _ORG = uuid4()
 _PAST = dt.datetime(2026, 1, 1, tzinfo=dt.UTC)
@@ -220,6 +220,11 @@ class TestHookEvaluation:
         with Session(engine_module.get_engine()) as session:
             assert len(session.exec(select(Run).where(Run.status == "queued")).all()) == 1
             assert len(session.exec(select(EventRow)).all()) == 1
+
+    def test_a_claim_id_is_the_same_for_the_same_hook_and_subject(self):
+        claim = _claim_id("00000000-0000-0000-0000-000000000001", UUID("00000000-0000-0000-0000-000000000002"))
+
+        assert claim == "0d26cace-ad82-519d-a705-c81be12e5c46"
 
     def test_event_type_mismatch_does_not_fire(self, store: Store):
         source = store.components.create(_ORG, kind="source", key="demo_source", name="Demo")

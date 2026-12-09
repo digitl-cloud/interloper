@@ -11,9 +11,9 @@ to land.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from itertools import chain
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from interloper.catalog import Catalog
@@ -41,7 +41,7 @@ from interloper_db.models import (
 )
 from interloper_db.session import session_scope
 from interloper_db.store.backfills import BackfillQuery, BackfillStore
-from interloper_db.store.components import ComponentStore
+from interloper_db.store.components import SENSITIVE_KINDS, ComponentStatus, ComponentStore
 from interloper_db.store.executions import ExecutionStore
 from interloper_db.store.insights.coverage import (
     GroupCoverage,
@@ -64,6 +64,9 @@ from interloper_db.store.insights.outcomes import Activity, JobOutcome
 from interloper_db.store.page import Page, PageQuery
 from interloper_db.store.runs import RunQuery, RunStore, partition_keys_overlapping
 
+if TYPE_CHECKING:
+    from interloper_db.store.collection import Collection
+
 # Every operation attempt that failed, retried ones included; step-level failures
 # (dest_write_failed and the like) repeat their operation's own verdict. A run's
 # own failure is on the run.
@@ -84,6 +87,7 @@ class InsightStore:
         runs: RunStore,
         backfills: BackfillStore,
         executions: ExecutionStore,
+        collection: Callable[[UUID], Collection],
     ) -> None:
         """Bind the facet to what it works through.
 
@@ -94,6 +98,8 @@ class InsightStore:
             runs: Run facet, for the run listings the facts read.
             backfills: Backfill facet, for backfill progress.
             executions: Execution facet, for each component's latest execution.
+            collection: Takes a new collection over an organisation, whose
+                refs name its components without loading their rows.
         """
         self._engine = engine
         self._catalog = catalog
@@ -101,6 +107,7 @@ class InsightStore:
         self._runs = runs
         self._backfills = backfills
         self._executions = executions
+        self._collection = collection
 
     # -- Public API ------------------------------------------------------------
 
@@ -108,7 +115,9 @@ class InsightStore:
         """An organisation's health at *now*: its jobs, what is failing, what needs a person.
 
         Error groups and stacks still failing after retries are read over the
-        24 hours before *now*.
+        24 hours before *now*. The components are named by their refs, and
+        the rows of the sensitive kinds are read beside the jobs and hooks,
+        since only a row's payload tells whether it still decrypts.
 
         Args:
             org_id: Organisation UUID.
@@ -118,17 +127,17 @@ class InsightStore:
             The organisation's health.
         """
         day_ago = now - dt.timedelta(hours=24)
-        outlines = self._components.outlines(org_id)
-        rows = self._rows(org_id, kinds=["job", "hook", "connection"])
+        refs = self._collection(org_id).refs()
+        rows = self._rows(org_id, kinds=["job", "hook", *SENSITIVE_KINDS])
         job_rows = [row for row in rows if row.kind == "job"]
         jobs = self._job_health(org_id, job_rows, now)
         job_by_id = {job.id: job for job in job_rows}
 
         execution_failed = self._executions.latest_failed(org_id)
-        failing = {job.job.id for job in jobs if job.failing} | execution_failed
-        for outline in outlines:
-            if outline.kind == "asset" and outline.id in execution_failed and outline.parent_id:
-                failing.add(outline.parent_id)
+        failing = {str(job.job.id) for job in jobs if job.failing} | execution_failed
+        for ref in refs:
+            if ref.kind == "asset" and ref.id in execution_failed and ref.parent_id:
+                failing.add(ref.parent_id)
         for row in rows:
             if (
                 row.kind == "hook"
@@ -136,7 +145,7 @@ class InsightStore:
                 and (fired_at := row.state_datetime("last_fired_at"))
                 and fired_at >= now - HOOK_FAILURE_HORIZON
             ):
-                failing.add(row.id)
+                failing.add(str(row.id))
 
         failed = RunQuery(
             status=[RunStatus.FAILED], component_kind="job", completed_after=day_ago, completed_before=now, limit=None
@@ -144,7 +153,12 @@ class InsightStore:
         failed_stacks = self._runs.list(org_id, failed).items
         errors = self.error_groups(org_id, since=day_ago, until=now, group_by=("job", "cause"))
         connections = [row for row in rows if row.kind == "connection"]
-        drifted = Attention.drifted(outlines)
+        unreadable = {
+            str(row.id)
+            for row in rows
+            if row.kind in SENSITIVE_KINDS and self._components.read(row).status is ComponentStatus.UNREADABLE
+        }
+        drifted = Attention.drifted(refs, unreadable)
         attention = [
             *Attention.from_error_groups(errors.groups, job_by_id),
             *Attention.from_connections(connections),
@@ -152,12 +166,12 @@ class InsightStore:
             *Attention.from_drift(self._rows(org_id, ids=list(drifted)), drifted),
             *Attention.from_overdue(jobs),
         ]
-        renewals = {item.component.id for item in attention if item.kind == "renewal_error" and item.component}
+        renewals = {str(item.component.id) for item in attention if item.kind == "renewal_error" and item.component}
         return OrgHealth(
             jobs=jobs,
             failing=failing,
             attention=attention,
-            inventory=KindInventory.from_outlines(outlines, failing, renewals),
+            inventory=KindInventory.from_refs(refs, failing, renewals | unreadable),
         )
 
     def activity(self, org_id: UUID, *, now: dt.datetime) -> Activity:
@@ -266,7 +280,7 @@ class InsightStore:
         Returns:
             The groups with a day in the window, by name.
         """
-        components = self._components.outlines(org_id, kinds=["source", "asset"])
+        components = [ref for ref in self._collection(org_id).refs() if ref.kind in ("source", "asset")]
         if key is not None:
             components = [component for component in components if (component.source_key or component.key) == key]
         assets = [component for component in components if component.kind == "asset"]
@@ -318,7 +332,8 @@ class InsightStore:
         if first.granularity is not last.granularity:
             raise ConfigError(f"{start_key!r} and {end_key!r} are keys of different granularities")
         keys = [first.granularity.format(value) for value in first.granularity.period_range(first.value, last.value)]
-        assets = self._components.target_assets(job)
+        targets = self._components.target_assets(job)
+        assets = self._collection(org_id).refs([str(row.id) for row in targets])
         first_day, last_day = Period.from_key(start_key).first_day, Period.from_key(end_key).last_day
         overlapping = partition_keys_overlapping(col(Partition.partition_key), first_day, last_day)
         results = self._partition_results(org_id, [asset.id for asset in assets], [overlapping])
@@ -544,7 +559,7 @@ class InsightStore:
         return rows
 
     def _rows(
-        self, org_id: UUID, *, kinds: Sequence[str] | None = None, ids: Collection[UUID] | None = None
+        self, org_id: UUID, *, kinds: Sequence[str] | None = None, ids: Iterable[str] | None = None
     ) -> list[Component]:
         """An organisation's component rows, oldest first, with their parents and no other relation.
 
@@ -557,7 +572,8 @@ class InsightStore:
         Args:
             org_id: Organisation UUID.
             kinds: Keep these kinds; ``None`` keeps every kind.
-            ids: Keep these rows; ``None`` keeps every row.
+            ids: Keep the rows of these ids, as refs hold them; ``None`` keeps
+                every row.
 
         Returns:
             The rows, safe to read detached as far as their parents.
@@ -571,18 +587,19 @@ class InsightStore:
         if kinds is not None:
             statement = statement.where(col(Component.kind).in_(kinds))
         if ids is not None:
-            statement = statement.where(col(Component.id).in_(ids))
+            statement = statement.where(col(Component.id).in_([UUID(component_id) for component_id in ids]))
         with session_scope(self._engine) as session:
             return list(session.exec(statement).all())
 
-    def _targeted(self, org_id: UUID) -> set[UUID]:
+    def _targeted(self, org_id: UUID) -> set[str]:
         """The components an enabled job of an organisation targets.
 
         Args:
             org_id: Organisation UUID.
 
         Returns:
-            The targets' ids: sources and assets, as the jobs name them.
+            The targets' ids, as their refs hold them: sources and assets, as
+            the jobs name them.
         """
         statement = (
             select(Component, ComponentRelation.to_id)
@@ -590,10 +607,10 @@ class InsightStore:
             .where(Component.org_id == org_id, Component.kind == "job", ComponentRelation.relation == "targets")
         )
         with session_scope(self._engine) as session:
-            return {target for job, target in session.exec(statement).all() if job.enabled}
+            return {str(target) for job, target in session.exec(statement).all() if job.enabled}
 
     def _partition_summaries(
-        self, org_id: UUID, asset_ids: Sequence[UUID], keys: Sequence[Any]
+        self, org_id: UUID, asset_ids: Sequence[str], keys: Sequence[Any]
     ) -> list[PartitionSummary]:
         """Per asset and key format, how many partitions it holds, from which key to which.
 
@@ -603,15 +620,17 @@ class InsightStore:
 
         Args:
             org_id: Organisation UUID.
-            asset_ids: The assets to read, of the organisation.
+            asset_ids: The ids of the assets to read, of the organisation, as
+                their refs hold them.
             keys: Filters over ``partitions.partition_key`` selecting the
                 partitions to count.
 
         Returns:
-            One summary per asset and key format with a selected partition.
+            One summary per asset and key format with a selected partition,
+            each naming its asset as its ref does.
         """
         key = col(Partition.partition_key)
-        ordered = sorted(asset_ids)
+        ordered = sorted(UUID(asset_id) for asset_id in asset_ids)
         summaries: list[PartitionSummary] = []
         with session_scope(self._engine) as session:
             for start in range(0, len(ordered), MAX_ASSETS_PER_READ):
@@ -621,11 +640,14 @@ class InsightStore:
                     .where(col(Partition.org_id) == org_id, named, *keys)
                     .group_by(col(Partition.component_id), func.length(key))
                 )
-                summaries += [PartitionSummary._make(row) for row in session.connection().execute(statement)]
+                summaries += [
+                    PartitionSummary(str(asset_id), count, first_key, last_key)
+                    for asset_id, count, first_key, last_key in session.connection().execute(statement)
+                ]
         return summaries
 
     def _partition_results(
-        self, org_id: UUID, asset_ids: Sequence[UUID], keys: Sequence[Any], *, succeeded: bool | None = None
+        self, org_id: UUID, asset_ids: Sequence[str], keys: Sequence[Any], *, succeeded: bool | None = None
     ) -> Iterator[PartitionResult]:
         """Per asset and time partition, whether any execution of it succeeded or failed, grouped by asset.
 
@@ -639,7 +661,8 @@ class InsightStore:
 
         Args:
             org_id: Organisation UUID.
-            asset_ids: The assets to read, of the organisation.
+            asset_ids: The ids of the assets to read, of the organisation, as
+                their refs hold them.
             keys: Filters over ``partitions.partition_key`` selecting the
                 partitions to read.
             succeeded: Keep the partitions that succeeded, or those that did
@@ -647,14 +670,16 @@ class InsightStore:
 
         Yields:
             One row per asset and selected partition key that executed at
-            least once, an asset's rows consecutive.
+            least once, an asset's rows consecutive, each naming its asset as
+            its ref does.
         """
         filters = [*keys] if succeeded is None else [*keys, col(Partition.succeeded).is_(succeeded)]
-        # Ids come back as text and an asset's is parsed once: a UUID per row costs more than the roll-up.
+        # Ids come back as text in the database's own spelling, and an asset's is made canonical once:
+        # a UUID per row costs more than the roll-up.
         asset = cast(col(Partition.component_id), String())
         failed_run = cast(col(Partition.failed_run_id), String())
-        ordered = sorted(asset_ids)
-        parsed: dict[str, UUID] = {}
+        ordered = sorted(UUID(asset_id) for asset_id in asset_ids)
+        canonical: dict[str, str] = {}
         with session_scope(self._engine) as session:
             for start in range(0, len(ordered), MAX_ASSETS_PER_READ):
                 named = col(Partition.component_id).in_(ordered[start : start + MAX_ASSETS_PER_READ])
@@ -666,14 +691,14 @@ class InsightStore:
                 )
                 for asset_text, partition_key, success, failed in session.exec(statement):
                     yield PartitionResult(
-                        parsed.get(asset_text) or parsed.setdefault(asset_text, UUID(asset_text)),
+                        canonical.get(asset_text) or canonical.setdefault(asset_text, str(UUID(asset_text))),
                         partition_key,
                         succeeded=bool(success),
                         failed=failed is not None,
                         failed_run_id=UUID(failed) if failed else None,
                     )
 
-    def _attempted_spans(self, org_id: UUID) -> dict[UUID, Period]:
+    def _attempted_spans(self, org_id: UUID) -> dict[str, Period]:
         """The period each asset's attempted partitions span, all-time, from its first to its last.
 
         Two probes of the ``partitions`` key per asset of the organisation,
@@ -686,7 +711,8 @@ class InsightStore:
             org_id: Organisation UUID.
 
         Returns:
-            The period per asset that was ever attempted.
+            The period per asset that was ever attempted, by its id as its
+            ref holds it.
         """
         key = col(Partition.partition_key)
         lengths = [
@@ -706,7 +732,7 @@ class InsightStore:
         )
         with session_scope(self._engine) as session:
             return {
-                asset_id: Period.enclosing([Period.from_key(first), Period.from_key(last)])
+                str(asset_id): Period.enclosing([Period.from_key(first), Period.from_key(last)])
                 for asset_id, first, last in session.exec(statement).all()
                 if first is not None
             }
