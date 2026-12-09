@@ -29,6 +29,7 @@ from uuid import UUID
 
 from interloper.connection import CheckResult
 from interloper_db.models import Backfill, Component, Event, Execution, Run
+from interloper_db.store import ComponentRef, Edge
 from interloper_db.store.insights import (
     Activity,
     Attention,
@@ -209,15 +210,6 @@ class ComponentList(BaseModel):
     components: list[ComponentSummary]
 
 
-class ComponentRef(BaseModel):
-    """A component's identity, as a write reports what it touched."""
-
-    id: UUID
-    kind: str | None = None
-    key: str | None = None
-    name: str | None = None
-
-
 class ComponentUpdated(BaseModel):
     """One component edited by ``update_component``."""
 
@@ -304,22 +296,17 @@ class ConnectionCheck(CheckResult):
 
 
 class BindResult(BaseModel):
-    """One relation row created or repointed by ``bind_relation``."""
+    """One edge created or repointed by ``bind_relation``."""
 
     status: Literal["success"] = "success"
-    from_id: str
-    relation: str
-    to_id: str
-    to_kind: str
+    edge: Edge
 
 
 class UnbindResult(BaseModel):
-    """One relation row removed by ``unbind_relation``."""
+    """One edge removed by ``unbind_relation``."""
 
     status: Literal["success"] = "success"
-    from_id: str
-    relation: str
-    to_id: str
+    edge: Edge
 
 
 # -- Sources and jobs -----------------------------------------------------------
@@ -388,39 +375,27 @@ class JobCreated(BaseModel):
 # -- Lineage --------------------------------------------------------------------
 
 
-class RelationEdge(BaseModel):
-    """A direct asset-to-asset relation edge from the perspective of one asset."""
-
-    asset_id: str
-    relation: str
-    asset_key: str
-    source_id: str
-
-
 class UpstreamResult(BaseModel):
-    """Direct upstream dependencies of an asset."""
+    """Direct upstream dependencies of an asset, by relation name."""
 
     status: Literal["success"] = "success"
     asset_id: str
-    upstream: list[RelationEdge]
+    upstream: dict[str, list[ComponentRef]]
 
 
 class DownstreamResult(BaseModel):
-    """Direct downstream dependents of an asset."""
+    """Direct downstream dependents of an asset, by the relation each reads it through."""
 
     status: Literal["success"] = "success"
     asset_id: str
-    downstream: list[RelationEdge]
+    downstream: dict[str, list[ComponentRef]]
 
 
 class LineageItem(BaseModel):
     """One asset in a lineage traversal, with its BFS depth."""
 
-    asset_id: str
+    component: ComponentRef
     depth: int
-    asset_key: str | None = None
-    source_id: str | None = None
-    source_key: str | None = None
 
 
 class LineageResult(BaseModel):
@@ -442,29 +417,17 @@ class ImpactAnalysis(BaseModel):
     by_source: dict[str, list[LineageItem]]
 
 
-class AssetRef(BaseModel):
-    """A minimal asset reference on a cross-source edge."""
-
-    asset_key: str | None = None
-    source_id: str | None = None
-
-
-class CrossSourceEdge(BaseModel):
-    """A dependency edge whose endpoints belong to different sources."""
-
-    downstream_asset_id: str
-    downstream: AssetRef
-    upstream_asset_id: str
-    upstream: AssetRef
-    relation: str
-
-
 class CrossSourceDependencies(BaseModel):
-    """All dependency edges crossing source boundaries."""
+    """All dependency edges crossing source boundaries, with the assets they join.
+
+    Each edge goes from the asset that reads (the downstream) to the asset it
+    reads (the upstream). ``components`` names each asset on those edges once.
+    """
 
     status: Literal["success"] = "success"
     cross_source_count: int
-    dependencies: list[CrossSourceEdge]
+    edges: list[Edge]
+    components: list[ComponentRef]
 
 
 # -- Scheduling -----------------------------------------------------------------

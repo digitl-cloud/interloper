@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { h, resolveComponent } from 'vue'
 import type { TableColumn } from '@nuxt/ui'
-import type { ComponentRecord, RelationRef } from '~/types/component'
+import type { ComponentRecord, ComponentRef } from '~/types/component'
 import { hookEnabled, hookEvents, relationRefs } from '~/types/component'
 
 const StatusBadge = resolveComponent('StatusBadge')
@@ -28,7 +28,7 @@ const {
 componentsStore.fetchAll(['hook'])
 
 /** The components a hook watches, in relation order. */
-function watchedBy(hook: ComponentRecord): RelationRef[] {
+function watchedBy(hook: ComponentRecord): ComponentRef[] {
     return relationRefs(hook, 'watches')
 }
 
@@ -44,14 +44,14 @@ const columns = computed<TableColumn<ComponentRecord>[]>(() => [
     {
         id: 'watches',
         header: 'Watches',
-        accessorFn: (row: ComponentRecord) => watchedBy(row).map(w => w.to_name ?? w.to_key).join(', '),
+        accessorFn: (row: ComponentRecord) => watchedBy(row).map(w => w.name ?? w.key).join(', '),
         cell: ({ row }) => {
             const watched = watchedBy(row.original)
             if (watched.length === 0) return h('span', { class: 'text-muted' }, '—')
             const first = watched[0]!
             return h(EntityBadge, {
-                icon: componentIcon(first.to_key),
-                label: first.to_name ?? first.to_key,
+                icon: componentIcon(first.key),
+                label: first.name ?? first.key,
                 extra: watched.length - 1,
             })
         },

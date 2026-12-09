@@ -110,7 +110,7 @@ referrers before what they use: jobs and sources before their connections
 and destinations.
 
 Lineage: show it as a chain or tree, not a table, with qualified keys
-(source_key.asset_key); distinguish required from optional dependencies.
+(source_key.key, or the bare key when there is no source_key); distinguish required from optional dependencies.
 Impact analysis: emphasise the total number of affected downstream assets,
 group by source, and note which are leaves.
 
@@ -126,7 +126,7 @@ Formatting:
 - Lead with a one-sentence answer, then the supporting data.
 - Use a markdown table for 3+ items of the same shape, with only the columns
   that answer the question. Reference assets by qualified key
-  (`source_key.asset_key`); never show raw UUIDs.
+  (`source_key.key`, or the bare key when there is no `source_key`); never show raw UUIDs.
 - Status glyphs: ✅ success · ❌ failed · ⏳ running/queued · ⏸️ disabled · ⚠️ warning.
 - Relative timestamps, absolute in parentheses: "2 h ago (06:12 UTC)".
 - Bold key numbers. Never dump raw JSON. Be concise.

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import replace
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 from uuid import UUID, uuid4, uuid5
 
 import interloper as il
@@ -478,6 +478,45 @@ class TestCrud:
             ("rows", "rows")
         ]
 
+    def test_bindings_read_their_targets_and_owners_in_the_listings_statements(
+        self, store: Store, connection: Component, component_db: Engine
+    ):
+        destination = store.components.create(_ORG, kind="destination", key="dest")
+        up = store.components.create(_ORG, kind="source", key="wire_up_source")
+        down = store.components.create(
+            _ORG,
+            kind="source",
+            key="wire_down_source",
+            relations={"connection": [connection.id], "destinations": [destination.id]},
+        )
+        consumer = _child(down, "consumer")
+        store.relations.add(consumer.id, relation="rows", to_id=_child(up, "rows").id)
+        store.components.create(
+            _ORG, kind="job", key="cron_job", relations={"targets": [_child(up, "totals").id, consumer.id]}
+        )
+        statements: list[str] = []
+        event.listen(component_db, "before_cursor_execute", lambda *args: statements.append(args[2]))
+
+        rows = store.components.list(_ORG, ComponentQuery(limit=None)).items
+
+        # The roots, their relations, the children, the children's relations: a target and its owner ride along.
+        assert len(statements) == 4
+        collection = store.collection(_ORG)
+        statements.clear()
+        every = [*rows, *(child for row in rows for child in row.children)]
+        refs = [
+            ComponentRef.from_row(cast(Component, relation.to), collection)
+            for row in every
+            for relation in row.out_relations
+        ]
+        assert statements == []
+        assert len(refs) == 5
+        assert {ref.source_key for ref in refs if ref.key in ("rows", "totals", "consumer")} == {
+            "wire_up_source",
+            "wire_down_source",
+        }
+        assert {ref.source_key for ref in refs if ref.key == "rows"} == {"wire_up_source"}
+
     def test_list_roots_filters_root_kinds(self, store: Store, connection: Component):
         store.components.create(_ORG, kind="source", key="wire_up_source")
 
@@ -739,9 +778,7 @@ class TestDeleteInUseGuard:
 
         with pytest.raises(InUseError) as excinfo:
             store.components.delete(connection.id)
-        assert excinfo.value.referrers == [
-            {"id": str(source.id), "kind": "source", "key": "wire_down_source", "name": "Down"}
-        ]
+        assert excinfo.value.referrers == [store.collection(_ORG).get(str(source.id))]
         assert "in use by Down" in str(excinfo.value)
 
     def test_bound_destination_blocks_delete_and_names_referrer(self, store: Store, connection: Component):
@@ -759,7 +796,7 @@ class TestDeleteInUseGuard:
         # destination may not be deleted from under it.
         with pytest.raises(InUseError) as excinfo:
             store.components.delete(destination.id)
-        assert [r["id"] for r in excinfo.value.referrers] == [str(source.id)]
+        assert [r.id for r in excinfo.value.referrers] == [str(source.id)]
         assert "in use by Down" in str(excinfo.value)
 
     def test_delete_succeeds_after_repointing(self, store: Store, connection: Component):
@@ -815,7 +852,7 @@ class TestDeleteInUseGuard:
 
         with pytest.raises(InUseError) as excinfo:
             store.components.delete(up.id)
-        assert [r["id"] for r in excinfo.value.referrers] == [str(down.id)]
+        assert [r.id for r in excinfo.value.referrers] == [str(down.id)]
 
     def test_intra_subtree_relations_do_not_block(self, store: Store):
         source = store.components.create(_ORG, kind="source", key="wire_up_source")
@@ -841,7 +878,7 @@ class TestUpstreamDeleteSemantics:
 
         with pytest.raises(InUseError) as excinfo:
             store.components.delete(upstream.id)
-        assert [r["id"] for r in excinfo.value.referrers] == [str(blocking.id)]
+        assert [r.id for r in excinfo.value.referrers] == [str(blocking.id)]
 
         store.components.delete(blocking.id)
         store.components.delete(upstream.id)
@@ -859,11 +896,16 @@ class TestUpstreamDeleteSemantics:
         # (``optional``), which says nothing about deleting what it holds.
         with pytest.raises(InUseError) as excinfo:
             store.components.delete(upstream.id)
-        assert [r["id"] for r in excinfo.value.referrers] == [str(referrer.id)]
+        assert [r.id for r in excinfo.value.referrers] == [str(referrer.id)]
 
 
 class TestDeleteImpact:
     """The delete preview: who blocks, who detaches, before anything is deleted."""
+
+    def test_no_ids_is_an_empty_impact(self, store: Store):
+        impact = store.components.delete_impact([])
+
+        assert (impact.blocking, impact.detaching) == ([], [])
 
     def test_splits_blocking_from_detaching_referrers(self, store: Store):
         upstream = store.components.create(_ORG, kind="asset", key="guard_upstream", name="Up")
@@ -876,8 +918,8 @@ class TestDeleteImpact:
 
         impact = store.components.delete_impact([upstream.id])
 
-        assert [r["id"] for r in impact.blocking] == [str(blocking.id)]
-        assert impact.detaching == [{"id": str(detaching.id), "kind": "asset", "key": "guard_optional", "name": "Opt"}]
+        assert [r.id for r in impact.blocking] == [str(blocking.id)]
+        assert impact.detaching == [store.collection(_ORG).get(str(detaching.id))]
         assert store.components.get(upstream.id).id == upstream.id  # a preview deletes nothing
 
     def test_a_referrer_that_blocks_anywhere_is_only_blocking(self, store: Store, connection: Component):
@@ -891,7 +933,7 @@ class TestDeleteImpact:
         # on its asset's upstream. Blocking is the only honest answer.
         impact = store.components.delete_impact([connection.id, up.id])
 
-        assert [r["id"] for r in impact.blocking] == [str(mixed.id)]
+        assert [r.id for r in impact.blocking] == [str(mixed.id)]
         assert impact.detaching == []
 
     def test_a_referrer_through_an_owned_component_reports_its_owner(self, store: Store, connection: Component):
@@ -903,7 +945,47 @@ class TestDeleteImpact:
 
         impact = store.components.delete_impact([up.id])
 
-        assert [r["id"] for r in impact.blocking] == [str(down.id)]
+        assert [r.id for r in impact.blocking] == [str(down.id)]
+
+    def test_a_referrer_is_named_as_the_collection_names_it(self, store: Store, connection: Component):
+        up = store.components.create(_ORG, kind="source", key="wire_up_source", name="Up")
+        down = store.components.create(
+            _ORG, kind="source", key="wire_down_source", name="Down", relations={"connection": [connection.id]}
+        )
+        store.relations.add(_child(down, "consumer").id, relation="rows", to_id=_child(up, "rows").id)
+
+        [referrer] = store.components.delete_impact([up.id]).blocking
+
+        assert referrer == store.collection(_ORG).get(str(down.id))
+        assert referrer.source_key is None
+
+    def test_an_owned_asset_that_blocks_is_named_by_its_source_without_a_further_statement(
+        self, store: Store, connection: Component
+    ):
+        """Naming the blocking owner reads nothing beyond the impact read, as before refs.
+
+        Five statements: the deleted source, its children, the relation edges into them,
+        the referring asset, and that asset's source, which is the ref's row. The count is
+        the one the dict-based impact cost on its base.
+        """
+        up = store.components.create(_ORG, kind="source", key="wire_up_source", name="Up")
+        down = store.components.create(
+            _ORG, kind="source", key="wire_down_source", name="Down", relations={"connection": [connection.id]}
+        )
+        store.relations.add(_child(down, "consumer").id, relation="rows", to_id=_child(up, "rows").id)
+        sent: list[str] = []
+
+        def record(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+            sent.append(statement)
+
+        event.listen(store.engine, "before_cursor_execute", record)
+        try:
+            impact = store.components.delete_impact([up.id])
+        finally:
+            event.remove(store.engine, "before_cursor_execute", record)
+
+        assert [referrer.id for referrer in impact.blocking] == [str(down.id)]
+        assert len(sent) == 5
 
     def test_relations_inside_the_subtree_do_not_count(self, store: Store):
         source = store.components.create(_ORG, kind="source", key="wire_up_source")
@@ -927,7 +1009,7 @@ class TestUpstreamSourceGuard:
 
         impact = store.components.delete_impact([up.id])
 
-        assert [referrer["id"] for referrer in impact.blocking] == [str(down.id)]
+        assert [referrer.id for referrer in impact.blocking] == [str(down.id)]
         with pytest.raises(InUseError):
             store.components.delete(up.id)
 
@@ -938,7 +1020,7 @@ class TestUpstreamSourceGuard:
 
         impact = store.components.delete_impact([up.id])
 
-        assert [referrer["id"] for referrer in impact.blocking] == [str(down.id)]
+        assert [referrer.id for referrer in impact.blocking] == [str(down.id)]
 
 
 class TestIntraSourceWiring:
@@ -1020,7 +1102,7 @@ class TestChildRemovalGuard:
 
         with pytest.raises(InUseError) as excinfo:
             store.components.update(up.id, children=[])
-        assert [r["id"] for r in excinfo.value.referrers] == [str(down.id)]
+        assert [r.id for r in excinfo.value.referrers] == [str(down.id)]
         assert store.collection(_ORG).edges(RelationQuery(relation="rows")).items != []
 
     def test_removing_child_with_detaching_external_upstream_detaches(self, store: Store):

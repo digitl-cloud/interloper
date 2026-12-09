@@ -551,7 +551,7 @@ class TestCoverageByKey:
         )
         by_day = partial(store.insights.coverage_by_day, _ORG, since=dt.date(2026, 6, 1), until=_T0.date(), now=_T0)
 
-        assert (_statements(store, by_key), _statements(store, by_day)) == (7, 6)
+        assert (_statements(store, by_key), _statements(store, by_day)) == (6, 6)
 
 
 class TestHealth:

@@ -22,6 +22,7 @@ from interloper.errors import CatalogKeyError, ConfigError, InterloperError
 from interloper.oauth import OAuthAppCredentials
 from interloper.settings import ServerSettings
 from interloper_db import ComponentLoadError, ComponentQuery, InUseError, NotFoundError
+from interloper_db.store import ComponentRef, Edge
 
 from interloper_toolkit.authz import requires_role
 from interloper_toolkit.context import ToolkitContext
@@ -31,7 +32,6 @@ from interloper_toolkit.models import (
     ComponentDeleted,
     ComponentDeleteImpact,
     ComponentList,
-    ComponentRef,
     ComponentSummary,
     ComponentUpdated,
     ConnectionCheck,
@@ -181,7 +181,7 @@ def update_component(
 
         return ComponentUpdated(
             message=f"{component.kind.capitalize()} '{row.name or row.key}' updated",
-            component=ComponentRef(id=row.id, kind=row.kind, key=row.key, name=row.name),
+            component=ComponentRef.from_row(row, ctx.store.collection(ctx.org_id)),
             asset_count=len(row.children) if children is not None else None,
             changed_fields=sorted(config_updates) if config_updates else None,
             unresolved_requirements=unresolved_requirements(defn, row) if children is not None and defn else None,
@@ -207,15 +207,16 @@ def get_delete_impact(ctx: ToolkitContext, component_ids: list[str]) -> Componen
     if not component_ids:
         return ToolError(error="Pass at least one component id")
     try:
+        collection = ctx.store.collection(ctx.org_id)
         components = [ctx.store.components.get(UUID(one), org_id=ctx.org_id) for one in component_ids]
         impact = ctx.store.components.delete_impact([c.id for c in components])
     except (NotFoundError, ValueError) as e:
         return ToolError(error=str(e))
     return ComponentDeleteImpact(
-        components=[ComponentRef(id=c.id, kind=c.kind, key=c.key, name=c.name) for c in components],
+        components=[ComponentRef.from_row(c, collection) for c in components],
         asset_count=sum(len(c.children) for c in components),
-        blocking=[ComponentRef.model_validate(ref) for ref in impact.blocking],
-        detaching=[ComponentRef.model_validate(ref) for ref in impact.detaching],
+        blocking=impact.blocking,
+        detaching=impact.detaching,
     )
 
 
@@ -244,13 +245,13 @@ def delete_component(ctx: ToolkitContext, component_id: str) -> ComponentDeleted
     except InUseError as e:
         return ToolError(
             error=f"{e}. Unbind or delete those first.",
-            used_by=[ComponentRef.model_validate(ref) for ref in e.referrers],
+            used_by=e.referrers,
         )
     except (ConfigError, NotFoundError, ValueError) as e:
         return ToolError(error=str(e))
     return ComponentDeleted(
         message=f"{component.kind.capitalize()} '{component.name or component.key}' deleted",
-        component=ComponentRef(id=component.id, kind=component.kind, key=component.key, name=component.name),
+        component=ComponentRef.from_row(component, ctx.store.collection(ctx.org_id)),
         asset_count=len(component.children) if component.kind == "source" else None,
     )
 
@@ -285,7 +286,7 @@ def bind_relation(ctx: ToolkitContext, component_id: str, relation: str, to_id: 
         row = ctx.store.relations.add(src.id, relation=relation, to_id=UUID(to_id))
     except (ConfigError, NotFoundError, ValueError) as e:
         return ToolError(error=str(e))
-    return BindResult(from_id=str(row.from_id), relation=row.relation, to_id=str(row.to_id), to_kind=row.to_kind)
+    return BindResult(edge=Edge.from_row(row))
 
 
 @requires_role("editor")
@@ -301,15 +302,17 @@ def unbind_relation(ctx: ToolkitContext, component_id: str, relation: str, to_id
     Args:
         component_id: UUID of the component the row goes from.
         relation: The relation the row belongs to.
-        to_id: UUID of the component the removed row points at. Removing a
-            row that isn't there is a no-op.
+        to_id: UUID of the component the removed row points at. Unbinding a
+            binding that isn't there is an error.
     """
     try:
         src = ctx.store.components.get(UUID(component_id), org_id=ctx.org_id)
-        ctx.store.relations.delete(src.id, relation=relation, to_id=UUID(to_id))
+        row = ctx.store.relations.delete(src.id, relation=relation, to_id=UUID(to_id))
     except (ConfigError, NotFoundError, ValueError) as e:
         return ToolError(error=str(e))
-    return UnbindResult(from_id=component_id, relation=relation, to_id=to_id)
+    if row is None:
+        return ToolError(error=f"'{src.name or src.key}' holds no '{relation}' binding to {to_id}")
+    return UnbindResult(edge=Edge.from_row(row))
 
 
 # -- Connections (kind-specific by nature) ---------------------------------------
@@ -428,6 +431,7 @@ def create_connections(
         if not cleaned:
             return ToolError(error="instances must carry at least one {name, config} entry")
 
+        collection = ctx.store.collection(ctx.org_id)
         created, failed = [], []
         for name, config in cleaned:
             try:
@@ -438,7 +442,7 @@ def create_connections(
                 # str(e) may name required fields but never echoes values.
                 failed.append(FailedInstance(name=name, error=str(e)))
                 continue
-            created.append(ComponentRef(id=row.id, kind=row.kind, key=row.key, name=row.name))
+            created.append(ComponentRef.from_row(row, collection))
 
         return ConnectionsCreated(
             message=f"{len(created)} connection(s) created" + (f", {len(failed)} failed" if failed else ""),
@@ -470,9 +474,10 @@ async def check_connection(ctx: ToolkitContext, connection_id: str) -> Connectio
     """
     try:
         component = ctx.store.components.get(UUID(connection_id), kind="connection", org_id=ctx.org_id)
-        info = ComponentRef(id=component.id, kind=component.kind, key=component.key, name=component.name)
+        collection = ctx.store.collection(ctx.org_id)
+        info = ComponentRef.from_row(component, collection)
         try:
-            (conn,) = ctx.store.collection(ctx.org_id).load(str(component.id))
+            (conn,) = collection.load(str(component.id))
         except ComponentLoadError as e:
             return ConnectionCheck(connection=info, ok=False, live=False, category="config", message=str(e))
 

@@ -5,10 +5,11 @@ from __future__ import annotations
 from uuid import UUID
 
 from interloper.errors import CatalogKeyError, ConfigError
+from interloper_db.store import ComponentRef
 
 from interloper_toolkit.authz import requires_role
 from interloper_toolkit.context import ToolkitContext
-from interloper_toolkit.models import ComponentRef, JobCreated, ToolError
+from interloper_toolkit.models import JobCreated, ToolError
 
 
 @requires_role("editor")
@@ -60,7 +61,7 @@ def create_job(
 
         return JobCreated(
             message=f"Job '{name}' created",
-            job=ComponentRef(id=row.id, kind=row.kind, key=row.key, name=row.name),
+            job=ComponentRef.from_row(row, ctx.store.collection(ctx.org_id)),
             cron=cron,
             enabled=True,
             target_count=len(targets),

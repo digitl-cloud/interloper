@@ -249,6 +249,16 @@ class TestAdd:
         with Session(component_db) as session:
             assert [r.to_id for r in _relations(session, source.id, "connection")] == [other.id]
 
+    def test_edge_from_row_holds_str_ids(self, store: Store, connection: Component):
+        other = store.components.create(_ORG, kind="connection", key="wire_connection", config={}, encrypted=False)
+        source = store.components.create(
+            _ORG, kind="source", key="wire_down_source", relations={"connection": [connection.id]}
+        )
+
+        row = store.relations.add(source.id, relation="connection", to_id=other.id)
+
+        assert Edge.from_row(row) == Edge(str(source.id), "connection", str(other.id), "source", "connection")
+
     def test_many_valued_relation_accumulates(self, store: Store, component_db: Engine):
         first = store.components.create(_ORG, kind="source", key="first_campaign_source")
         second = store.components.create(_ORG, kind="source", key="second_campaign_source")
@@ -377,6 +387,21 @@ class TestRemove:
 
         with Session(component_db) as session:
             assert _relations(session, optional.id) == []
+
+    def test_delete_returns_the_removed_row(self, store: Store):
+        upstream = store.components.create(_ORG, kind="asset", key="guard_upstream")
+        optional = store.components.create(_ORG, kind="asset", key="guard_optional", relations={"up": [upstream.id]})
+
+        removed = store.relations.delete(optional.id, relation="up", to_id=upstream.id)
+
+        assert removed is not None
+        assert Edge.from_row(removed) == Edge(str(optional.id), "up", str(upstream.id), "asset", "asset")
+
+    def test_deleting_an_absent_row_returns_none(self, store: Store):
+        upstream = store.components.create(_ORG, kind="asset", key="guard_upstream")
+        optional = store.components.create(_ORG, kind="asset", key="guard_optional")
+
+        assert store.relations.delete(optional.id, relation="up", to_id=upstream.id) is None
 
 
 class TestSyncRelations:

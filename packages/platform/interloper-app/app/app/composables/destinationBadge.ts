@@ -44,7 +44,7 @@ export function useDestinationBadge() {
 
     function getBadgeForSource(source: ComponentRecord): DestinationBadge | null {
         return getBadgeForDestinations(
-            relationRefs(source, 'destinations').map(ref => ({ key: ref.to_key, name: ref.to_name })),
+            relationRefs(source, 'destinations').map(ref => ({ key: ref.key, name: ref.name })),
         )
     }
 

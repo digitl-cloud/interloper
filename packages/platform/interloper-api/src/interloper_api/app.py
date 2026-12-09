@@ -23,6 +23,8 @@ from interloper_db import (
     QuotaExceededError,
     Store,
 )
+from interloper_db.store import ComponentRef
+from pydantic import TypeAdapter
 from starlette.concurrency import run_in_threadpool
 
 from interloper_api.auth import Login, NetworkBoundary
@@ -121,6 +123,10 @@ async def _plain_error(_request: Request, exception: Exception) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": str(exception)})
 
 
+# A ref never goes through jsonable_encoder, whose dataclasses.asdict deep-copies its collection.
+_REFERRERS = TypeAdapter(list[ComponentRef])
+
+
 async def _in_use(_request: Request, exception: InUseError) -> JSONResponse:
     """Render a refused deletion as a 409 naming what still depends on the record.
 
@@ -132,9 +138,8 @@ async def _in_use(_request: Request, exception: InUseError) -> JSONResponse:
         A 409 response whose ``detail`` carries the message and the referrers
         as ``used_by``.
     """
-    return JSONResponse(
-        status_code=409, content={"detail": {"message": str(exception), "used_by": exception.referrers}}
-    )
+    used_by = _REFERRERS.dump_python(exception.referrers, mode="json")
+    return JSONResponse(status_code=409, content={"detail": {"message": str(exception), "used_by": used_by}})
 
 
 async def _component_exists(_request: Request, exception: ComponentExistsError) -> JSONResponse:

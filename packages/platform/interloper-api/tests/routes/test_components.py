@@ -28,19 +28,46 @@ from interloper_db import (
     Profile,
     Store,
 )
+from interloper_db.store import Collection, ComponentRef
 
 from interloper_api.app import ORG_PREFIX, install_error_handlers
 from interloper_api.dependencies import CallerCredential, OrgScope, get_collection, get_org_scope, get_store
 from interloper_api.routes import components as components_module
 
 
+def wire(ref: ComponentRef) -> dict[str, str | None]:
+    """Spell out a ref's six wire fields by hand, so a test pins the shape the app's ``ComponentRef`` type reads.
+
+    Args:
+        ref: The ref a route reports.
+
+    Returns:
+        The fields a client receives for it, in the order the API sends them.
+    """
+    return {
+        "id": ref.id,
+        "kind": ref.kind,
+        "key": ref.key,
+        "source_key": ref.source_key,
+        "parent_id": ref.parent_id,
+        "name": ref.name,
+    }
+
+
+def _collection() -> Collection:
+    """A stand-in collection that holds only an empty catalog, as far as a ref's status reads.
+
+    Returns:
+        The stand-in, typed as the platform's ``Collection``.
+    """
+    return cast(Collection, SimpleNamespace(catalog=il.Catalog()))
+
+
 class TestDelete:
     """DELETE /components/{id} maps store errors to HTTP statuses."""
 
-    def test_in_use_maps_to_409_with_referrers(self):
-        referrers: list[dict[str, str | None]] = [
-            {"id": str(uuid4()), "kind": "source", "key": "facebook_ads", "name": "FB"}
-        ]
+    def test_in_use_maps_to_409_with_referrers(self, make_ref: Callable[..., ComponentRef]):
+        referrers = [make_ref("source", "facebook_ads", "FB")]
 
         def _delete(component_id):
             raise InUseError("Cannot delete connection 'C': in use by FB", referrers=referrers)
@@ -65,7 +92,7 @@ class TestDelete:
         resp = TestClient(app, base_url=_BASE_URL).delete(f"/components/{uuid4()}")
 
         assert resp.status_code == 409
-        assert resp.json()["detail"]["used_by"] == referrers
+        assert resp.json()["detail"]["used_by"] == [wire(referrer) for referrer in referrers]
 
 
 class TestPublicConfigDisclosure:
@@ -106,17 +133,21 @@ class TestPublicConfigDisclosure:
 
     def test_list_response_carries_the_public_subset(self):
         store = self._store(decoded={"api_key": "SECRET", "auto_renew": False}, public={"auto_renew": False})
-        response = components_module.ComponentResponse.from_row(self._row("connection"), store, include_config=False)
+        response = components_module.ComponentResponse.from_row(
+            self._row("connection"), store, _collection(), include_config=False
+        )
         assert response.config == {"auto_renew": False}
 
     def test_detail_response_carries_the_full_decode(self):
         store = self._store(decoded={"api_key": "SECRET", "auto_renew": False}, public={"auto_renew": False})
-        response = components_module.ComponentResponse.from_row(self._row("connection"), store, include_config=True)
+        response = components_module.ComponentResponse.from_row(
+            self._row("connection"), store, _collection(), include_config=True
+        )
         assert response.config == {"api_key": "SECRET", "auto_renew": False}
 
     def test_non_secret_kinds_pass_their_config_through(self):
         response = components_module.ComponentResponse.from_row(
-            self._row("job", config={"enabled": True}), self._store({}, {}), include_config=False
+            self._row("job", config={"enabled": True}), self._store({}, {}), _collection(), include_config=False
         )
         assert response.config == {"enabled": True}
 
@@ -132,7 +163,7 @@ class TestDiscriminatorDisclosure:
             ),
         )
         store = cast(Store, SimpleNamespace(components=components))
-        response = components_module.ComponentResponse.from_row(row, store, include_config=False)
+        response = components_module.ComponentResponse.from_row(row, store, _collection(), include_config=False)
         assert response.discriminator == "act_1"
 
 
@@ -176,12 +207,16 @@ class TestUnreadablePayload:
         return cast(Store, SimpleNamespace(components=components))
 
     def test_list_response_discloses_nothing(self):
-        response = components_module.ComponentResponse.from_row(self._row(), self._store(), include_config=False)
+        response = components_module.ComponentResponse.from_row(
+            self._row(), self._store(), _collection(), include_config=False
+        )
         assert response.status is ComponentStatus.UNREADABLE
         assert response.config is None
 
     def test_detail_response_reports_the_state_instead_of_failing(self):
-        response = components_module.ComponentResponse.from_row(self._row(), self._store(), include_config=True)
+        response = components_module.ComponentResponse.from_row(
+            self._row(), self._store(), _collection(), include_config=True
+        )
         assert response.status is ComponentStatus.UNREADABLE
         assert response.config is None
 
@@ -227,6 +262,16 @@ def _scope(org_id: UUID, role: str | None) -> OrgScope:
     return OrgScope(credential=caller, organisation=cast(Organisation, SimpleNamespace(id=org_id)), role=role)
 
 
+def _reading_store() -> Store:
+    """A store whose ``components.read`` answers every row as an OK component with an empty config.
+
+    Returns:
+        The stand-in, typed as ``Store``.
+    """
+    reading = ComponentReading(status=ComponentStatus.OK, config={}, public_config={}, discriminator=None)
+    return cast(Store, SimpleNamespace(components=SimpleNamespace(read=lambda row, parent_key=None: reading)))
+
+
 def _row(
     component_id: UUID | None = None,
     *,
@@ -237,6 +282,20 @@ def _row(
     relations: list[Any] | None = None,
     children: list[Any] | None = None,
 ) -> Any:
+    """A component row as the store hands it out, with the columns ``ComponentResponse`` reads.
+
+    Args:
+        component_id: The row's id; a fresh one when left out.
+        kind: The row's kind.
+        key: The row's key.
+        org_id: The organisation owning the row.
+        config: The stored config, ``None`` when left out.
+        relations: The row's loaded ``out_relations``.
+        children: The row's loaded children.
+
+    Returns:
+        The row stand-in.
+    """
     return SimpleNamespace(
         id=component_id or uuid4(),
         org_id=org_id,
@@ -254,13 +313,39 @@ def _row(
     )
 
 
-def _relation(relation: str, to_id: UUID, to_kind: str, *, to_key: str = "k", to_name: str | None = None) -> Any:
-    return SimpleNamespace(
-        relation=relation,
-        to_id=to_id,
-        to_kind=to_kind,
-        to=SimpleNamespace(id=to_id, key=to_key, name=to_name),
+def _relation(
+    relation: str,
+    to_id: UUID,
+    to_kind: str,
+    *,
+    to_key: str = "k",
+    to_name: str | None = None,
+    owner: Component | None = None,
+) -> Any:
+    """A loaded relation row whose target arrived with it.
+
+    Args:
+        relation: The relation's name.
+        to_id: The target's id.
+        to_kind: The target's kind.
+        to_key: The target's key.
+        to_name: The target's name.
+        owner: The target's parent, when it is an owned component.
+
+    Returns:
+        The relation row stand-in.
+    """
+    target = Component(
+        id=to_id,
+        org_id=_ORG_ID,
+        kind=to_kind,
+        key=to_key,
+        name=to_name,
+        parent_id=owner.id if owner else None,
+        config={},
     )
+    target.parent = owner
+    return SimpleNamespace(relation=relation, to_id=to_id, to_kind=to_kind, to=target)
 
 
 class CrudStore:
@@ -294,7 +379,7 @@ class CrudStore:
                 status=ComponentStatus.OK, config=row.config or {}, public_config={}, discriminator=None
             ),
         )
-        self.collection = SimpleNamespace(load=self._load)
+        self.collection = SimpleNamespace(load=self._load, catalog=il.Catalog())
         self.relations = SimpleNamespace(
             add=self._add_relation,
             delete=self._remove_relation,
@@ -431,6 +516,7 @@ class TestListComponents:
         assert [child["key"] for child in source["children"]] == ["ads"]
 
     def test_relation_refs_carry_their_target(self, crud_client: TestClient, crud_store: CrudStore) -> None:
+        """A relation ref spells the keys of the app's ``ComponentRef`` interface in ``types/component.ts``."""
         connection_id = uuid4()
         crud_store.rows = [
             _row(
@@ -445,27 +531,32 @@ class TestListComponents:
         assert row["relations"] == {
             "connection": [
                 {
-                    "to_id": str(connection_id),
-                    "to_kind": "connection",
-                    "to_key": "facebook_ads",
-                    "to_name": "FB",
+                    "id": str(connection_id),
+                    "kind": "connection",
+                    "key": "facebook_ads",
+                    "source_key": None,
+                    "parent_id": None,
+                    "name": "FB",
                 }
             ]
         }
+        assert list(row["relations"]["connection"][0]) == ["id", "kind", "key", "source_key", "parent_id", "name"]
 
 
 class TestDeleteImpact:
     """``GET /components/delete-impact`` — the preview behind the delete confirmation."""
 
-    def test_returns_blocking_and_detaching_referrers(self, crud_client: TestClient, crud_store: CrudStore) -> None:
+    def test_returns_blocking_and_detaching_referrers(
+        self, crud_client: TestClient, crud_store: CrudStore, make_ref: Callable[..., ComponentRef]
+    ) -> None:
         first, second = uuid4(), uuid4()
-        referrer: dict[str, str | None] = {"id": str(uuid4()), "kind": "source", "key": "fb", "name": "FB"}
+        referrer = make_ref("source", "fb", "FB")
         crud_store.impact = DeleteImpact(blocking=[referrer], detaching=[])
 
         response = crud_client.get(f"/components/delete-impact?id={first}&id={second}")
 
         assert response.status_code == 200
-        assert response.json() == {"blocking": [referrer], "detaching": []}
+        assert response.json() == {"blocking": [wire(referrer)], "detaching": []}
         assert crud_store.impact_requested == [[first, second]]
 
     def test_a_component_of_another_org_is_404(self, crud_client: TestClient, crud_store: CrudStore) -> None:
@@ -597,15 +688,15 @@ class TestUpdateComponent:
         assert response.status_code == expected
 
     def test_breaking_a_depended_on_binding_is_a_409_with_referrers(
-        self, crud_client: TestClient, crud_store: CrudStore
+        self, crud_client: TestClient, crud_store: CrudStore, make_ref: Callable[..., ComponentRef]
     ) -> None:
-        referrers: list[dict[str, str | None]] = [{"id": str(uuid4()), "kind": "source", "key": "fb", "name": "FB"}]
+        referrers = [make_ref("source", "fb", "FB")]
         crud_store.error = InUseError("still bound", referrers=referrers)
 
         response = crud_client.put(f"/components/{uuid4()}", json={"config": {}})
 
         assert response.status_code == 409
-        assert response.json()["detail"]["used_by"] == referrers
+        assert response.json()["detail"]["used_by"] == [wire(referrer) for referrer in referrers]
 
     def test_editing_requires_the_editor_role(self, crud_client: TestClient, crud_store: CrudStore) -> None:
         crud_store.role = "viewer"
@@ -652,7 +743,13 @@ class TestAddRelation:
         response = crud_client.post(f"/components/{source_id}/relations", json=body)
 
         assert response.status_code == 201
-        assert response.json()["to_kind"] == "connection"
+        assert response.json() == {
+            "from_id": str(source_id),
+            "relation": "connection",
+            "to_id": str(destination_id),
+            "from_kind": "source",
+            "to_kind": "connection",
+        }
         assert crud_store.added_relations == [{"from_id": source_id, "relation": "connection", "to_id": destination_id}]
 
     def test_add_relation_by_relation(self, crud_client: TestClient, crud_store: CrudStore) -> None:
@@ -867,26 +964,8 @@ class TestPartitionRowCounts:
         assert response.json()["detail"] == "warehouse unreachable"
 
 
-class TestRelationGrouping:
-    """``_relations_of`` and ``_bindings`` — the two shape converters."""
-
-    def test_outgoing_rows_group_by_relation(self) -> None:
-        first, second = uuid4(), uuid4()
-        row = _row(
-            relations=[
-                _relation("connection", first, "connection"),
-                _relation("connection", second, "connection"),
-                _relation("destinations", first, "destination"),
-            ]
-        )
-
-        grouped = components_module._relations_of(row)
-
-        assert set(grouped) == {"connection", "destinations"}
-        assert [ref.to_id for ref in grouped["connection"]] == [first, second]
-
-    def test_no_relations_is_an_empty_map(self) -> None:
-        assert components_module._relations_of(_row()) == {}
+class TestBindings:
+    """``_bindings``: the shape converter from a request's entries to the ids the store takes."""
 
     def test_bindings_flatten_entries_to_ids(self) -> None:
         destination_id = uuid4()
@@ -900,32 +979,42 @@ class TestRelationGrouping:
 
 
 class TestComponentResponseRelations:
-    """``ComponentResponse.relations``, keyed by relation, to_kind carried along."""
+    """``ComponentResponse.relations``: each relation's bound components as the collection's refs."""
 
     def test_component_response_relations_keyed_by_relation(self) -> None:
-        connection_id, destination_id = uuid4(), uuid4()
+        connection_id, destination_id, second_id = uuid4(), uuid4(), uuid4()
         row = _row(
             relations=[
                 _relation("connection", connection_id, "connection", to_key="facebook_ads", to_name="FB"),
                 _relation("destinations", destination_id, "destination"),
+                _relation("connection", second_id, "connection"),
             ]
         )
-        store = cast(
-            Store,
-            SimpleNamespace(
-                components=SimpleNamespace(
-                    read=lambda row, parent_key=None: ComponentReading(
-                        status=ComponentStatus.OK, config=row.config, public_config={}, discriminator=None
-                    ),
-                )
-            ),
-        )
+        store = _reading_store()
+        collection = _collection()
 
-        response = components_module.ComponentResponse.from_row(row, store, include_config=False)
+        response = components_module.ComponentResponse.from_row(row, store, collection, include_config=False)
 
         assert set(response.relations) == {"connection", "destinations"}
         assert response.relations["connection"] == [
-            components_module.RelationRef(
-                to_id=connection_id, to_kind="connection", to_key="facebook_ads", to_name="FB"
-            )
+            ComponentRef.from_row(row.out_relations[0].to, collection),
+            ComponentRef.from_row(row.out_relations[2].to, collection),
         ]
+        assert [ref.id for ref in response.relations["connection"]] == [str(connection_id), str(second_id)]
+
+    def test_a_bound_asset_names_its_owner(self) -> None:
+        owner = Component(id=uuid4(), org_id=_ORG_ID, kind="source", key="facebook_ads", config={})
+        row = _row(relations=[_relation("rows", uuid4(), "asset", to_key="ads", owner=owner)])
+        store = _reading_store()
+
+        response = components_module.ComponentResponse.from_row(row, store, _collection(), include_config=False)
+
+        [ref] = response.relations["rows"]
+        assert (ref.source_key, ref.parent_id) == ("facebook_ads", str(owner.id))
+
+    def test_no_relations_is_an_empty_map(self) -> None:
+        store = _reading_store()
+
+        response = components_module.ComponentResponse.from_row(_row(), store, _collection(), include_config=False)
+
+        assert response.relations == {}

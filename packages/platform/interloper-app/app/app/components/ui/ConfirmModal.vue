@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { UsedByRef } from '~/utils/apiErrors'
+import type { ComponentRef } from '~/types/component'
 
 /** What `useConfirm().confirm()` takes: this dialog's props. */
 export interface ConfirmOptions {
@@ -15,9 +15,9 @@ export interface ConfirmOptions {
     /** The entity the action targets, rendered as an inline badge at `{subject}`. */
     subject?: { name: string, icon?: string }
     /** Referrers that block the action: listed, and the confirm button disabled. */
-    blocking?: UsedByRef[]
+    blocking?: ComponentRef[]
     /** Referrers the target will be detached from, listed as a heads-up. */
-    detaching?: UsedByRef[]
+    detaching?: ComponentRef[]
 }
 </script>
 

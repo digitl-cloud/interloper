@@ -7,11 +7,15 @@ InterloperError`` catches them along with the framework's own.
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from interloper.errors import ConfigError, InterloperError
 from pydantic import ValidationError
 from pydantic_core import ErrorDetails
+
+if TYPE_CHECKING:
+    from interloper_db.store.collection import ComponentRef
 
 
 class NotFoundError(InterloperError, KeyError):
@@ -42,17 +46,17 @@ class InUseError(ConflictError):
     """A record cannot be deleted because other records still reference it.
 
     Raised by the store layer; the API answers HTTP 409 with the referrers.
-    ``referrers`` carries the referencing records as ``{id, kind, key, name}``
-    mappings so callers can build structured error payloads.
+    ``referrers`` carries the referencing records as the
+    :class:`~interloper_db.store.collection.ComponentRef` their collection
+    names them with, so callers can build structured error payloads.
     """
 
-    def __init__(self, message: str, referrers: list[dict[str, str | None]] | None = None) -> None:
+    def __init__(self, message: str, referrers: list[ComponentRef] | None = None) -> None:
         """Initialize with a user-facing message and the referencing records.
 
         Args:
             message: User-facing explanation of the conflict.
-            referrers: The referencing records as ``{id, kind, key, name}``
-                mappings; ``None`` is stored as an empty list.
+            referrers: The referencing records as refs; ``None`` is stored as an empty list.
         """
         super().__init__(message)
         self.referrers = referrers or []

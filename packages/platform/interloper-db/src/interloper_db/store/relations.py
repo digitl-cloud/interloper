@@ -88,18 +88,18 @@ class RelationQuery(PageQuery):
 
 @dataclass(frozen=True, slots=True)
 class Edge:
-    """One relation in effect, as a listing reads it: a stored row, or an edge an automatic relation matches.
+    """One binding between two components: ``from_id``'s component binds ``to_id``'s under ``relation``.
 
-    An automatic edge has no row to load, and a listing reads thousands of
-    either, so it reads columns and hands each back as this value. Every
-    edge a collection lists is of its organisation.
+    For assets, ``from_id`` reads ``to_id``: the first is the downstream and
+    the second its upstream. An edge is either stored or matched by an
+    automatic relation; both read the same.
 
     Attributes:
-        from_id: The component the relation goes from, as canonical text.
+        from_id: The component that binds, as canonical text.
         relation: The relation's name.
-        to_id: The component the relation points at, as canonical text.
-        from_kind: The kind of the component it goes from.
-        to_kind: The kind of the component it points at.
+        to_id: The component it binds, as canonical text.
+        from_kind: The kind of the component that binds.
+        to_kind: The kind of the component it binds.
     """
 
     from_id: str
@@ -107,6 +107,18 @@ class Edge:
     to_id: str
     from_kind: str
     to_kind: str
+
+    @classmethod
+    def from_row(cls, row: ComponentRelation) -> Edge:
+        """Describe a stored relation row as an edge.
+
+        Args:
+            row: The stored row, which carries both kinds itself.
+
+        Returns:
+            The edge, its ids as canonical text.
+        """
+        return cls(str(row.from_id), row.relation, str(row.to_id), row.from_kind, row.to_kind)
 
 
 class RelationStore:
@@ -163,7 +175,7 @@ class RelationStore:
             commit(session)
             return row
 
-    def delete(self, component_id: UUID, *, relation: str, to_id: UUID) -> None:
+    def delete(self, component_id: UUID, *, relation: str, to_id: UUID) -> ComponentRelation | None:
         """Detach one component from another under one of its relations.
 
         Takes the ``from`` row's lock before reading the rows, so the
@@ -182,6 +194,9 @@ class RelationStore:
             to_id: The component the removed row points at. A row that isn't
                 there is a no-op.
 
+        Returns:
+            The removed row, or ``None`` when none was there.
+
         Raises:
             ConfigError: If the row is the last one of a non-optional
                 relation, which may be repointed but not emptied.
@@ -192,7 +207,7 @@ class RelationStore:
             rows = self._rows(src.id, relation)
             row = next((candidate for candidate in rows if candidate.to_id == to_id), None)
             if row is None:
-                return
+                return None
             declared = self._vocabulary(src).get(relation)
             if len(rows) == 1 and declared is not None and not declared.optional and not self._automatic(src, declared):
                 raise ConfigError(
@@ -201,6 +216,7 @@ class RelationStore:
                 )
             session.delete(row)
             commit(session)
+            return row
 
     def clear(self, src: Component, relations: Sequence[str]) -> None:
         """Remove every row of these relations, required or not, whatever the collection's mode.

@@ -341,6 +341,8 @@ The component receives one prop, `context`, an `AssetUIContext`:
 | `assets` | the source's assets by bare key: `context.assets.buckets` |
 | `canEdit` | whether the user may write the source's decision tables and run it: an editor or an admin |
 
+A record's `relations` map each relation name to the components bound under it, each as `{id, kind, key, source_key, parent_id, name}` (the API's `ComponentRef` schema).
+
 An asset UI puts its actions, its "Save and run", in `AssetUIActions`: the modal renders them in
 its header, between the title and the close button, for the tab shown only. Outside the modal they
 render where they stand, aligned to the end of their row.

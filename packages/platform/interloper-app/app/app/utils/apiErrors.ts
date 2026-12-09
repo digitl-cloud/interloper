@@ -1,17 +1,11 @@
-/** One referencing component in a 409 in-use error payload. */
-export interface UsedByRef {
-    id: string
-    kind: string
-    key: string
-    name: string | null
-}
+import type { ComponentRef } from '~/types/component'
 
 /**
  * Extract the `used_by` referrer list from a DELETE 409 response
  * (`{detail: {message, used_by}}`), or `null` for any other error.
  */
-export function usedByFromError(e: unknown): UsedByRef[] | null {
-    const err = e as { status?: number, statusCode?: number, data?: { detail?: { used_by?: UsedByRef[] } } }
+export function usedByFromError(e: unknown): ComponentRef[] | null {
+    const err = e as { status?: number, statusCode?: number, data?: { detail?: { used_by?: ComponentRef[] } } }
     const usedBy = err?.data?.detail?.used_by
     return (err?.status ?? err?.statusCode) === 409 && Array.isArray(usedBy) && usedBy.length ? usedBy : null
 }
@@ -27,7 +21,7 @@ export function takenIdFromError(e: unknown): string | null {
 }
 
 /** Human-readable list of referrer names for a toast description. */
-export function usedByNames(refs: UsedByRef[]): string {
+export function usedByNames(refs: ComponentRef[]): string {
     return refs.map(r => r.name ?? r.key).join(', ')
 }
 
@@ -35,7 +29,7 @@ export function usedByNames(refs: UsedByRef[]): string {
 export const IN_USE_HINT = 'Rebind or delete those first.'
 
 /** Toast payload naming an entity's referrers (pre-flight checks and 409 handling share the copy). */
-export function inUseToastPayload(entity: string, refs: UsedByRef[]): { title: string, description: string, color: 'error' } {
+export function inUseToastPayload(entity: string, refs: ComponentRef[]): { title: string, description: string, color: 'error' } {
     return {
         title: `${entity} is in use`,
         description: `Used by: ${usedByNames(refs)}. ${IN_USE_HINT}`,

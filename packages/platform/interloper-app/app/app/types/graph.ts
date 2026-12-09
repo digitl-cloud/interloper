@@ -1,4 +1,4 @@
-import type { ComponentRecord, Relation } from './component'
+import type { ComponentRecord, Edge } from './component'
 import type { AssetDefinition, SourceDefinition } from './catalog'
 import type { ExecutionStatus } from './execution'
 
@@ -83,6 +83,6 @@ export interface GraphModel {
 }
 
 /** Convert an asset→asset relation row (from = downstream, to = upstream) into the normalised graph shape. */
-export function toGraphDependency(rel: Relation): GraphDependency {
+export function toGraphDependency(rel: Edge): GraphDependency {
     return { upstreamAssetId: rel.to_id, downstreamAssetId: rel.from_id, relation: rel.relation }
 }

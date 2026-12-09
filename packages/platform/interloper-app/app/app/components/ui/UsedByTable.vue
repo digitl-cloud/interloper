@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /** The components that reference another, one row each: icon, name and kind, in an inset list. */
-import type { UsedByRef } from '~/utils/apiErrors'
+import type { ComponentRef } from '~/types/component'
 
-defineProps<{ referrers: UsedByRef[] }>()
+defineProps<{ referrers: ComponentRef[] }>()
 </script>
 
 <template>

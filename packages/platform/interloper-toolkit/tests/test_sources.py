@@ -34,7 +34,7 @@ class TestCreateSource:
 
         assert result.status == "success"
         assert (result.asset_count, result.connection_bound, result.destination_count) == (1, True, 1)
-        row = store.components.get(result.source.id)
+        row = store.components.get(UUID(result.source.id))
         assert [c.key for c in row.children] == ["orders"]
 
     def test_a_required_connection_left_unbound_is_refused(self, ctx: ToolkitContext, store: Store):
