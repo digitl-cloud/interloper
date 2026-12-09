@@ -2738,8 +2738,9 @@ nothing else, in four hooks that all take an object name relative to the bucket 
 </tr>
 </tbody>
 </table>
-<p>The base declares two fields, <code>format</code> (<code>parquet</code>, the default, <code>jsonl</code> or <code>csv</code>) and <code>prefix</code>
-(a path prefix inside the bucket), and lays objects out hive style, one per partition:</p>
+<p>The base declares two fields, <code>format</code> (one of the installed file formats, <code>jsonl</code> by default)
+and <code>prefix</code> (a path prefix inside the bucket), and lays objects out hive style, one per
+partition:</p>
 <div class="language-text highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>{prefix}/{dataset}/{table}/data.{ext}
 </span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>{prefix}/{dataset}/{table}/{column}={partition_key}/data.{ext}
 </span></code></pre></div>
@@ -2756,10 +2757,14 @@ nothing else, in four hooks that all take an object name relative to the bucket 
 <li><strong>File shapes follow the schema</strong>: a Parquet file's columns are built from the effective
   schema's field specs, so every partition has the same shape even when a column is all null.</li>
 </ul>
-<p>The formats live in <code>interloper.destination.formats</code> (<code>FileFormat</code>, <code>ParquetFormat</code>,
-<code>JSONLFormat</code>, <code>CSVFormat</code>). Parquet needs <code>pyarrow</code>, which core does not depend on: it is
-imported on first use and a missing install raises <code>ImportError</code> naming it. The packages that
-ship an object-store backend depend on it themselves.</p>
+<p>A file format is a <code>FileFormat</code> subclass (<code>interloper.destination.formats</code>) that sets <code>key</code>,
+<code>label</code> (its name in the form), <code>extension</code> and <code>content_type</code>, declared under the <code>formats</code>
+section of an extension manifest, so the <code>format</code> field offers whatever formats the installed
+packages declare; one that leaves any of the four unset is skipped and reported by
+<code>interloper extension check</code>. Core declares <code>jsonl</code> and <code>csv</code>; <code>interloper-arrow</code> declares
+<code>parquet</code> (<code>interloper_arrow.formats.ParquetFormat</code>, through pyarrow). GCS and S3 depend on
+<code>interloper-arrow</code> and default to Parquet. A destination stored with a format no installed
+package declares fails its reads and writes with a <code>ConfigError</code> naming the installed ones.</p>
 <h3 id="database-destinations">Database destinations<a class="headerlink" href="#database-destinations" title="Permanent link">&para;</a></h3>
 <p><code>DatabaseDestination</code> (imported from <code>interloper.destination</code>, together with <code>PartitionFilter</code>)
 is a destination whose partitions are rows selected by a filter in a table. A backend writes its

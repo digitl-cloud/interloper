@@ -2646,7 +2646,7 @@ yours reads after your extension's key (<code>acme_widgets</code>), so it can ne
 <p>A section holds import strings, <code>module</code> or <code>module:attribute</code>, in one of three shapes:</p>
 <ul>
 <li>a <strong>map</strong> of names to import strings, for a registry that looks entries up by the name you
-  declare (<code>runners</code>, <code>launchers</code>, <code>cli</code>, <code>settings</code>);</li>
+  declare (<code>runners</code>, <code>launchers</code>, <code>cli</code>, <code>settings</code>, <code>formats</code>);</li>
 <li>a <strong>list</strong> of import strings, for a registry that keys an entry by the object itself
   (<code>kinds</code>, <code>representations</code>, <code>oauth_providers</code>, <code>components</code>);</li>
 <li>a <strong>single</strong> import string, named by the extension's key.</li>
@@ -2689,6 +2689,12 @@ needs it.</p>
 <td><code>il.Runner.from_settings()</code>, <code>interloper.yaml</code> <code>runner.type</code></td>
 </tr>
 <tr>
+<td><code>formats</code></td>
+<td>an object-store file format</td>
+<td>the <code>FileFormat</code> class</td>
+<td>an object-store destination's <code>format</code></td>
+</tr>
+<tr>
 <td><code>oauth_providers</code></td>
 <td>an OAuth provider</td>
 <td>an instance or class</td>
@@ -2726,8 +2732,8 @@ needs it.</p>
 </tr>
 </tbody>
 </table>
-<p>Core declares its own kinds, jobs, hooks, runners, representation, providers, commands and
-settings in its own manifest, the same way.</p>
+<p>Core declares its own kinds, jobs, hooks, runners, representation, file formats, providers,
+commands and settings in its own manifest, the same way.</p>
 <p><code>interloper extension add source [name]</code> and <code>add connection [name]</code> write a source or a
 connection in <code>&lt;name&gt;/source.py</code> or <code>&lt;name&gt;/connection.py</code> and list it under <code>components</code>.</p>
 <h2 id="settings">Settings<a class="headerlink" href="#settings" title="Permanent link">&para;</a></h2>
