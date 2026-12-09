@@ -2,6 +2,71 @@
 
 <!-- version list -->
 
+## v0.152.0 (2026-12-09)
+
+### Bug Fixes
+
+- **assets**: A TikTok Ads connection entered by hand carries its app ID and secret
+  ([`94b1720`](https://github.com/digitl-cloud/interloper/commit/94b17201ef247959afa7804e36f37017d205bb3f))
+
+- **assets**: Facebook ad_accounts no longer requests failed_delivery_checks
+  ([`eec3f8e`](https://github.com/digitl-cloud/interloper/commit/eec3f8e59eac2f47c34b2d939587ffb71a1b8162))
+
+### Chores
+
+- **dev**: The scale harness generates star schemas and reads asset rows
+  ([`558c331`](https://github.com/digitl-cloud/interloper/commit/558c3318e5b603940e07bdadea596efa76d68102))
+
+### Documentation
+
+- Design rules for what a change may add
+  ([`cb097bc`](https://github.com/digitl-cloud/interloper/commit/cb097bc848b8d74107f0e75a24e78ec2a8f55c7d))
+
+### Features
+
+- A connection setup link creates the connection under a known id
+  ([`d66bbe7`](https://github.com/digitl-cloud/interloper/commit/d66bbe7ce18980cbc2a5fa792a58c7a651a2898d))
+
+- Star-schema dimensions are tables rebuilt by each star run
+  ([`d3e9d81`](https://github.com/digitl-cloud/interloper/commit/d3e9d8138e8240324e1490737cef91ff1b7854aa))
+
+- **mcp**: Create connections from credentials already in the conversation
+  ([`1107450`](https://github.com/digitl-cloud/interloper/commit/11074501fb7cbf29bd8b594d22c22247b002072d))
+
+- **mcp**: Open the connection form through URL elicitation
+  ([`7705e2c`](https://github.com/digitl-cloud/interloper/commit/7705e2c13e242ad08660c9346dfb9c4cc6234af1))
+
+### Performance Improvements
+
+- Components load only what their caller reads
+  ([`8101207`](https://github.com/digitl-cloud/interloper/commit/8101207e5435f34c5ed4579556f21e60bdbe431b))
+
+### Refactoring
+
+- An asset declares how it is computed and where it is stored
+  ([`9370aba`](https://github.com/digitl-cloud/interloper/commit/9370abae8311ac6cea5fe2603956498c6cb1ac13))
+
+- Components resolve through a collection and relations hold refs until read
+  ([`bfbcdcb`](https://github.com/digitl-cloud/interloper/commit/bfbcdcb4f5e701f9cf4dc318202393dac8377cc0))
+
+- The Python compute alone shapes what data() returned
+  ([`27c2c2d`](https://github.com/digitl-cloud/interloper/commit/27c2c2d5ad765ff28851c2e44718a0d5a0dba9e2))
+
+### Breaking Changes
+
+- `interloper_db.HydrationError` and `interloper_db.ComponentDriftError` are removed; catch
+  `ComponentLoadError`, and `DecryptionError` for a payload that no longer decrypts.
+
+- `ComponentStore.load(id)` is removed; use `store.collection(org_id).load(str(id))`.
+
+- `RelationStore.list(org_id, query)` is removed; use `store.collection(org_id).edges(query)`.
+
+- `Relation.fills` is private; use `Relation.matches(owner, collection)`.
+
+- The asset rows and partition row counts routes answer 409, not 404, for a component that no longer
+  builds, as every other route does.
+
+
 ## v0.151.0 (2026-12-07)
 
 ### Features
