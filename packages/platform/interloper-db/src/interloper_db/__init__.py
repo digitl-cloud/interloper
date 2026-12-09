@@ -57,7 +57,7 @@ from interloper_db.store import (
     Store,
     UsageQuery,
 )
-from interloper_db.store.components import ComponentStatus
+from interloper_db.store.collection import ComponentStatus
 
 __all__ = [
     "ACTIVE_BACKFILL_STATUSES",

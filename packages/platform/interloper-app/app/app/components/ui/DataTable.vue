@@ -1,7 +1,7 @@
 <script setup lang="ts" generic="TData extends { id: string }, TValue">
 import type { TableColumn, DropdownMenuItem } from '@nuxt/ui'
 import { getPaginationRowModel } from '@tanstack/vue-table'
-import type { UsedByRef } from '~/utils/apiErrors'
+import type { DeleteImpact } from '~/types/component'
 
 const PAGE_SIZE = 50
 
@@ -37,7 +37,7 @@ const props = defineProps<{
      * backend guard stays the authority, so a failed preview degrades to a
      * plain confirmation rather than blocking the dialog.
      */
-    deleteImpact?: (ids: string[]) => Promise<{ blocking: UsedByRef[], detaching: UsedByRef[] }>
+    deleteImpact?: (ids: string[]) => Promise<DeleteImpact>
     /**
      * A failed fetch of this list (e.g. a store's `error`). Shown as a
      * `LoadError` in place of the empty state, so a rejected request never

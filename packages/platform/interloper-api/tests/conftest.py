@@ -32,6 +32,8 @@ from interloper_db.models import (
     table_of,
 )
 from interloper_db.settings import EncryptionSettings, PostgresSettings, QuotaSettings
+from interloper_db.store import ComponentRef
+from interloper_db.store.collection import ComponentStatus
 from sqlalchemy import event
 from sqlalchemy.pool import StaticPool
 
@@ -266,6 +268,33 @@ def vite_build() -> Callable[..., Path]:
                 (directory / path).write_text(f"/* {path} */")
         (directory / "favicon.svg").write_text("<svg/>")
         return directory
+
+    return build
+
+
+@pytest.fixture
+def make_ref() -> Callable[..., ComponentRef]:
+    """A factory of component refs, for tests of what the API reports a component as.
+
+    Returns:
+        A function taking a kind, key and name, and the collection the ref
+        belongs to (an empty one by default), that returns the ref under a
+        fresh id.
+    """
+
+    def build(kind: str, key: str, name: str | None, collection: il.Collection | None = None) -> ComponentRef:
+        return ComponentRef(
+            id=str(uuid4()),
+            kind=kind,
+            key=key,
+            source_key=None,
+            parent_id=None,
+            enabled=True,
+            collection=collection or il.Collection(),
+            status=ComponentStatus.OK,
+            name=name,
+            start=None,
+        )
 
     return build
 

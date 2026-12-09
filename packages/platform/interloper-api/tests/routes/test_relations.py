@@ -94,6 +94,7 @@ class TestListRelations:
     """``GET /relations``, optionally narrowed by relation and kinds."""
 
     def test_lists_every_relation(self, client: TestClient, store: RelationStore) -> None:
+        """A listed edge spells the keys of the app's ``Edge`` interface in ``types/component.ts``."""
         relation = _relation("connection", "source", "connection")
         store.rows = [relation]
 
@@ -103,15 +104,16 @@ class TestListRelations:
         assert response.json() == {
             "items": [
                 {
-                    "from_id": str(relation.from_id),
+                    "from_id": relation.from_id,
                     "relation": "connection",
-                    "to_id": str(relation.to_id),
+                    "to_id": relation.to_id,
                     "from_kind": "source",
                     "to_kind": "connection",
                 }
             ],
             "total": 1,
         }
+        assert list(response.json()["items"][0]) == ["from_id", "relation", "to_id", "from_kind", "to_kind"]
         ((org_id, query),) = store.listed
         assert org_id == _ORG_ID
         assert query == RelationQuery()

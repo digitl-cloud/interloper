@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 from interloper.settings import ServerSettings
 from interloper_db.models import Component
-from interloper_db.store import ComponentQuery, RelationQuery, Store
+from interloper_db.store import ComponentQuery, Edge, RelationQuery, Store
 from sqlalchemy.exc import StatementError
 
 from interloper_toolkit import ToolkitContext, collection
@@ -58,7 +58,7 @@ class TestBindRelation:
         result = collection.bind_relation(ctx, str(source.id), "destinations", str(bq.id))
 
         assert result.status == "success"
-        assert (result.relation, result.to_kind) == ("destinations", "destination")
+        assert result.edge == Edge(str(source.id), "destinations", str(bq.id), "source", "destination")
 
     def test_bind_relation_wrong_kind_is_tool_error(
         self, ctx: ToolkitContext, store: Store, create_source: Callable[[UUID, str], Component]
@@ -86,7 +86,20 @@ class TestBindRelation:
         result = collection.unbind_relation(ctx, str(source.id), "destinations", str(bq.id))
 
         assert result.status == "success"
+        assert result.edge == Edge(str(source.id), "destinations", str(bq.id), "source", "destination")
         assert store.collection(ctx.org_id).edges(RelationQuery(relation="destinations")).items == []
+
+    def test_unbinding_an_absent_binding_is_a_tool_error(
+        self, ctx: ToolkitContext, store: Store, create_source: Callable[[UUID, str], Component]
+    ):
+        source = create_source(ctx.org_id, "shop_source")
+        bq = store.components.create(ctx.org_id, kind="destination", key="bq")
+
+        result = collection.unbind_relation(ctx, str(source.id), "destinations", str(bq.id))
+
+        assert result.status == "error"
+        assert "holds no 'destinations' binding" in result.error
+        assert str(bq.id) in result.error
 
     def test_bind_relation_from_another_orgs_component_is_not_found(
         self, ctx: ToolkitContext, store: Store, create_source: Callable[[UUID, str], Component]
@@ -237,7 +250,7 @@ class TestDeleteComponent:
         result = collection.delete_component(ctx, str(source.id))
 
         assert isinstance(result, ComponentDeleted)
-        assert (result.component.id, result.asset_count) == (source.id, 1)
+        assert (result.component.id, result.asset_count) == (str(source.id), 1)
         assert store.components.list(ctx.org_id, ComponentQuery(kind=["source", "asset"], roots_only=False)).total == 0
         assert store.components.get(job.id).id == job.id
 
@@ -249,7 +262,7 @@ class TestDeleteComponent:
         assert isinstance(result, ToolError)
         assert "Shop" in result.error
         assert result.used_by is not None
-        assert [(ref.id, ref.kind) for ref in result.used_by] == [(source.id, "source")]
+        assert [(ref.id, ref.kind) for ref in result.used_by] == [(str(source.id), "source")]
         assert store.components.get(connection.id).id == connection.id
 
     def test_refuses_a_source_owned_asset_another_orgs_component_and_a_viewer(
@@ -275,11 +288,11 @@ class TestGetDeleteImpact:
         together = collection.get_delete_impact(ctx, [str(connection.id), str(source.id)])
 
         assert isinstance(alone, ComponentDeleteImpact)
-        assert ([r.id for r in alone.components], alone.asset_count) == ([connection.id], 0)
-        assert ([r.id for r in alone.blocking], alone.detaching) == ([source.id], [])
+        assert ([r.id for r in alone.components], alone.asset_count) == ([str(connection.id)], 0)
+        assert ([r.id for r in alone.blocking], alone.detaching) == ([str(source.id)], [])
         assert isinstance(together, ComponentDeleteImpact)
         assert together.asset_count == 1
-        assert (together.blocking, [r.id for r in together.detaching]) == ([], [job.id])
+        assert (together.blocking, [r.id for r in together.detaching]) == ([], [str(job.id)])
         assert store.components.get(connection.id).id == connection.id
 
     def test_refuses_no_ids_and_another_orgs_component(

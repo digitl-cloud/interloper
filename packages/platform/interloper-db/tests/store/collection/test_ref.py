@@ -1,4 +1,4 @@
-"""Tests for ``interloper_db.store.collection.ref``: a stored component named from its row, reading no payload."""
+"""Tests for ``interloper_db.store.collection.ref``: a stored component named from its row, and its wire shape."""
 
 from __future__ import annotations
 
@@ -9,7 +9,9 @@ from uuid import uuid4
 import interloper as il
 import pytest
 from cryptography.fernet import InvalidToken
-from sqlalchemy import Engine
+from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic.json_schema import JsonSchemaMode
+from sqlalchemy import Engine, event
 from sqlmodel import Session
 
 from interloper_db.models import Component
@@ -17,6 +19,7 @@ from interloper_db.store import ComponentRef, Store
 from interloper_db.store.components import ComponentStatus
 
 _ORG = uuid4()
+_WIRE_FIELDS = ["id", "kind", "key", "source_key", "parent_id", "name"]
 
 
 class DemoSource(il.Source):
@@ -41,6 +44,12 @@ class SealedConnection(il.Connection):
     api_key: str = il.SecretField()
 
 
+class Held(BaseModel):
+    """A result holding a ref, as an API or tool result does."""
+
+    component: ComponentRef
+
+
 @pytest.fixture
 def store(component_db: Engine) -> Store:
     """A store whose catalog exposes the demo source alone.
@@ -56,6 +65,27 @@ def installed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hold the installed code to both sources, of which the tests' catalog exposes one."""
     code = il.Catalog.from_assets([DemoSource, HiddenSource])
     monkeypatch.setattr(il.Catalog, "discover", classmethod(lambda cls: code))
+
+
+@pytest.fixture
+def source(store: Store) -> Component:
+    """A stored demo source with its asset, which reads its start from the source.
+
+    Returns:
+        The source row, as the store hands it out.
+    """
+    return store.components.create(_ORG, kind="source", key="demo_source", config={"start": "2026-01-01"})
+
+
+@pytest.fixture
+def asset(store: Store, source: Component) -> Component:
+    """The demo source's asset, read as the store hands a row out, its owner loaded with it.
+
+    Returns:
+        The asset row.
+    """
+    (child,) = source.children
+    return store.components.get(child.id)
 
 
 class TestFromRows:
@@ -164,3 +194,79 @@ class TestFromRows:
 
         assert [(ref.id, ref.status) for ref in refs] == [(str(row.id), ComponentStatus.OK)]
         assert decrypted == []
+
+
+class TestWire:
+    """A ref crosses a seam as its six wire fields, and is read from a collection, never parsed."""
+
+    def test_a_ref_serializes_as_its_wire_fields(self, store: Store, source: Component, asset: Component):
+        (asset_ref,) = store.collection(_ORG).refs([str(asset.id)])
+
+        wire = TypeAdapter(ComponentRef).dump_python(asset_ref, mode="json")
+
+        assert wire == {
+            "id": str(asset.id),
+            "kind": "asset",
+            "key": asset.key,
+            "source_key": source.key,
+            "parent_id": str(source.id),
+            "name": None,
+        }
+        assert list(wire) == _WIRE_FIELDS
+
+    @pytest.mark.parametrize("mode", ["validation", "serialization"])
+    def test_a_ref_is_one_named_schema_in_both_modes(self, mode: JsonSchemaMode):
+        schema = TypeAdapter(list[ComponentRef]).json_schema(mode=mode)
+
+        assert schema["items"] == {"$ref": "#/$defs/ComponentRef"}
+        assert schema["$defs"]["ComponentRef"]["required"] == _WIRE_FIELDS
+        properties = schema["$defs"]["ComponentRef"]["properties"]
+        nullable_text = [{"type": "string"}, {"type": "null"}]
+        assert [properties[field]["anyOf"] for field in ("source_key", "parent_id", "name")] == [nullable_text] * 3
+
+    def test_a_ref_validates_only_as_a_ref(self, store: Store, asset: Component):
+        (ref,) = store.collection(_ORG).refs([str(asset.id)])
+        adapter = TypeAdapter(ComponentRef)
+        wire = adapter.dump_python(ref, mode="json")
+
+        assert adapter.validate_python(ref) is ref
+        with pytest.raises(ValidationError):
+            adapter.validate_python(wire)
+        with pytest.raises(ValidationError):
+            adapter.validate_json(adapter.dump_json(ref))
+
+    def test_null_fields_drop_when_nulls_are_excluded(self, store: Store, component_db: Engine):
+        nameless = Component(org_id=_ORG, kind="source", key="demo_source")
+        with Session(component_db, expire_on_commit=False) as session:
+            session.add(nameless)
+            session.commit()
+        (source_ref,) = store.collection(_ORG).refs([str(nameless.id)])
+
+        dumped = Held(component=source_ref).model_dump(mode="json", exclude_none=True)
+
+        assert dumped == {"component": {"id": str(nameless.id), "kind": "source", "key": "demo_source"}}
+
+    def test_from_row_matches_the_collections_ref(self, store: Store, source: Component, asset: Component):
+        collection = store.collection(_ORG)
+
+        for row in (source, asset):
+            assert ComponentRef.from_row(row, collection) == collection.get(str(row.id))
+        asset_ref = ComponentRef.from_row(asset, collection)
+        assert asset_ref.status is ComponentStatus.OK
+        assert asset_ref.start == dt.date(2026, 1, 1)
+
+    def test_from_row_reads_no_statement(self, store: Store, asset: Component):
+        collection = store.collection(_ORG)
+        sent: list[str] = []
+
+        def record(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+            sent.append(statement)
+
+        event.listen(store.engine, "before_cursor_execute", record)
+        try:
+            ref = ComponentRef.from_row(asset, collection)
+        finally:
+            event.remove(store.engine, "before_cursor_execute", record)
+
+        assert ref.qualified_key == "demo_source.a"
+        assert sent == []

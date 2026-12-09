@@ -28,7 +28,6 @@ import builtins
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import StrEnum
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -37,78 +36,69 @@ from interloper.catalog import Catalog
 from interloper.errors import CatalogKeyError, ConfigError
 from interloper.partitioning import TimeGranularity
 from sqlalchemy import Engine, or_
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import Load, selectinload
 from sqlmodel import Session, col, select
 
 from interloper_db.errors import ComponentExistsError, InUseError, NotFoundError, ReadOnlyError
 from interloper_db.models import Component, ComponentRelation
 from interloper_db.session import commit, save, session_scope
+from interloper_db.store.collection import ComponentRef, ComponentStatus
 from interloper_db.store.components.declaration import Declaration
 from interloper_db.store.page import Page, PageQuery
 from interloper_db.store.quotas import QUOTA_MAX_ASSETS_PER_SOURCE, QuotaStore
 from interloper_db.store.relations import RelationStore
 
 if TYPE_CHECKING:
-    from interloper_db.store.collection import ComponentRef
+    from interloper_db.store.collection import Collection
 
 SENSITIVE_KINDS = tuple(kind for kind, anchor in il.KINDS.items() if anchor.sensitive)
 """The kinds whose payload is stored encrypted, so reading a row of one has to decode it."""
 
-# Eager-load set for rows returned to API consumers: the parent, the row's
-# own relations with the key and name of the rows they point at, and the
-# children with theirs, so the whole unit reads off a detached row. A child's
-# parent is the row already loaded, which the identity map resolves without a
-# query.
+_TARGET_COLUMNS: tuple[Any, ...] = (
+    Component.kind,
+    Component.key,
+    Component.name,
+    Component.parent_id,
+    Component.config,
+)
+_OWNER_COLUMNS: tuple[Any, ...] = (Component.key, Component.config)
+
+
+def _relations_with_targets(relations: Load) -> Load:
+    """Extend a loader option over relations so each relation's target arrives with it.
+
+    Args:
+        relations: The loader option for a relation collection of a component.
+
+    Returns:
+        The option, joined to each relation's target (its columns, without the
+        encrypted payload) and the target's owner.
+    """
+    return (
+        relations.joinedload(ComponentRelation.to)  # ty: ignore[invalid-argument-type]
+        .load_only(*_TARGET_COLUMNS)
+        .joinedload(Component.parent)  # ty: ignore[invalid-argument-type]
+        .load_only(*_OWNER_COLUMNS)
+    )
+
+
 COMPONENT_LOAD_OPTIONS = [
     selectinload(Component.parent),  # ty: ignore[invalid-argument-type]
-    selectinload(Component.out_relations)  # ty: ignore[invalid-argument-type]
-    .selectinload(ComponentRelation.to)  # ty: ignore[invalid-argument-type]
-    .load_only(Component.key, Component.name),  # ty: ignore[invalid-argument-type]
-    selectinload(Component.children)  # ty: ignore[invalid-argument-type]
-    .selectinload(Component.out_relations)  # ty: ignore[invalid-argument-type]
-    .selectinload(ComponentRelation.to)  # ty: ignore[invalid-argument-type]
-    .load_only(Component.key, Component.name),  # ty: ignore[invalid-argument-type]
+    _relations_with_targets(selectinload(Component.out_relations)),  # ty: ignore[invalid-argument-type]
+    _relations_with_targets(
+        selectinload(Component.children).selectinload(Component.out_relations)  # ty: ignore[invalid-argument-type]
+    ),
     selectinload(Component.children).immediateload(Component.parent),  # ty: ignore[invalid-argument-type]
 ]
+"""The eager-load set for rows returned to API consumers.
 
-
-class ComponentStatus(StrEnum):
-    """Usability state of a persisted component in this deployment."""
-
-    OK = "ok"
-    """Key resolves in the enabled catalog: the component is live."""
-
-    DISABLED = "disabled"
-    """Key exists in code but is not exposed by this deployment's catalog."""
-
-    MISSING = "missing"
-    """Key no longer exists in code at all: this is drift."""
-
-    UNREADABLE = "unreadable"
-    """Key resolves, but the stored payload does not decrypt: the active
-    ``encryption.key`` was rotated or mismatches, or encryption is off. The row is
-    intact; its config has to be re-entered or re-keyed."""
-
-    @classmethod
-    def of_key(cls, key: str, catalog: Catalog) -> ComponentStatus:
-        """Whether a qualified key resolves in a catalog, exists only in the installed code, or is gone.
-
-        An owned asset resolves by its qualified key, so a drifted source
-        cascades to its assets, and an asset its source no longer declares
-        reads as drifted under a live source.
-
-        Args:
-            key: The qualified key to resolve.
-            catalog: The deployment's catalog.
-
-        Returns:
-            ``OK``, ``DISABLED`` or ``MISSING``.
-        """
-        if catalog.get(key) is not None:
-            return cls.OK
-        if Catalog.discover().get(key) is not None:
-            return cls.DISABLED
-        return cls.MISSING
+The parent, the row's own relations and the children with theirs, so the
+whole unit reads off a detached row. A relation's target arrives with its
+owner in the relations' own statement (a join, without the encrypted
+payload), so a level holding bindings costs no statement beyond the one
+reading them. A child's parent is the row already loaded, which the identity
+map resolves without a query.
+"""
 
 
 class ComponentQuery(PageQuery):
@@ -153,29 +143,35 @@ DECLARED_DIGEST = "declared_digest"
 class DeleteImpact:
     """What deleting a set of components does to the components bound to them.
 
-    Each entry is a ``{id, kind, key, name}`` mapping, the shape
-    :class:`~interloper_db.errors.InUseError` reports. A referrer that blocks
-    through any relation is listed only as blocking.
+    A component that blocks through any of its relations is listed only as
+    blocking.
+
+    Attributes:
+        blocking: The components whose bindings refuse the deletion.
+        detaching: The components whose bindings are detached by the deletion.
     """
 
-    blocking: list[dict[str, str | None]]
-    detaching: list[dict[str, str | None]]
+    blocking: list[ComponentRef]
+    detaching: list[ComponentRef]
 
     @classmethod
-    def from_referrers(cls, blocking: Iterable[Component], detaching: Iterable[Component]) -> DeleteImpact:
-        """Describe each referrer the way :class:`InUseError` reports one, in display order.
+    def from_referrers(
+        cls, blocking: Iterable[Component], detaching: Iterable[Component], collection: Collection
+    ) -> DeleteImpact:
+        """Name each referrer as the collection does, in display order.
 
         Args:
             blocking: The referrers whose relations block the deletion.
             detaching: The referrers whose relations detach instead.
+            collection: The collection the refs belong to.
 
         Returns:
             The impact.
         """
 
-        def refs(components: Iterable[Component]) -> list[dict[str, str | None]]:
+        def refs(components: Iterable[Component]) -> list[ComponentRef]:
             return [
-                {"id": str(c.id), "kind": c.kind, "key": c.key, "name": c.name}
+                ComponentRef.from_row(c, collection)
                 for c in sorted(components, key=lambda c: ((c.name or c.key).lower(), str(c.id)))
             ]
 
@@ -208,6 +204,7 @@ class ComponentStore:
         decrypt: Callable[[bytes], bytes] | None,
         quotas: QuotaStore,
         relations: RelationStore,
+        collection: Callable[[UUID], Collection],
         *,
         served_from: str | None = None,
     ) -> None:
@@ -221,6 +218,8 @@ class ComponentStore:
             decrypt: Callable decrypting a sensitive payload, or None while encryption is off.
             quotas: Quota gates it enforces through.
             relations: Relation facet it wires component edges through.
+            collection: Opens an organisation's collection, which names the
+                referrers a refused or previewed deletion reports.
             served_from: The files the collection is served from, which
                 refuses every create, update and delete the app asks for,
                 ``apply`` being their one writer; ``None`` for a collection
@@ -232,6 +231,7 @@ class ComponentStore:
         self._decrypt = decrypt
         self._quotas = quotas
         self._relations = relations
+        self._collection = collection
         self._served_from = served_from
 
     # -- CRUD ------------------------------------------------------------------
@@ -451,7 +451,7 @@ class ComponentStore:
             if db_component.parent_id is not None:
                 raise ConfigError("Cannot delete a source-owned asset directly. Delete or update the source instead.")
             if referrers := self._blocking_referrers(db_component):
-                names = ", ".join(str(r["name"] or r["key"]) for r in referrers)
+                names = ", ".join(r.name or r.key for r in referrers)
                 raise InUseError(
                     f"Cannot delete {db_component.kind} '{db_component.name or db_component.key}': in use by {names}",
                     referrers=referrers,
@@ -459,7 +459,7 @@ class ComponentStore:
             session.delete(db_component)
             commit(session)
 
-    def _blocking_referrers(self, db_component: Component) -> builtins.list[dict[str, str | None]]:
+    def _blocking_referrers(self, db_component: Component) -> builtins.list[ComponentRef]:
         """Components outside a component's subtree whose relations into it block deletion.
 
         Deleting a relation destination cascades the edge row, which would
@@ -475,8 +475,7 @@ class ComponentStore:
             db_component: The row about to be deleted.
 
         Returns:
-            One ``{id, kind, key, name}`` dict per blocking referrer, sorted by
-            display name; empty when the deletion is unobstructed.
+            One ref per blocking referrer, sorted by display name; empty when the deletion is unobstructed.
         """
         # Child ids via a bare SELECT, not the ORM relationship: loading the
         # children into the session that is about to delete their parent
@@ -484,7 +483,7 @@ class ComponentStore:
         with session_scope(self._engine) as session:
             child_ids = session.exec(select(Component.id).where(Component.parent_id == db_component.id)).all()
         subtree_ids = {db_component.id} | set(child_ids)
-        return self._referrers_into(subtree_ids, subtree_ids).blocking
+        return self._referrers_into(subtree_ids, subtree_ids, self._collection(db_component.org_id)).blocking
 
     def delete_impact(self, component_ids: Sequence[UUID]) -> DeleteImpact:
         """Preview what deleting *component_ids* does to the components bound to them.
@@ -494,7 +493,8 @@ class ComponentStore:
         whose relations into it block, and those whose relations detach.
 
         Args:
-            component_ids: The components about to be deleted.
+            component_ids: The components about to be deleted, all of one
+                organisation (the first one's names it); none gives an empty impact.
 
         Returns:
             The blocking and detaching referrers.
@@ -503,14 +503,19 @@ class ComponentStore:
             NotFoundError: If any of the ids does not exist.
         """
         with session_scope(self._engine) as session:
+            org_id = None
             for component_id in component_ids:
-                if session.get(Component, component_id) is None:
+                row = session.get(Component, component_id)
+                if row is None:
                     raise NotFoundError(f"Component {component_id} not found")
+                org_id = org_id or row.org_id
+            if org_id is None:
+                return DeleteImpact(blocking=[], detaching=[])
             child_ids = session.exec(select(Component.id).where(col(Component.parent_id).in_(component_ids))).all()
             subtree_ids = set(component_ids) | set(child_ids)
-            return self._referrers_into(subtree_ids, subtree_ids)
+            return self._referrers_into(subtree_ids, subtree_ids, self._collection(org_id))
 
-    def _referrers_into(self, target_ids: set[UUID], subtree_ids: set[UUID]) -> DeleteImpact:
+    def _referrers_into(self, target_ids: set[UUID], subtree_ids: set[UUID], collection: Collection) -> DeleteImpact:
         """Referrers whose relations point into *target_ids* from outside *subtree_ids*, by outcome.
 
         An edge whose name the referrer declares ``on_delete="detach"``
@@ -522,6 +527,7 @@ class ComponentStore:
             target_ids: Component IDs whose in-bound relations are inspected.
             subtree_ids: Component IDs that count as "inside" — relations
                 originating there are ignored.
+            collection: The collection the referrers' refs belong to.
 
         Returns:
             The blocking and detaching referrers, each sorted by display name.
@@ -542,7 +548,7 @@ class ComponentStore:
                 (detaching if detaches else blocking)[src.id] = src
         for component_id in blocking:
             detaching.pop(component_id, None)
-        return DeleteImpact.from_referrers(blocking.values(), detaching.values())
+        return DeleteImpact.from_referrers(blocking.values(), detaching.values(), collection)
 
     # -- Served collection -----------------------------------------------------
 
@@ -992,8 +998,8 @@ class ComponentStore:
             # child set is exactly what this call is for.
             subtree_ids = {db_source.id} | {child.id for child in existing.values()}
             removed_ids = {existing[key].id for key in to_remove}
-            if referrers := self._referrers_into(removed_ids, subtree_ids).blocking:
-                names = ", ".join(str(r["name"] or r["key"]) for r in referrers)
+            if referrers := self._referrers_into(removed_ids, subtree_ids, self._collection(db_source.org_id)).blocking:
+                names = ", ".join(r.name or r.key for r in referrers)
                 raise InUseError(
                     f"Cannot remove asset(s) {sorted(to_remove)} from source "
                     f"'{db_source.name or db_source.key}': in use by {names}",

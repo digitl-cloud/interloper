@@ -1,5 +1,4 @@
 import { RESOURCE_KINDS } from '~/types/catalog'
-import type { UsedByRef } from '~/utils/apiErrors'
 
 /**
  * Usability state of a persisted component in this deployment.
@@ -15,26 +14,36 @@ import type { UsedByRef } from '~/utils/apiErrors'
 export type ComponentStatus = 'ok' | 'disabled' | 'missing' | 'unreadable'
 
 /**
- * A relation entry embedded on a component (`component.relations[name]`).
+ * A component named by another payload: a binding in `component.relations[name]`
+ * or a referrer in a deletion's `used_by`. `key` and `name` ride along so a
+ * surface can label it without holding that component's own record.
  *
- * `to_key` and `to_name` ride along so a surface can label what a component
- * is bound to without holding that component's own record.
+ * Its keys are pinned by the API tests `test_relation_refs_carry_their_target`
+ * and `test_a_refused_deletion_is_a_409_naming_its_referrers`.
  */
-export interface RelationRef {
-    to_id: string
-    to_kind: string
-    to_key: string
-    to_name: string | null
+export interface ComponentRef {
+    id: string
+    kind: string
+    key: string
+    source_key: string | null
+    parent_id: string | null
+    name: string | null
 }
 
-/** `GET /components/delete-impact`: who refuses a deletion, who merely loses a binding. */
+/**
+ * `GET /components/delete-impact`: who refuses a deletion, who merely loses a binding;
+ * its keys are pinned by the API test `TestDeleteImpact::test_returns_blocking_and_detaching_referrers`.
+ */
 export interface DeleteImpact {
-    blocking: UsedByRef[]
-    detaching: UsedByRef[]
+    blocking: ComponentRef[]
+    detaching: ComponentRef[]
 }
 
-/** A standalone relation row from `GET /relations`. */
-export interface Relation {
+/**
+ * A relation row from `GET /relations`; its keys are pinned by the API test
+ * `test_lists_every_relation`.
+ */
+export interface Edge {
     from_id: string
     relation: string
     to_id: string
@@ -64,7 +73,7 @@ export interface ComponentRecord {
 
     /** Owning source id for source-owned assets. */
     parent_id: string | null
-    relations: Record<string, RelationRef[]>
+    relations: Record<string, ComponentRef[]>
     /**
      * The components this one owns (a source's assets). The collection nests
      * them here and never repeats them at top level.
@@ -101,19 +110,19 @@ export function enabled(c: ComponentRecord): boolean {
 }
 
 /** Relation refs under a given name, e.g. `relationRefs(c, 'destinations')`. */
-export function relationRefs(c: ComponentRecord, name: string): RelationRef[] {
+export function relationRefs(c: ComponentRecord, name: string): ComponentRef[] {
     return c.relations?.[name] ?? []
 }
 
 /** Destination ids under a given relation name. */
 export function relationIds(c: ComponentRecord, name: string): string[] {
-    return relationRefs(c, name).map(r => r.to_id)
+    return relationRefs(c, name).map(r => r.id)
 }
 
 /**
- * Resource relations as a {name: to_id} map (the old `resources` field).
+ * Resource relations as a {name: id} map (the old `resources` field).
  *
- * Read off the bindings' own `to_kind`, not the definition's vocabulary, so
+ * Read off the bindings' own `kind`, not the definition's vocabulary, so
  * a component whose key has drifted out of the catalog still reports what it
  * is bound to.
  */
@@ -121,7 +130,7 @@ export function resourceMap(c: ComponentRecord): Record<string, string> {
     const map: Record<string, string> = {}
     for (const [name, refs] of Object.entries(c.relations ?? {})) {
         const [ref] = refs
-        if (ref && RESOURCE_KINDS.some(kind => kind === ref.to_kind)) map[name] = ref.to_id
+        if (ref && RESOURCE_KINDS.some(kind => kind === ref.kind)) map[name] = ref.id
     }
     return map
 }
@@ -166,8 +175,8 @@ export function jobLastRunAt(c: ComponentRecord): string | null {
 /** A job's target ids of a given kind ('source' | 'asset'). */
 export function jobTargetIds(c: ComponentRecord, kind: string): string[] {
     return relationRefs(c, 'targets')
-        .filter(r => r.to_kind === kind)
-        .map(r => r.to_id)
+        .filter(r => r.kind === kind)
+        .map(r => r.id)
 }
 
 // ─── Hook accessors (config fields) ──────────────────────────────────

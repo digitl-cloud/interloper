@@ -27,7 +27,7 @@ class TestCreateJob:
 
         assert result.status == "success"
         assert (result.cron, result.enabled, result.target_count) == ("0 6 * * *", True, 1)
-        row = store.components.get(result.job.id, kind="job")
+        row = store.components.get(UUID(result.job.id), kind="job")
         assert row.config is not None
         assert (row.config["cron"], row.config["lookback"], row.config["offset"]) == ("0 6 * * *", 2, 1)
 

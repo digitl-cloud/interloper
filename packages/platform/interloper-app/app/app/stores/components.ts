@@ -1,4 +1,4 @@
-import type { ComponentRecord, ComponentInput, DeleteImpact, Relation } from '~/types/component'
+import type { ComponentRecord, ComponentInput, DeleteImpact, Edge } from '~/types/component'
 import { relationIds } from '~/types/component'
 import { UPSTREAM } from '~/utils/upstream'
 import type { Page } from '~/composables/api'
@@ -14,7 +14,7 @@ export const useComponentsStore = defineStore('components', () => {
      * State
      **********************/
     const components = ref<ComponentRecord[]>([])
-    const relations = ref<Relation[]>([])
+    const relations = ref<Edge[]>([])
     const pending = ref(0)
     const error = ref<Error | null>(null)
 
@@ -63,7 +63,7 @@ export const useComponentsStore = defineStore('components', () => {
         for (const record of all.value) {
             for (const refs of Object.values(record.relations ?? {})) {
                 for (const ref of refs) {
-                    if (ref.to_id === component.id) ref.to_name = component.name
+                    if (ref.id === component.id) ref.name = component.name
                 }
             }
         }
@@ -75,20 +75,27 @@ export const useComponentsStore = defineStore('components', () => {
      * the destination the store holds; one it does not hold refetches the
      * source, whose detail names it.
      */
-    function _embed(relation: Relation) {
+    function _embed(relation: Edge) {
         const src = byId(relation.from_id)
         if (!src) return
         const refs = (src.relations ??= {})[relation.relation] ??= []
-        if (refs.some(ref => ref.to_id === relation.to_id)) return
+        if (refs.some(ref => ref.id === relation.to_id)) return
         const dst = byId(relation.to_id)
-        if (dst) refs.push({ to_id: dst.id, to_kind: dst.kind, to_key: dst.key, to_name: dst.name })
+        if (dst) refs.push({
+            id: dst.id,
+            kind: dst.kind,
+            key: dst.key,
+            source_key: dst.parent_id ? (byId(dst.parent_id)?.key ?? null) : null,
+            parent_id: dst.parent_id,
+            name: dst.name,
+        })
         else _refetchChanged(src)
     }
 
-    function _unembed(relation: Relation) {
+    function _unembed(relation: Edge) {
         const src = byId(relation.from_id)
         const refs = src?.relations?.[relation.relation]
-        if (src && refs) src.relations[relation.relation] = refs.filter(ref => ref.to_id !== relation.to_id)
+        if (src && refs) src.relations[relation.relation] = refs.filter(ref => ref.id !== relation.to_id)
     }
 
     /**
@@ -163,7 +170,7 @@ export const useComponentsStore = defineStore('components', () => {
     async function _fetchRelations(): Promise<boolean> {
         try {
             // One request: automatic edges are derived per read, so each page would pay for all of them.
-            relations.value = (await apiFetch<Page<Relation>>('/relations')).items
+            relations.value = (await apiFetch<Page<Edge>>('/relations')).items
             return true
         }
         catch (e) {
@@ -407,8 +414,8 @@ export const useComponentsStore = defineStore('components', () => {
         table: 'component_relations',
         scope: () => orgStore.organisation?.id,
         onInsert: (record: Record<string, any>) => {
-            const key = (r: Relation) => `${r.from_id}|${r.relation}|${r.to_id}`
-            const incoming = record as Relation
+            const key = (r: Edge) => `${r.from_id}|${r.relation}|${r.to_id}`
+            const incoming = record as Edge
             if (!relations.value.some(r => key(r) === key(incoming))) relations.value.push(incoming)
             _embed(incoming)
             if (incoming.from_kind === 'asset' || incoming.relation === UPSTREAM) refreshRelations()
@@ -418,7 +425,7 @@ export const useComponentsStore = defineStore('components', () => {
             relations.value = relations.value.filter(
                 r => !(r.from_id === record.from_id && r.relation === record.relation && r.to_id === record.to_id),
             )
-            _unembed(record as Relation)
+            _unembed(record as Edge)
             if (record.from_kind === 'asset' || record.relation === UPSTREAM) refreshRelations()
         },
     })

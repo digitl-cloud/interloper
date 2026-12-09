@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 
+import interloper as il
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -23,6 +24,7 @@ from interloper_db import (
     QuotaExceededError,
     Store,
 )
+from interloper_db.store import ComponentRef
 
 from interloper_api.app import create_app, install_error_handlers
 from interloper_api.routes import websocket as websocket_module
@@ -262,13 +264,28 @@ class TestErrorHandlers:
         assert response.status_code == 409
         assert response.json() == {"detail": "Run 1 is already success"}
 
-    def test_a_refused_deletion_is_a_409_naming_its_referrers(self) -> None:
-        referrers: list[dict[str, str | None]] = [{"id": "1", "kind": "job", "key": "daily", "name": "Daily"}]
+    def test_a_refused_deletion_is_a_409_naming_its_referrers(self, make_ref: Callable[..., ComponentRef]) -> None:
+        """A 409's ``used_by`` spells the keys of the app's ``ComponentRef`` interface in ``types/component.ts``."""
 
-        response = self._client(InUseError("in use by Daily", referrers=referrers)).get("/probe")
+        class Undeletable(il.Collection):
+            def __deepcopy__(self, memo: dict) -> Undeletable:
+                raise AssertionError("a ref's collection must never be copied")
+
+        referrer = make_ref("job", "daily", "Daily", Undeletable())
+
+        response = self._client(InUseError("in use by Daily", referrers=[referrer])).get("/probe")
 
         assert response.status_code == 409
-        assert response.json() == {"detail": {"message": "in use by Daily", "used_by": referrers}}
+        [used_by] = response.json()["detail"]["used_by"]
+        assert used_by == {
+            "id": referrer.id,
+            "kind": "job",
+            "key": "daily",
+            "source_key": None,
+            "parent_id": None,
+            "name": "Daily",
+        }
+        assert list(used_by) == ["id", "kind", "key", "source_key", "parent_id", "name"]
 
     def test_an_unmapped_value_error_stays_a_500(self) -> None:
         assert self._client(ValueError("a bug")).get("/probe").status_code == 500
@@ -298,6 +315,27 @@ class TestCreateApp:
         app = create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings)
 
         assert not any("CORSMiddleware" in getattr(m.cls, "__name__", "") for m in app.user_middleware)
+
+    def test_the_schema_names_one_component_ref(self, fake_settings: ApiSettings, oauth_store: Store) -> None:
+        client = TestClient(create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings))
+
+        schemas = client.get("/openapi.json").json()["components"]["schemas"]
+
+        assert schemas["ComponentRef"]["required"] == ["id", "kind", "key", "source_key", "parent_id", "name"]
+        assert "UsedByRef" not in schemas
+        assert "RelationRef" not in schemas
+        assert schemas["ComponentResponse"]["properties"]["relations"]["additionalProperties"] == {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/ComponentRef"},
+        }
+        assert "DeleteImpactResponse" not in schemas
+        assert "Edge" in schemas
+        assert "Page_Edge_" in schemas
+        assert "RelationResponse" not in schemas
+        assert "Page_RelationResponse_" not in schemas
+        assert schemas["DeleteImpact"]["properties"]["blocking"]["items"] == {
+            "$ref": "#/components/schemas/ComponentRef"
+        }
 
     def test_a_large_response_is_compressed_for_a_client_that_accepts_it(
         self, fake_settings: ApiSettings, oauth_store: Store

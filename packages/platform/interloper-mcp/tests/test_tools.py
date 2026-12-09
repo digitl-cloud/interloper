@@ -148,6 +148,16 @@ async def test_tools_declare_output_schemas(store: Store, catalog: il.Catalog, s
     # Spot-check a computed shape made it into the schema.
     job_health = next(t for t in tools if t.name == "job_health")
     assert "JobHealthRow" in str(job_health.output_schema)
+    delete_impact = next(t for t in tools if t.name == "get_delete_impact")
+    assert delete_impact.output_schema is not None
+    assert delete_impact.output_schema["$defs"]["ComponentRef"]["required"] == [
+        "id",
+        "kind",
+        "key",
+        "source_key",
+        "parent_id",
+        "name",
+    ]
 
 
 async def test_every_toolkit_tool_takes_an_optional_organisation(store: Store, catalog: il.Catalog, seeded: dict):

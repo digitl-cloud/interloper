@@ -1,4 +1,4 @@
-import type { ComponentRecord, ComponentStatus, Relation } from '~/types/component'
+import type { ComponentRecord, ComponentStatus, Edge } from '~/types/component'
 import { jobTargetIds, relationIds } from '~/types/component'
 import type { Run } from '~/types/run'
 import type { Execution } from '~/types/execution'
@@ -65,7 +65,7 @@ function failedBeforeExecuting(run: Run): boolean {
 
 interface UseCollectionRowsOptions {
     sources: Ref<ComponentRecord[]>
-    upstreams: Ref<Relation[]>
+    upstreams: Ref<Edge[]>
     destinations: Ref<ComponentRecord[]>
     jobs: Ref<ComponentRecord[]>
     runs: Ref<Run[]>

@@ -2,7 +2,7 @@
 
 import importlib
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from interloper.errors import ConfigError, InterloperError
@@ -17,6 +17,8 @@ from interloper_db import (
     QuotaExceededError,
     SQLiteRevisionError,
 )
+from interloper_db.models import Component
+from interloper_db.store import ComponentRef, Store
 
 PLATFORM_ERRORS = [
     "NotFoundError",
@@ -63,8 +65,14 @@ class TestConflictError:
 class TestInUseError:
     """A delete refused because other records point at the target."""
 
-    def test_referrers_are_carried_for_the_api_to_surface(self):
-        referrers: list[dict[str, str | None]] = [{"id": "1", "kind": "job", "key": "nightly", "name": "Nightly"}]
+    def test_referrers_are_carried_for_the_api_to_surface(self, store: Store):
+        org_id = uuid4()
+        referrers = [
+            ComponentRef.from_row(
+                Component(id=uuid4(), org_id=org_id, kind="job", key="nightly", name="Nightly"),
+                store.collection(org_id),
+            )
+        ]
 
         error = InUseError("Still referenced", referrers=referrers)
 

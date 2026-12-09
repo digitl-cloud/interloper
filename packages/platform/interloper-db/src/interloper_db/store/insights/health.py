@@ -23,8 +23,7 @@ from uuid import UUID
 from interloper.partitioning import TimePartitionWindow
 
 from interloper_db.models import Component, Run, RunStatus
-from interloper_db.store.collection import ComponentRef
-from interloper_db.store.components import ComponentStatus
+from interloper_db.store.collection import ComponentRef, ComponentStatus
 from interloper_db.store.insights.failures import ErrorGroup
 
 OVERDUE_AFTER = dt.timedelta(minutes=15)

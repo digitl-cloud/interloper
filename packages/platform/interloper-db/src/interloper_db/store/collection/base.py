@@ -21,7 +21,7 @@ from interloper_db.errors import ComponentLoadError, NotFoundError
 from interloper_db.models import Component, ComponentRelation
 from interloper_db.session import session_scope
 from interloper_db.store.collection.ref import ComponentRef
-from interloper_db.store.components.base import ComponentStatus
+from interloper_db.store.collection.status import ComponentStatus
 from interloper_db.store.page import Page
 from interloper_db.store.relations import Edge, RelationQuery
 

@@ -18,11 +18,11 @@ from interloper.errors import CatalogKeyError, ConfigError
 from interloper.resource import is_fetch_field_provider
 from interloper.utils import invoke
 from interloper_db import ComponentLoadError
+from interloper_db.store import ComponentRef
 
 from interloper_toolkit.authz import requires_role
 from interloper_toolkit.context import ToolkitContext
 from interloper_toolkit.models import (
-    ComponentRef,
     CreatedInstance,
     FailedInstance,
     FieldOption,
@@ -161,7 +161,7 @@ def create_source(
 
         return SourceCreated(
             message=f"Source '{name}' created",
-            source=ComponentRef(id=row.id, kind=row.kind, key=row.key, name=row.name),
+            source=ComponentRef.from_row(row, ctx.store.collection(ctx.org_id)),
             asset_count=len(row.children),
             connection_bound=connection_id is not None,
             destination_count=len(relations["destinations"]),

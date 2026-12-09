@@ -2,7 +2,7 @@ import type { MaybeRefOrGetter } from 'vue'
 import { qualifiedKey } from '~/types/catalog'
 import { stateFromExecution, toGraphDependency } from '~/types/graph'
 import type { GraphModel, GraphSourceEntry, GraphAssetEntry, NodeStatus } from '~/types/graph'
-import type { ComponentRecord, Relation } from '~/types/component'
+import type { ComponentRecord, Edge } from '~/types/component'
 import { jobTargetIds } from '~/types/component'
 
 /**
@@ -18,7 +18,7 @@ import { jobTargetIds } from '~/types/component'
 function assemble(
     sources: GraphSourceEntry[],
     assets: GraphAssetEntry[],
-    deps: Relation[],
+    deps: Edge[],
 ): GraphModel {
     const present = new Set(assets.map(e => e.asset.id))
     const dependencies = deps

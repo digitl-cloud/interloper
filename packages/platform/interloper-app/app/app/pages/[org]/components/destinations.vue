@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { h, resolveComponent } from 'vue'
 import type { TableColumn } from '@nuxt/ui'
-import type { ComponentRecord, RelationRef } from '~/types/component'
+import type { ComponentRecord, ComponentRef } from '~/types/component'
 import { relationRefs } from '~/types/component'
 
 const EntityBadge = resolveComponent('EntityBadge')
@@ -33,7 +33,7 @@ function typeIcon(key: string): string {
 }
 
 /** The connection a destination is bound to, if any, as its binding names it. */
-function connectionOf(destination: ComponentRecord): RelationRef | undefined {
+function connectionOf(destination: ComponentRecord): ComponentRef | undefined {
     return relationRefs(destination, 'connection')[0]
 }
 
@@ -43,13 +43,13 @@ const columns: TableColumn<ComponentRecord>[] = [
     {
         id: 'connection',
         header: 'Connection',
-        accessorFn: (row: ComponentRecord) => connectionOf(row)?.to_name ?? connectionOf(row)?.to_key ?? '',
+        accessorFn: (row: ComponentRecord) => connectionOf(row)?.name ?? connectionOf(row)?.key ?? '',
         cell: ({ row }) => {
             const resource = connectionOf(row.original)
             if (!resource) return h('span', { class: 'text-muted' }, '—')
             return h(EntityBadge, {
-                icon: componentIcon(resource.to_key, appConfig.icons.connection),
-                label: resource.to_name ?? resource.to_key,
+                icon: componentIcon(resource.key, appConfig.icons.connection),
+                label: resource.name ?? resource.key,
             })
         },
     },

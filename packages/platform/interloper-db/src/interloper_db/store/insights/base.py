@@ -41,7 +41,8 @@ from interloper_db.models import (
 )
 from interloper_db.session import session_scope
 from interloper_db.store.backfills import BackfillQuery, BackfillStore
-from interloper_db.store.components import SENSITIVE_KINDS, ComponentStatus, ComponentStore
+from interloper_db.store.collection import ComponentStatus
+from interloper_db.store.components import SENSITIVE_KINDS, ComponentStore
 from interloper_db.store.executions import ExecutionStore
 from interloper_db.store.insights.coverage import (
     GroupCoverage,

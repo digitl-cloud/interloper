@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { h, resolveComponent } from 'vue'
 import type { TableColumn, DropdownMenuItem } from '@nuxt/ui'
-import type { ComponentRecord, RelationRef } from '~/types/component'
+import type { ComponentRecord, ComponentRef } from '~/types/component'
 import { jobCron, jobEnabled, jobTimezone, relationRefs } from '~/types/component'
 
 const USwitch = resolveComponent('USwitch')
@@ -84,7 +84,7 @@ async function setEnabled(job: ComponentRecord, enabled: boolean) {
 }
 
 /** The components a job targets, in relation order, as its bindings name them. */
-function targetsOf(job: ComponentRecord): RelationRef[] {
+function targetsOf(job: ComponentRecord): ComponentRef[] {
     return relationRefs(job, 'targets')
 }
 
@@ -114,14 +114,14 @@ const columns = computed<TableColumn<ComponentRecord>[]>(() => [
     {
         id: 'targets',
         header: 'Targets',
-        accessorFn: (row: ComponentRecord) => targetsOf(row).map(t => t.to_name ?? t.to_key).join(', '),
+        accessorFn: (row: ComponentRecord) => targetsOf(row).map(t => t.name ?? t.key).join(', '),
         cell: ({ row }) => {
             const targets = targetsOf(row.original)
             if (targets.length === 0) return h('span', { class: 'text-muted' }, '—')
             const first = targets[0]!
             return h(EntityBadge, {
-                icon: componentIcon(first.to_key),
-                label: first.to_name ?? first.to_key,
+                icon: componentIcon(first.key),
+                label: first.name ?? first.key,
                 extra: targets.length - 1,
             })
         },

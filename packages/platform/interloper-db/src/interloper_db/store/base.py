@@ -132,6 +132,7 @@ class Store:
             decrypt,
             self.quotas,
             self.relations,
+            self.collection,
             served_from=served_from,
         )
         self.insights = InsightStore(

@@ -16,6 +16,7 @@ from interloper_db import (
     RunQuery,
     RunStatus,
 )
+from interloper_db.store import ComponentRef
 from interloper_db.store.insights import GROUP_KEYS
 
 from interloper_toolkit.authz import requires_role
@@ -26,7 +27,6 @@ from interloper_toolkit.models import (
     BackfillList,
     BackfillQueued,
     BackfillTimeline,
-    ComponentRef,
     ComponentToggled,
     ErrorBreakdown,
     ErrorGroupRow,
@@ -98,7 +98,7 @@ def toggle_job(ctx: ToolkitContext, component_id: str, enabled: bool) -> Compone
         updated = ctx.store.components.update(job.id, config={**(job.config or {}), "enabled": enabled})
         return ComponentToggled(
             message=f"Job '{job.name}' {'enabled' if enabled else 'disabled'}",
-            component=ComponentRef(id=updated.id, kind=updated.kind, key=updated.key, name=updated.name),
+            component=ComponentRef.from_row(updated, ctx.store.collection(ctx.org_id)),
             enabled=enabled,
         )
     except Exception as e:
@@ -118,7 +118,7 @@ def toggle_asset(ctx: ToolkitContext, asset_id: str, enabled: bool) -> Component
         updated = ctx.store.components.update(asset.id, config={**(asset.config or {}), "enabled": enabled})
         return ComponentToggled(
             message=f"Asset '{updated.key}' materialization {'enabled' if enabled else 'disabled'}",
-            component=ComponentRef(id=updated.id, kind=updated.kind, key=updated.key, name=updated.name),
+            component=ComponentRef.from_row(updated, ctx.store.collection(ctx.org_id)),
             enabled=enabled,
         )
     except Exception as e:
