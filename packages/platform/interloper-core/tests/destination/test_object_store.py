@@ -8,11 +8,12 @@ import pytest
 from pydantic import Field
 
 import interloper as il
-from interloper.destination import IOContext, ObjectStoreDestination, StoredObject
-from interloper.destination.formats import CSVFormat, JSONLFormat, ParquetFormat
-from interloper.errors import DataNotFoundError
+from interloper.destination import IOContext, ObjectStoreDestination, StoredObject, object_store
+from interloper.destination.formats import CSVFormat, FileFormat, JSONLFormat
+from interloper.errors import ConfigError, DataNotFoundError
 from interloper.partitioning import PartitionWindow
-from interloper.schema import Schema
+from interloper.registry import Registry
+from interloper.schema import FieldSpec, Schema
 
 
 class FakeBucket(ObjectStoreDestination):
@@ -75,15 +76,35 @@ class TestContract:
 
     def test_defaults(self):
         dest = FakeBucket()
-        assert dest.format == "parquet"
+        assert dest.format == "jsonl"
         assert dest.prefix is None
+
+
+class TestFormats:
+    """The format setting offers and resolves the formats installed packages declare."""
+
+    def test_options_are_the_installed_formats(self, monkeypatch):
+        formats = Registry()
+        formats.register("jsonl", JSONLFormat)
+        formats.register("csv", CSVFormat)
+        monkeypatch.setattr(object_store, "FORMATS", formats)
+
+        class Bucket(FakeBucket):
+            """A fresh class, since config schemas are cached per class."""
+
+        options = Bucket.config_schema()["properties"]["format"]["x-options"]
+        assert options == [{"label": "CSV", "value": "csv"}, {"label": "JSONL", "value": "jsonl"}]
+
+    def test_unknown_format_names_the_installed_ones(self):
+        with pytest.raises(ConfigError, match=r"format 'xml'.*installed: csv, jsonl"):
+            FakeBucket(format="xml").write(_ctx(plain_asset()), [{"id": 1}])
 
 
 class TestLayout:
     """Hive-partitioned object naming."""
 
     def test_unpartitioned(self):
-        assert FakeBucket()._object_name(_ctx(plain_asset()), None) == "plain_asset/data.parquet"
+        assert FakeBucket()._object_name(_ctx(plain_asset()), None) == "plain_asset/data.jsonl"
 
     def test_partition(self):
         name = FakeBucket(format="jsonl")._object_name(_ctx(partitioned_asset()), _day(2))
@@ -92,9 +113,9 @@ class TestLayout:
     def test_prefix_and_dataset(self):
         asset = plain_asset()
         object.__setattr__(asset, "dataset", "ds")  # noqa: PLC2801 - bypasses pydantic's __setattr__
-        assert FakeBucket(prefix="/lake/raw/")._object_name(_ctx(asset), None) == "lake/raw/ds/plain_asset/data.parquet"
+        assert FakeBucket(prefix="/lake/raw/")._object_name(_ctx(asset), None) == "lake/raw/ds/plain_asset/data.jsonl"
 
-    @pytest.mark.parametrize(("fmt", "ext"), [("parquet", "parquet"), ("jsonl", "jsonl"), ("csv", "csv")])
+    @pytest.mark.parametrize(("fmt", "ext"), [("jsonl", "jsonl"), ("csv", "csv")])
     def test_extension_follows_format(self, fmt, ext):
         assert FakeBucket(format=fmt)._object_name(_ctx(plain_asset()), None) == f"plain_asset/data.{ext}"
 
@@ -120,12 +141,26 @@ class TestWrite:
         assert JSONLFormat().deserialize(payload) == [{"id": 1}, {"id": 2}]
         assert metadata == {"row_count": "2"}
 
-    def test_partition_column_dropped_from_parquet_schema(self):
-        dest = FakeBucket()
+    def test_partition_column_left_out_of_the_specs_a_format_receives(self, monkeypatch):
+        received: list[list[FieldSpec] | None] = []
+
+        class RecordingFormat(JSONLFormat):
+            """JSONL that records the specs each serialize receives."""
+
+            key = label = extension = "recording"
+
+            def serialize(self, rows: list[dict[str, Any]], specs: list[FieldSpec] | None) -> bytes:
+                received.append(specs)
+                return super().serialize(rows, specs)
+
+        formats: Registry[type[FileFormat]] = Registry()
+        formats.register("recording", RecordingFormat)
+        monkeypatch.setattr(object_store, "FORMATS", formats)
+
+        dest = FakeBucket(format="recording")
         dest.write(_ctx(partitioned_asset(), _RowSchema, _day(2)), [{"id": 1, "cost": 1.0, "day": "2024-01-02"}])
 
-        payload, _, _ = dest.objects["partitioned_asset/day=2024-01-02/data.parquet"]
-        assert ParquetFormat().deserialize(payload) == [{"id": 1, "cost": 1.0}]
+        assert [[spec.name for spec in specs or []] for specs in received] == [["id", "cost"]]
 
     def test_window_write_splits_per_partition(self):
         dest = FakeBucket(format="jsonl")
@@ -164,7 +199,7 @@ class TestRead:
         assert dest.read(_ctx(plain_asset(), _RowSchema)) == [{"id": 1, "cost": 1.5, "day": datetime.date(2024, 1, 1)}]
 
     def test_partition_round_trip_reinjects_column(self):
-        dest = FakeBucket()
+        dest = FakeBucket(format="jsonl")
         context = _ctx(partitioned_asset(), _RowSchema, _day(2))
         dest.write(context, [{"id": 1, "cost": 2.0, "day": datetime.date(2024, 1, 2)}])
         assert dest.read(context) == [{"id": 1, "cost": 2.0, "day": datetime.date(2024, 1, 2)}]
@@ -186,7 +221,7 @@ class TestRead:
         ]
 
     def test_missing_object_raises_with_uri(self):
-        with pytest.raises(DataNotFoundError, match=r"'fake://bucket/plain_asset/data\.parquet' does not exist"):
+        with pytest.raises(DataNotFoundError, match=r"'fake://bucket/plain_asset/data\.jsonl' does not exist"):
             FakeBucket().read(_ctx(plain_asset()))
 
 

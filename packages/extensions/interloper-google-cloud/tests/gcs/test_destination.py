@@ -112,3 +112,15 @@ class TestHooks:
     def test_object_uri(self):
         dest, _ = _make_destination()
         assert dest.object_uri("a/data.parquet") == "gs://test-bucket/a/data.parquet"
+
+
+class TestFormat:
+    """GCS writes Parquet unless told otherwise, and offers every installed format."""
+
+    def test_defaults_to_parquet(self):
+        destination, _ = _make_destination()
+        assert destination.format == "parquet"
+
+    def test_form_offers_every_installed_format(self):
+        options = GCSDestination.config_schema()["properties"]["format"]["x-options"]
+        assert {option["value"] for option in options} >= {"parquet", "jsonl", "csv"}

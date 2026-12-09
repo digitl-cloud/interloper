@@ -164,8 +164,9 @@ nothing else, in four hooks that all take an object name relative to the bucket 
 | `list_objects(prefix)` | `partition_row_counts`; yields a `StoredObject(name, metadata)` per object under the prefix |
 | `object_uri(name)` | messages; the backend's URI for the object, such as `gs://bucket/name` |
 
-The base declares two fields, `format` (`parquet`, the default, `jsonl` or `csv`) and `prefix`
-(a path prefix inside the bucket), and lays objects out hive style, one per partition:
+The base declares two fields, `format` (one of the installed file formats, `jsonl` by default)
+and `prefix` (a path prefix inside the bucket), and lays objects out hive style, one per
+partition:
 
 ```
 {prefix}/{dataset}/{table}/data.{ext}
@@ -185,10 +186,14 @@ Behaviour the base class owns:
 - **File shapes follow the schema**: a Parquet file's columns are built from the effective
   schema's field specs, so every partition has the same shape even when a column is all null.
 
-The formats live in `interloper.destination.formats` (`FileFormat`, `ParquetFormat`,
-`JSONLFormat`, `CSVFormat`). Parquet needs `pyarrow`, which core does not depend on: it is
-imported on first use and a missing install raises `ImportError` naming it. The packages that
-ship an object-store backend depend on it themselves.
+A file format is a `FileFormat` subclass (`interloper.destination.formats`) that sets `key`,
+`label` (its name in the form), `extension` and `content_type`, declared under the `formats`
+section of an extension manifest, so the `format` field offers whatever formats the installed
+packages declare; one that leaves any of the four unset is skipped and reported by
+`interloper extension check`. Core declares `jsonl` and `csv`; `interloper-arrow` declares
+`parquet` (`interloper_arrow.formats.ParquetFormat`, through pyarrow). GCS and S3 depend on
+`interloper-arrow` and default to Parquet. A destination stored with a format no installed
+package declares fails its reads and writes with a `ConfigError` naming the installed ones.
 
 ### Database destinations
 

@@ -7,10 +7,12 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 
+from pydantic import ConfigDict
+
 from interloper.destination.base import Destination
 from interloper.destination.context import IOContext
 from interloper.destination.formats import FORMATS, FileFormat
-from interloper.errors import DataNotFoundError
+from interloper.errors import ConfigError, DataNotFoundError
 from interloper.partitioning.base import Partition
 from interloper.representation import TableData
 from interloper.resource.fields import InputField, SelectField
@@ -19,6 +21,22 @@ from interloper.schema import FieldSpec
 # Custom object metadata key carrying the partition's row count, so
 # partition_row_counts introspects from a single listing without downloads.
 _ROW_COUNT_METADATA_KEY = "row_count"
+
+
+def _offer_installed_formats(schema: dict[str, Any]) -> None:
+    """Offer the installed file formats as the ``format`` field's options.
+
+    The options are read when the config schema is built, not when the class
+    is defined, so a format an extension declares appears without core naming
+    it. A model-level hook rather than a callable ``json_schema_extra`` on the
+    field, which code reading a field's extra as a dict would skip.
+
+    Args:
+        schema: The class's JSON schema, edited in place.
+    """
+    schema["properties"]["format"]["x-options"] = [
+        {"label": file_format.label, "value": key} for key, file_format in FORMATS.items()
+    ]
 
 
 @dataclass(frozen=True)
@@ -59,15 +77,9 @@ class ObjectStoreDestination(Destination):
     target at call time.
     """
 
-    format: str = SelectField(
-        default="parquet",
-        description="Output file format",
-        options=[
-            {"label": "Parquet", "value": "parquet"},
-            {"label": "JSONL", "value": "jsonl"},
-            {"label": "CSV", "value": "csv"},
-        ],
-    )
+    model_config = ConfigDict(json_schema_extra=_offer_installed_formats)
+
+    format: str = SelectField(default="jsonl", description="Output file format")
     prefix: str | None = InputField(default=None, description="Path prefix inside the bucket")
 
     # -- Backend hooks ---------------------------------------------------------
@@ -124,8 +136,18 @@ class ObjectStoreDestination(Destination):
 
         Returns:
             The strategy for the configured format.
+
+        Raises:
+            ConfigError: When no installed package declares the configured format.
         """
-        return FORMATS[self.format]
+        file_format = FORMATS.get(self.format)
+        if file_format is None:
+            installed = ", ".join(FORMATS.keys())
+            raise ConfigError(
+                f"Destination '{self.key}' writes format '{self.format}', "
+                f"which no installed package declares (installed: {installed})"
+            )
+        return file_format()
 
     def _asset_prefix(self, context: IOContext) -> str:
         """Return the object-name prefix for an asset (no trailing slash).

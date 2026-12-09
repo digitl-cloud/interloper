@@ -11,7 +11,7 @@ from google.cloud import storage
 from google.cloud.exceptions import NotFound
 from google.oauth2 import service_account
 from interloper.destination import ObjectStoreDestination, StoredObject, destination
-from interloper.resource import FetchField
+from interloper.resource import FetchField, SelectField
 
 from interloper_google_cloud.connection import GoogleCloudConnection
 
@@ -42,6 +42,7 @@ class GCSDestination(ObjectStoreDestination):
         description="Cloud Storage bucket",
         discriminator=True,
     )
+    format: str = SelectField(default="parquet", description="Output file format")
 
     @cached_property
     def client(self) -> storage.Client:

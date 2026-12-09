@@ -8,7 +8,7 @@ from typing import Any
 
 from botocore.exceptions import ClientError
 from interloper.destination import ObjectStoreDestination, StoredObject, destination
-from interloper.resource import FetchField
+from interloper.resource import FetchField, SelectField
 
 from interloper_aws.connection import AWSConnection
 
@@ -40,6 +40,7 @@ class S3Destination(ObjectStoreDestination):
         description="S3 bucket",
         discriminator=True,
     )
+    format: str = SelectField(default="parquet", description="Output file format")
 
     @cached_property
     def client(self) -> Any:

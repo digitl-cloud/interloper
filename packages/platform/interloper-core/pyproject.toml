@@ -27,7 +27,7 @@ otel = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8.0.0", "pytest-cov>=7.0.0", "opentelemetry-sdk>=1.42,<2", "pyarrow>=14"]
+dev = ["pytest>=8.0.0", "pytest-cov>=7.0.0", "opentelemetry-sdk>=1.42,<2"]
 
 [project.entry-points."interloper.extensions"]
 core = "interloper"

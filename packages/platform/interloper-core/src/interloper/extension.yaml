@@ -21,6 +21,9 @@ representations:
 runners:
   async: interloper.runner.async_runner:AsyncRunner
   serial: interloper.runner.serial:SerialRunner
+formats:
+  csv: interloper.destination.formats:CSVFormat
+  jsonl: interloper.destination.formats:JSONLFormat
 oauth_providers:
   - interloper.oauth.providers:AMAZON
   - interloper.oauth.providers:CRITEO
