@@ -2563,7 +2563,7 @@ it:</p>
 </span></code></pre></div>
 <p>In a hand-written manifest the referenced component has to be in the tree or in the collection
 passed in, since there is nothing else to ask. In the platform, the organisation's collection
-answers it. A reference nobody answers raises <code>SpecError</code>.</p>
+answers it: <code>collection=store.collection(org_id)</code>. A reference nobody answers raises <code>SpecError</code>.</p>
 <p><code>DAG.from_spec</code> and <code>DAG.from_spec_file</code> also hand the collection to the DAG they build: its
 automatic relations match the collection after the DAG's own nodes, and a match the document does
 not carry joins the run read-only (see <a href="../dependencies/#how-wiring-works">Dependencies</a>).</p>

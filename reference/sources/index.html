@@ -2913,7 +2913,7 @@ dumps.</p>
 
 <a href="#interloper.Source.internal_fields" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">internal_fields</span> <span class="o">=</span> <span class="nb">frozenset</span><span class="p">(</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="p">{</span><span class="s2">"normalizer"</span><span class="p">,</span> <span class="s2">"enabled"</span><span class="p">,</span> <span class="s2">"assets"</span><span class="p">}</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="p">{</span><span class="s2">"normalizer"</span><span class="p">,</span> <span class="s2">"assets"</span><span class="p">,</span> <span class="s2">"enabled"</span><span class="p">}</span>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span>
 </span></code></pre></div>
 
@@ -4035,12 +4035,9 @@ reader holding the catalog rather than the classes.</p>
     <div class="doc doc-contents ">
 
         <p>Resolve the relations of a source's assets that name one of their siblings.</p>
-<p>The one rule for intra-source wiring, read by a live source from its
-classes and by the platform from the catalog's definitions. Only a
-declared key resolving to this very source and to another of its
-assets is decided here; a key reaching another source, or a wildcard,
-is matched against a pool (<code>Relation.matches</code>). When several declared
-keys name siblings, the last one wins.</p>
+<p>Intra-source wiring as a live source reads it from its classes and the
+platform from the catalog's definitions; each relation decides its own
+(<code>Relation.sibling_key</code>, the rule <code>Relation.matches</code> also applies).</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>

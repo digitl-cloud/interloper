@@ -2540,17 +2540,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#interloper.Relation.fills" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;fills
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#interloper.Relation.from_annotation" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2577,6 +2566,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;other_sources
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#interloper.Relation.sibling_key" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;sibling_key
       </span>
     </span>
   </a>
@@ -4486,6 +4486,8 @@ and whatever the producer adds (a message, an error, a destination key, an attem
     <div class="doc doc-contents ">
 
         <p>Build a component from a loaded init, holding its references back for the document to bind.</p>
+<p>A name the class does not declare is refused first (see
+<code>_refuse_undeclared_names</code>), before its references are held back.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -6481,111 +6483,6 @@ in the environment propagates from the read that needed it.</p>
 <div class="doc doc-object doc-function">
 
 
-<h3 id="interloper.Relation.fills" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">fills</span>
-
-
-<a href="#interloper.Relation.fills" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">fills</span><span class="p">(</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">owner</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a></span><span class="p">,</span> <span class="n">identity</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a></span>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="bool">bool</span></span>
-</span></code></pre></div>
-
-    <div class="doc doc-contents ">
-
-        <p>Whether an asset of this identity fills this relation for an owner asset, siblings aside.</p>
-<p>The half of <code>matches</code> that identities alone decide, which <code>matches</code>
-asks once per distinct identity; siblings and upstream sources are
-its other half.</p>
-
-
-<p><span class="doc-section-title">Parameters:</span></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Name</th>
-          <th>Type</th>
-          <th>Description</th>
-          <th>Default</th>
-        </tr>
-      </thead>
-      <tbody>
-          <tr class="doc-section-item">
-            <td>
-                <code>owner</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The identity of the asset declaring this relation.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>identity</code>
-            </td>
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The candidate asset's identity.</p>
-              </div>
-            </td>
-            <td>
-                <em>required</em>
-            </td>
-          </tr>
-      </tbody>
-    </table>
-
-
-    <p><span class="doc-section-title">Returns:</span></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Type</th>
-          <th>Description</th>
-        </tr>
-      </thead>
-      <tbody>
-          <tr class="doc-section-item">
-            <td>
-                  <code><span title="bool">bool</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>True when the relation declares a key and <code>accepts</code> takes the</p>
-              </div>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                  <code><span title="bool">bool</span></code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>identity as an asset.</p>
-              </div>
-            </td>
-          </tr>
-      </tbody>
-    </table>
-
-
-    </div>
-
-</div>
-
-<div class="doc doc-object doc-function">
-
-
 <h3 id="interloper.Relation.from_annotation" class="doc doc-heading">
 <code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">from_annotation</span>
 
@@ -6719,18 +6616,25 @@ normally the declaring class's module globals.</p>
     <div class="doc doc-contents ">
 
         <p>The members of a collection this relation reads for an owner asset, the one automatic rule.</p>
-<p>A member matches when it is an asset other than the owner that <code>fills</code>
+<p>A member matches when it is an asset other than the owner that <code>_fills</code>
 the relation; a <code>local</code> relation keeps only the owner's siblings (the
 assets sharing its parent), since a bare key names an asset of the
-owner's own source instance. The owner's upstream sources narrow the
-rest: its own <code>UPSTREAM</code> binding, else its parent's, keeps only the
-assets of those sources, and never drops a sibling; with neither
-binding, every other match stands. Enabled or not, members match; how
-many of the matches a relation may hold is the caller's to judge.</p>
+owner's own source instance. A relation wired to a sibling
+(<code>sibling_key</code>, over the siblings this instance holds that fill the
+relation) reads that sibling alone. <code>Source</code> wires from its class's
+declared assets instead, so the two agree whenever the sibling the
+class wires to is held; under a child selection leaving it out, only
+this rule wires. The owner's upstream sources narrow the rest: its own
+<code>UPSTREAM</code> binding, else its parent's, keeps only the assets of those
+sources, and never drops a sibling; with neither binding, every other
+match stands. Enabled or not, members match; how many of the matches a
+relation may hold is the caller's to judge.</p>
 <p>Members are read as they are, refs included, so matching builds
-nothing, and <code>fills</code> runs once per distinct identity of the
-collection's assets (see <code>Collection.assets_by_identity</code>); the members
-kept are then put back in collection order.</p>
+nothing. The collection's assets are first kept by key: only an
+identity whose key one of the declared keys names can fill the
+relation, and <code>_fills</code> is asked once for each such distinct identity
+(see <code>Collection.assets_by_identity</code>); the members kept are then put
+back in collection order.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -6903,6 +6807,107 @@ asset class before its source collects it) or there is none.</p>
             <td>
               <div class="doc-md-description">
                 <p>relation whose keys are all local, or that declares none.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="interloper.Relation.sibling_key" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">sibling_key</span>
+
+
+<a href="#interloper.Relation.sibling_key" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">sibling_key</span><span class="p">(</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">owner</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a></span><span class="p">,</span> <span class="n">siblings</span><span class="p">:</span> <span class="n"><span title="collections.abc.Container">Container</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">]</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span>
+</span></code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The key of the sibling this relation is wired to inside its owner's source, the one rule for that wiring.</p>
+<p>A declared key wires the relation when it resolves to the owner's own
+source and to another of its assets; when several do, the last one
+wins. A key reaching another source, or a wildcard, wires nothing: a
+pool decides what fills it (<code>matches</code>). A component with no source
+has nothing to be wired to.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>owner</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="&lt;code class=&quot;doc-symbol doc-symbol-heading doc-symbol-class&quot;&gt;&lt;/code&gt;            &lt;span class=&quot;doc doc-object-name doc-class-name&quot;&gt;ComponentIdentity&lt;/span&gt; (&lt;code&gt;interloper.component.relation.ComponentIdentity&lt;/code&gt;)" href="./#interloper.ComponentIdentity">ComponentIdentity</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The identity of the asset declaring this relation.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>siblings</code>
+            </td>
+            <td>
+                  <code><span title="collections.abc.Container">Container</span>[<span title="str">str</span>]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The keys of the owner's siblings to wire among: every
+asset of its source (<code>SourceDefinition.siblings_among</code>), or
+only the siblings that fill the relation, as <code>matches</code> passes
+them, which wires the same, since a wired sibling fills it. The
+owner's own key among them is never wired to.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><span title="str">str</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The sibling's key, <code>None</code> when the relation is wired to none.</p>
               </div>
             </td>
           </tr>
@@ -7419,7 +7424,7 @@ deprecated whatever its source.</p>
 
 
 <a href="#interloper.component.base.KINDS" class="headerlink" title="Permanent link">&para;</a></h2>
-<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">KINDS</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">registry</span><span class="o">.</span><span class="n">base</span><span class="o">.</span><span class="n">Registry</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x7da8bde25a90</span><span class="o">&gt;</span>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">KINDS</span> <span class="o">=</span> <span class="o">&lt;</span><span class="n">interloper</span><span class="o">.</span><span class="n">registry</span><span class="o">.</span><span class="n">base</span><span class="o">.</span><span class="n">Registry</span> <span class="nb">object</span> <span class="n">at</span> <span class="mh">0x73f5ac0d1a90</span><span class="o">&gt;</span>
 </span></code></pre></div>
 
     <div class="doc doc-contents first">
