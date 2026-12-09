@@ -7,13 +7,20 @@ Authentication and the protected-resource metadata are covered in
 from __future__ import annotations
 
 from importlib.metadata import version
+from typing import Any
 
 import httpx2
+import interloper as il
 import pytest
 from interloper.settings import ServerSettings
-from mcp import Client
-from mcp.types import Icon
+from interloper_db import Store
+from interloper_db.settings import EncryptionSettings
+from mcp import Client, MCPError
+from mcp.client import ClientRequestContext
+from mcp.server.mcpserver import MCPServer
+from mcp.types import ElicitRequestParams, ElicitResult, Icon, InputRequiredResult
 
+from interloper_mcp.context import init_context, set_static_user
 from interloper_mcp.server import create_mcp_server, http_options
 from interloper_mcp.settings import McpSettings
 
@@ -72,3 +79,66 @@ class TestBoundary:
 
     async def test_with_login_on_no_boundary_is_drawn(self) -> None:
         assert await _initialize(None, "http://rebound.attacker.example:3001") == 200
+
+
+SETUP = {"connection_key": "setup_connection"}
+
+
+async def _decline(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+    return ElicitResult(action="decline")
+
+
+def _setup_server(store: Store, catalog: il.Catalog, seeded: dict) -> MCPServer:
+    init_context(store, catalog)
+    set_static_user(store.profiles.get(seeded["profile"].id))
+    return create_mcp_server("https://app.example.com")
+
+
+async def _first_round(server: MCPServer) -> str:
+    async with _client(server) as client:
+        first = await client.session.call_tool("request_connection_setup", SETUP, allow_input_required=True)
+    assert isinstance(first, InputRequiredResult) and first.request_state
+    return first.request_state
+
+
+def _client(server: MCPServer) -> Client:
+    return Client(server, mode="2026-07-28", elicitation_callback=_decline)
+
+
+async def _retry(client: Client, request_state: str) -> Any:
+    return await client.session.call_tool(
+        "request_connection_setup",
+        SETUP,
+        input_responses={"setup": ElicitResult(action="accept")},
+        request_state=request_state,
+        allow_input_required=True,
+    )
+
+
+async def test_a_tampered_request_state_is_refused(
+    store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str
+):
+    server = _setup_server(store, setup_catalog, seeded)
+    state = await _first_round(server)
+    middle = len(state) // 2
+    tampered = state[:middle] + ("B" if state[middle] == "A" else "A") + state[middle + 1 :]
+
+    async with _client(server) as client:
+        with pytest.raises(MCPError, match="requestState"):
+            await _retry(client, tampered)
+
+
+async def test_request_state_opens_on_another_replica(
+    store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setenv("INTERLOPER_ENCRYPTION_KEY", "replica-shared-key")
+    EncryptionSettings.clear_active()
+    try:
+        state = await _first_round(_setup_server(store, setup_catalog, seeded))
+        async with _client(_setup_server(store, setup_catalog, seeded)) as client:
+            retried = await _retry(client, state)
+    finally:
+        EncryptionSettings.clear_active()
+
+    assert not isinstance(retried, InputRequiredResult) and not retried.is_error
+    assert (retried.structured_content or {})["result"]["created"] is False

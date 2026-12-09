@@ -11,13 +11,19 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import parse_qs, urlparse
+from uuid import UUID
 
 import interloper as il
+import pytest
 from interloper_db.store import Store
 from interloper_toolkit import TOOLS as TOOLKIT_TOOLS
 from mcp import Client
+from mcp.client import ClientRequestContext
+from mcp.client.client import ConnectMode
+from mcp.client.session import ElicitationFnT
 from mcp.server.mcpserver import MCPServer
-from mcp.types import CallToolResult, TextContent
+from mcp.types import CallToolResult, ElicitRequestParams, ElicitRequestURLParams, ElicitResult, TextContent
 
 from interloper_mcp.context import init_context, set_static_user
 from interloper_mcp.server import create_mcp_server
@@ -176,3 +182,129 @@ async def test_list_organisations_lists_memberships_with_roles(store: Store, cat
         "status": "success",
         "organisations": [{"id": str(seeded["org"].id), "key": "acme", "name": "Acme", "role": "viewer"}],
     }
+
+
+SETUP = {"connection_key": "setup_connection"}
+
+
+async def _set_up(server: MCPServer, elicit: ElicitationFnT | None = None, mode: ConnectMode = "2026-07-28") -> dict:
+    async with Client(server, mode=mode, elicitation_callback=elicit) as client:
+        return _result_dict(await client.call_tool("request_connection_setup", SETUP))
+
+
+def _asked_id(params: ElicitRequestParams) -> UUID:
+    assert isinstance(params, ElicitRequestURLParams) and params.mode == "url"
+    return UUID(parse_qs(urlparse(params.url).query)["id"][0])
+
+
+def _link_id(result: dict) -> str:
+    return parse_qs(urlparse(result["setup_url"]).query)["id"][0]
+
+
+async def test_setup_elicits_the_form_and_reports_the_created_connection(
+    store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str
+):
+    asked: list[UUID] = []
+
+    async def create_then_accept(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        asked.append(_asked_id(params))
+        store.components.create(seeded["org"].id, kind="connection", key="setup_connection", component_id=asked[0])
+        return ElicitResult(action="accept")
+
+    result = await _set_up(_server(store, setup_catalog, seeded), create_then_accept)
+
+    assert result["created"] is True
+    assert result["connection_id"] == str(asked[0])
+
+
+async def test_retry_reports_a_connection_not_yet_created(
+    store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str
+):
+    async def accept(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        _asked_id(params)
+        return ElicitResult(action="accept")
+
+    result = await _set_up(_server(store, setup_catalog, seeded), accept)
+
+    assert result["created"] is False
+    assert "check_connection" in result["message"]
+
+
+async def test_retry_after_decline_says_not_to_ask_in_the_chat(
+    store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str
+):
+    async def decline(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        _asked_id(params)
+        return ElicitResult(action="decline")
+
+    result = await _set_up(_server(store, setup_catalog, seeded), decline)
+
+    assert result["created"] is False
+    assert "Never ask" in result["message"]
+
+
+async def test_retry_trusts_the_connection_over_the_action(
+    store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str
+):
+    # Claude Code answers a completed form with cancel: the row decides.
+    async def create_then_cancel(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        store.components.create(
+            seeded["org"].id, kind="connection", key="setup_connection", component_id=_asked_id(params)
+        )
+        return ElicitResult(action="cancel")
+
+    result = await _set_up(_server(store, setup_catalog, seeded), create_then_cancel)
+
+    assert result["created"] is True
+
+
+async def test_retry_ignores_a_component_that_is_not_this_connection(
+    store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str
+):
+    async def create_another_then_accept(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        store.components.create(
+            seeded["org"].id, kind="connection", key="other_connection", component_id=_asked_id(params)
+        )
+        return ElicitResult(action="accept")
+
+    result = await _set_up(_server(store, setup_catalog, seeded), create_another_then_accept)
+
+    assert result["created"] is False
+
+
+async def test_a_client_without_url_elicitation_gets_the_link(
+    store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str
+):
+    result = await _set_up(_server(store, setup_catalog, seeded))
+
+    assert result["created"] is None
+    assert _link_id(result) == result["connection_id"]
+
+
+async def test_a_legacy_client_gets_the_link(store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str):
+    asked: list[ElicitRequestParams] = []
+
+    async def record(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        asked.append(params)
+        return ElicitResult(action="decline")
+
+    result = await _set_up(_server(store, setup_catalog, seeded), record, mode="legacy")
+
+    assert asked == []
+    assert _link_id(result) == result["connection_id"]
+
+
+@pytest.mark.parametrize("external_url", [""], indirect=True)
+async def test_setup_without_a_public_url_never_elicits(
+    store: Store, setup_catalog: il.Catalog, seeded: dict, external_url: str
+):
+    asked: list[ElicitRequestParams] = []
+
+    async def record(context: ClientRequestContext, params: ElicitRequestParams) -> ElicitResult:
+        asked.append(params)
+        return ElicitResult(action="decline")
+
+    result = await _set_up(_server(store, setup_catalog, seeded), record)
+
+    assert asked == []
+    assert result["setup_url"] is None
