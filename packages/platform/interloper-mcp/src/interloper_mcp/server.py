@@ -10,10 +10,12 @@ from typing import TYPE_CHECKING, Any
 from interloper_db import Audience, Store
 from interloper_db.settings import EncryptionSettings
 from mcp.server.auth.settings import AuthSettings as McpAuthSettings
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
 from mcp.server.request_state import RequestStateSecurity
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import Icon
+from mcp.types import CallToolResult, Icon, InputRequiredResult
+from pydantic import ValidationError
 
 from interloper_mcp.auth import PatVerifier
 from interloper_mcp.settings import McpSettings
@@ -35,12 +37,52 @@ INSTRUCTIONS = (
     "analytics (job health, run statistics, coverage, error breakdowns), and, for "
     "users holding the editor role, the writes: editing components, creating "
     "sources and jobs, toggling, triggering, retrying and canceling runs and "
-    "backfills. Connections are set up in the app; request_connection_setup "
-    "hands the user the link. Recap a write and get the user's explicit "
+    "backfills. To get a connection's credentials from the user, call "
+    "request_connection_setup, which opens the app's secure form; "
+    "create_connections takes credentials already in the conversation, such as "
+    "several read from a secret store. Recap a write and get the user's explicit "
     "confirmation before calling it. Every tool acts in one organisation, "
     "named by its `organisation` argument (an id from list_organisations), "
     "which may be left out when the user belongs to exactly one."
 )
+
+
+class InterloperServer(MCPServer):
+    """The SDK's server, whose refusal of a tool's arguments names what is wrong but never the values given.
+
+    Those values may be credentials (``create_connections`` takes them), and
+    the SDK's own refusal quotes them.
+    """
+
+    async def call_tool(
+        self, name: str, arguments: dict[str, Any], context: Context | None = None
+    ) -> CallToolResult | InputRequiredResult:
+        """Call a tool by name with arguments.
+
+        Args:
+            name: The tool's name.
+            arguments: The arguments the client sent.
+            context: The request's context, ``None`` outside of one.
+
+        Returns:
+            The tool's result, or the input it still needs.
+
+        Raises:
+            ToolError: As the SDK raises it, except that a refusal of the
+                arguments names each field and what is wrong with it, without
+                the value.
+        """
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as error:
+            invalid = error.__cause__
+            if isinstance(error, UnexpectedToolError) or not isinstance(invalid, ValidationError):
+                raise
+            problems = "; ".join(
+                f"{'.'.join(str(part) for part in problem['loc'])}: {problem['msg']}"
+                for problem in invalid.errors(include_url=False, include_input=False)
+            )
+            raise ToolError(f"Error executing tool {name}: {problems}") from invalid
 
 
 def http_options(settings: McpSettings, *, boundary: ServerSettings | None = None) -> dict[str, Any]:
@@ -124,7 +166,7 @@ def create_mcp_server(public_url: str, store: Store | None = None) -> MCPServer:
             ),
         }
 
-    mcp = MCPServer(
+    mcp = InterloperServer(
         SERVER_NAME,
         title=SERVER_TITLE,
         instructions=INSTRUCTIONS,

@@ -2,9 +2,8 @@
 
 The properties under test: every tool carries the annotations a client keys
 on and takes the organisation it acts in, the writes are gated on the
-caller's role there, credentials never travel as tool arguments, tool calls
-return the toolkit's structured results, and everything is scoped to the
-named organisation.
+caller's role there, tool calls return the toolkit's structured results,
+and everything is scoped to the named organisation.
 """
 
 from __future__ import annotations
@@ -47,6 +46,7 @@ def _server(store: Store, catalog: il.Catalog, seeded: dict, role: str = "editor
 
 
 WRITES = {
+    "create_connections",
     "update_component",
     "delete_component",
     "bind_relation",
@@ -64,16 +64,15 @@ WRITES = {
 }
 
 
-async def test_every_tool_is_titled_annotated_and_credentials_never_travel_as_arguments(
-    store: Store, catalog: il.Catalog, seeded: dict
-):
+async def test_every_tool_is_titled_and_annotated(store: Store, catalog: il.Catalog, seeded: dict):
     async with Client(_server(store, catalog, seeded)) as client:
         tools = (await client.list_tools()).tools
 
     by_name = {t.name: t for t in tools}
-    shared = {t.name for t in TOOLKIT_TOOLS if not t.carries_secrets}
+    shared = {t.name for t in TOOLKIT_TOOLS}
     assert set(by_name) == shared | {"request_connection_setup", "list_organisations"}
-    assert "create_connections" not in by_name
+    create = by_name["create_connections"].annotations
+    assert create is not None and create.read_only_hint is False and create.idempotent_hint is False
     assert set(by_name) >= WRITES
     assert all(t.annotations is not None for t in tools)
     assert all(t.title for t in tools)

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from collections.abc import Callable, Iterator
-from typing import cast
+from typing import Any, cast
 from urllib.parse import parse_qs, urlparse
 from uuid import UUID, uuid4
 
@@ -12,6 +12,7 @@ import pytest
 from interloper.settings import ServerSettings
 from interloper_db.models import Component
 from interloper_db.store import ComponentQuery, RelationQuery, Store
+from sqlalchemy.exc import StatementError
 
 from interloper_toolkit import ToolkitContext, collection
 from interloper_toolkit.models import (
@@ -369,6 +370,22 @@ class TestConnections:
         assert result.failed == []
         assert store.components.list(ctx.org_id, ComponentQuery(kind=["connection"])).total == 2
         assert collection.create_connections(ctx, "demo_connection", []).status == "error"
+
+    def test_a_failed_create_never_echoes_its_values(
+        self, ctx: ToolkitContext, store: Store, monkeypatch: pytest.MonkeyPatch
+    ):
+        def fail(*_args: Any, **kwargs: Any) -> Component:
+            raise StatementError("insert failed", "INSERT INTO components", {"data": kwargs["config"]}, None)
+
+        monkeypatch.setattr(store.components, "create", fail)
+        with_token = dataclasses.replace(ctx, catalog={**ctx.catalog, "token_connection": {"kind": "connection"}})
+
+        result = collection.create_connections(
+            with_token, "token_connection", [{"name": "A", "config": {"token": "sentinel-9f2c"}}]
+        )
+
+        assert result.status == "error"
+        assert "sentinel-9f2c" not in result.model_dump_json()
 
     def test_create_connections_is_gated(self, ctx: ToolkitContext, store: Store):
         viewer = dataclasses.replace(ctx, role="viewer")

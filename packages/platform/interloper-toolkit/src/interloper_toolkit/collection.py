@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 from interloper.component import KINDS
 from interloper.connection import Connection
-from interloper.errors import CatalogKeyError, ConfigError
+from interloper.errors import CatalogKeyError, ConfigError, InterloperError
 from interloper.oauth import OAuthAppCredentials
 from interloper.settings import ServerSettings
 from interloper_db import ComponentLoadError, ComponentQuery, InUseError, NotFoundError
@@ -392,15 +392,14 @@ def request_connection_setup(
 def create_connections(
     ctx: ToolkitContext, connection_key: str, instances: list[dict[str, Any]]
 ) -> ConnectionsCreated | ToolError:
-    """Create connections directly from credential values the user already gave.
+    """Create connections from credential values already in the conversation.
 
-    REACT-ONLY. The secure form (request_connection_setup) is the only path
-    you ever propose or ask for — never invite the user to paste credentials.
-    Use this solely when the user has *already* put the credential values in
-    the conversation unprompted: they are in context regardless, so create
-    what they asked for instead of dead-ending on a form. Recap and get
-    explicit confirmation first, and never repeat a credential value back —
-    not in the recap, not in your reply (identity and location only).
+    Use this when the values are already here: the user gave them, or another
+    tool returned them (several read from a secret store, say). To get
+    credentials from the user, call request_connection_setup, which opens the
+    app's secure form; never ask the user to paste them. Recap and get explicit
+    confirmation first, and never repeat a credential value back, not in the
+    recap nor in your reply (identity and location only).
 
     Each config is validated against the connection definition and stored
     encrypted. Instances that fail are reported individually; the rest are
@@ -446,8 +445,11 @@ def create_connections(
             created=created,
             failed=failed,
         )
-    except Exception as e:
+    except InterloperError as e:
         return ToolError(error=str(e))
+    except Exception as e:
+        # A database error's text carries its statement's parameters, the credentials among them.
+        return ToolError(error=f"Creating the connections failed ({type(e).__name__})")
 
 
 async def check_connection(ctx: ToolkitContext, connection_id: str) -> ConnectionCheck | ToolError:

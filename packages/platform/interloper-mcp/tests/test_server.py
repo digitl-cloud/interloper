@@ -18,7 +18,7 @@ from interloper_db.settings import EncryptionSettings
 from mcp import Client, MCPError
 from mcp.client import ClientRequestContext
 from mcp.server.mcpserver import MCPServer
-from mcp.types import ElicitRequestParams, ElicitResult, Icon, InputRequiredResult
+from mcp.types import ElicitRequestParams, ElicitResult, Icon, InputRequiredResult, TextContent
 
 from interloper_mcp.context import init_context, set_static_user
 from interloper_mcp.server import create_mcp_server, http_options
@@ -142,3 +142,17 @@ async def test_request_state_opens_on_another_replica(
 
     assert not isinstance(retried, InputRequiredResult) and not retried.is_error
     assert (retried.structured_content or {})["result"]["created"] is False
+
+
+async def test_rejected_arguments_never_echo_their_values():
+    server = create_mcp_server("https://app.example.com")
+    as_object = {"connection_key": "c", "instances": {"name": "Main", "config": {"token": "sentinel-9f2c"}}}
+    as_string = {"connection_key": "c", "instances": ["sentinel-7d1e"]}
+
+    async with Client(server) as client:
+        results = [await client.call_tool("create_connections", arguments) for arguments in (as_object, as_string)]
+
+    texts = [content.text for result in results for content in result.content if isinstance(content, TextContent)]
+    assert all(result.is_error for result in results)
+    assert all("instances" in text for text in texts)
+    assert not any("sentinel" in text for text in texts)

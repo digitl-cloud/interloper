@@ -19,8 +19,7 @@ and refuse below it, as a structured `ToolError`.
 `Effect` (read, read through a provider, edit, create, launch, cancel). A
 surface derives its behaviour from the effect (MCP annotations, the agent's
 approvals) and `Tool.bind` adapts a function to the way the surface supplies
-the context. A tool that `carries_secrets` in its arguments is left off any
-surface that transports arguments through a third party.
+the context. Every surface registers the whole table.
 
 Modules:
 

@@ -50,9 +50,6 @@ class TestTable:
         assert all(title and title == title.strip() and title[0].isupper() for title in titles)
         assert len(titles) == len(set(titles))
 
-    def test_the_credential_taking_tool_carries_secrets(self):
-        assert {tool.name for tool in TOOLS if tool.carries_secrets} == {"create_connections"}
-
     def test_reads_are_the_tools_without_a_role_gate(self):
         reads = {tool.name for tool in TOOLS if tool.effect in (Effect.READ, Effect.READ_PROVIDER)}
         ungated = {tool.name for tool in TOOLS if not hasattr(tool.fn, "__wrapped__")}
