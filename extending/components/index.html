@@ -2756,14 +2756,15 @@ run keeps it as:</p>
 <tr>
 <td><code>storage</code></td>
 <td><code>check(asset)</code>, <code>write(asset, output, window, metadata)</code></td>
-<td><code>il.Table()</code> (the default: writes to every destination, one observed step each), <code>il.View()</code> (creates the view in the one destination), <code>il.External(table, editable)</code> (a run writes nothing)</td>
+<td><code>il.Table()</code> (the default: writes to every destination, one observed step each; a destination runs a query into the table), <code>il.View()</code> (creates the view in the one destination), <code>il.External(table, editable)</code> (a run writes nothing)</td>
 </tr>
 </tbody>
 </table>
 <p>The decorators are presets of the two, named for the compute, then the storage, <code>asset</code> standing
-for the default table: <code>@il.sql_view</code> is <code>compute=il.Sql()</code> with <code>storage=il.View()</code>, and
-<code>interloper_sql.ibis_view</code> is <code>compute=Ibis()</code> with <code>storage=il.View()</code>. <code>@il.reference</code>, which
-nothing computes, is <code>compute=None</code> with <code>storage=il.External(...)</code>. Another kind is a subclass of
+for the default table: <code>@il.sql_asset</code> and <code>@il.sql_view</code> are <code>compute=il.Sql()</code> with
+<code>storage=il.Table()</code> and <code>storage=il.View()</code>, and <code>interloper_sql.ibis_asset</code> and
+<code>interloper_sql.ibis_view</code> are <code>compute=Ibis()</code> with the same two. <code>@il.reference</code>, which nothing
+computes, is <code>compute=None</code> with <code>storage=il.External(...)</code>. Another kind is a subclass of
 <code>Compute</code> or <code>Storage</code>.</p>
 <p>A relation name is also a constructor keyword and an assignable attribute; assignment goes
 through <code>Relation.__set__</code>, which shares <code>bind</code>'s single write path: the replacement is checked

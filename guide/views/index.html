@@ -848,6 +848,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#query-tables" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Query tables
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2607,6 +2618,17 @@ that defines <code>ibis_view</code>s pulls in no database driver.</p>
 </span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>    <span class="k">return</span> <span class="n">rows</span><span class="o">.</span><span class="n">group_by</span><span class="p">([</span><span class="n">rows</span><span class="o">.</span><span class="n">date</span><span class="p">,</span> <span class="n">rows</span><span class="o">.</span><span class="n">account_id</span><span class="p">])</span><span class="o">.</span><span class="n">aggregate</span><span class="p">(</span><span class="n">total</span><span class="o">=</span><span class="n">rows</span><span class="o">.</span><span class="n">total</span><span class="o">.</span><span class="n">sum</span><span class="p">())</span>
 </span></code></pre></div>
 <p>Every upstream of a <code>ibis_view</code> must declare a schema: that is what types its table.</p>
+<h3 id="query-tables">Query tables<a class="headerlink" href="#query-tables" title="Permanent link">&para;</a></h3>
+<p><code>@il.sql_asset</code> is written like <code>@il.sql_view</code>, and <code>ibis_asset</code> like <code>ibis_view</code>, and both are
+stored as a table: each run runs the query into the asset's table, so a read scans the table
+instead of the query's upstreams. Use one for a query too
+costly to recompute on every read, such as a dimension built from every day of raw history. The
+table is created from the declared schema and keeps its columns and types (on BigQuery its modes and
+descriptions too), whatever the query's own; the query's columns are matched by name. It replaces a
+view of the same name, and a rebuild that fails leaves the previous rows. DuckDB and BigQuery run
+queries; a query asset over any other destination is refused when its graph is built. An
+unpartitioned table is rebuilt whole by every run, each run of a backfill included, so give it a job
+of its own.</p>
 <h2 id="references">References<a class="headerlink" href="#references" title="Permanent link">&para;</a></h2>
 <div class="language-py highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nd">@il</span><span class="o">.</span><span class="n">source</span>
 </span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">class</span><span class="w"> </span><span class="nc">GoogleAnalytics4Export</span><span class="p">(</span><span class="n">il</span><span class="o">.</span><span class="n">Source</span><span class="p">):</span>

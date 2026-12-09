@@ -2796,6 +2796,10 @@ asset resolves to:</p>
 it from the partition, so a backend only renders <code>column = value</code> or
 <code>column &gt;= start AND column &lt; end</code> in its dialect. <code>transaction()</code> is an optional context
 manager around each delete-then-insert, a no-op by default.</p>
+<p>A backend that runs <a href="../views/">queries</a> names its <code>dialect</code> and adds two hooks:
+<code>replace_view(table, dataset, sql)</code>, which <code>create_view</code> calls for a view, and
+<code>insert_query(table, dataset, sql, context)</code>, which <code>write_query</code> calls for a query stored as a
+table, after deleting the window's rows as <code>write</code> does. The query never leaves the database.</p>
 <p>Behaviour the base class owns:</p>
 <ul>
 <li><strong>Replacing</strong>: a partition's rows are deleted before its data is inserted; a window deletes

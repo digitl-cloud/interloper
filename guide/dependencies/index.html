@@ -2669,8 +2669,8 @@ without any of them knowing it exists. Each leg carries its asset, so <code>leg.
 source a row came from.</p>
 <p>A star schema fans in one level below, with a qualified key: <code>FacebookAdsStarSchema</code> declares
 <code>facebook_ads.ads_stats</code> with <code>many=True</code> on its <code>fact_ad_performance</code>, one leg per Facebook Ads
-account. Facebook Ads and Amazon Ads materialize their star schemas as views; the other platforms
-declare the same wiring and materialize nothing yet.</p>
+account. Every platform's star schema publishes its facts as views and its dimensions as tables
+that each star run rebuilds.</p>
 <p>Building a DAG over the sources wires every <code>orders</code> asset held into the <code>orders</code> relation, one
 leg per source:</p>
 <div class="language-py highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="n">shop</span> <span class="o">=</span> <span class="n">Shop</span><span class="p">(</span><span class="o">...</span><span class="p">)</span>              <span class="c1"># declares an orders asset</span>
