@@ -207,6 +207,7 @@ The [documentation](https://docs.interloper.dev) has a page per concept, an exte
 |---------|----------|
 | [`interloper-core`](packages/platform/interloper-core) | The framework |
 | [`interloper-pandas`](packages/extensions/interloper-pandas) | pandas DataFrame representation and normalizer |
+| [`interloper-arrow`](packages/extensions/interloper-arrow) | The Parquet file format for object-store destinations |
 | [`interloper-google-cloud`](packages/extensions/interloper-google-cloud) | Google Cloud connection, BigQuery and GCS destinations |
 | [`interloper-duckdb`](packages/extensions/interloper-duckdb) | DuckDB connection and DuckDB / MotherDuck destination |
 | [`interloper-aws`](packages/extensions/interloper-aws) | AWS connection and S3 destination |

@@ -54,7 +54,7 @@ yours reads after your extension's key (`acme_widgets`), so it can never collide
 A section holds import strings, `module` or `module:attribute`, in one of three shapes:
 
 - a **map** of names to import strings, for a registry that looks entries up by the name you
-  declare (`runners`, `launchers`, `cli`, `settings`);
+  declare (`runners`, `launchers`, `cli`, `settings`, `formats`);
 - a **list** of import strings, for a registry that keys an entry by the object itself
   (`kinds`, `representations`, `oauth_providers`, `components`);
 - a **single** import string, named by the extension's key.
@@ -70,6 +70,7 @@ needs it.
 | `components` | component classes | a class, or a module whose component classes are all declared | `il.Catalog.discover()` |
 | `representations` | a table representation | an instance or class | `TableData.from_data()`, `il.Upstream.rows` |
 | `runners` | a runner | the class | `il.Runner.from_settings()`, `interloper.yaml` `runner.type` |
+| `formats` | an object-store file format | the `FileFormat` class | an object-store destination's `format` |
 | `oauth_providers` | an OAuth provider | an instance or class | `interloper.oauth.PROVIDERS`, `OAuthConfig` |
 | `cli` | an `interloper` command | the `Command` class | the `interloper` CLI |
 | `launchers` | a launcher | the class | the scheduler's queue worker |
@@ -77,8 +78,8 @@ needs it.
 | `routes` | HTTP routes | a FastAPI `APIRouter` | the API, which mounts it under `/api/organisations/{org_id}/ext/<name>` |
 | `ui` | a prebuilt UI | an `interloper_api.UIBundle` | the API, which serves it under `/api/ext/<name>/ui/<digest>/` |
 
-Core declares its own kinds, jobs, hooks, runners, representation, providers, commands and
-settings in its own manifest, the same way.
+Core declares its own kinds, jobs, hooks, runners, representation, file formats, providers,
+commands and settings in its own manifest, the same way.
 
 `interloper extension add source [name]` and `add connection [name]` write a source or a
 connection in `<name>/source.py` or `<name>/connection.py` and list it under `components`.

@@ -1,0 +1,6 @@
+manifest_version: 1
+key: arrow
+name: Arrow
+description: "The Parquet file format for object-store destinations."
+formats:
+  parquet: interloper_arrow.formats:ParquetFormat

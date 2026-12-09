@@ -1,21 +1,14 @@
 """Tests for ``interloper.destination.formats``."""
 
-import builtins
 import datetime
 from decimal import Decimal
 from typing import Any
 
 import pytest
-from pydantic import Field
 
-from interloper.destination.formats import FORMATS, CSVFormat, JSONLFormat, ParquetFormat
-from interloper.schema import Schema
-
-
-class _RowSchema(Schema):
-    id: int | None = Field(..., description="Row id")
-    cost: float | None = Field(...)
-    day: datetime.date | None = Field(...)
+from interloper.destination.formats import FORMATS, CSVFormat, FileFormat, JSONLFormat, _adopt_format
+from interloper.extension import MANIFESTS
+from interloper.schema import FieldSpec
 
 
 class TestJSONLFormat:
@@ -60,76 +53,42 @@ class TestCSVFormat:
         assert CSVFormat().deserialize(b"") == []
 
 
-class TestParquetFormat:
-    """Parquet serialization."""
-
-    def test_round_trip_types_preserved_with_specs(self):
-        rows = [
-            {"id": 1, "cost": 1.5, "day": datetime.date(2024, 1, 1)},
-            {"id": None, "cost": None, "day": None},
-        ]
-        payload = ParquetFormat().serialize(rows, _RowSchema.field_specs())
-        assert ParquetFormat().deserialize(payload) == rows
-
-    def test_round_trip_without_specs_infers(self):
-        rows = [{"id": 1, "name": "a"}]
-        payload = ParquetFormat().serialize(rows, None)
-        assert ParquetFormat().deserialize(payload) == rows
-
-    def test_schema_stable_when_column_all_null(self):
-        """Specs pin column types; an all-null column keeps its declared type."""
-        payload = ParquetFormat().serialize([{"id": None, "cost": None, "day": None}], _RowSchema.field_specs())
-        assert ParquetFormat().deserialize(payload) == [{"id": None, "cost": None, "day": None}]
-
-    def test_untyped_field_stringified(self):
-        class AnySchema(Schema):
-            val: Any = Field(None)
-
-        payload = ParquetFormat().serialize([{"val": 42}], AnySchema.field_specs())
-        assert ParquetFormat().deserialize(payload) == [{"val": "42"}]
-
-    def test_repeated_field(self):
-        class TagsSchema(Schema):
-            tags: list[str]
-
-        rows = [{"tags": ["a", "b"]}]
-        payload = ParquetFormat().serialize(rows, TagsSchema.field_specs())
-        assert ParquetFormat().deserialize(payload) == rows
-
-    def test_empty_with_specs(self):
-        payload = ParquetFormat().serialize([], _RowSchema.field_specs())
-        assert ParquetFormat().deserialize(payload) == []
-
-
 class TestFormatsRegistry:
-    def test_all_formats_registered(self):
-        assert set(FORMATS) == {"parquet", "jsonl", "csv"}
+    """Core declares its text formats in its manifest, each under its own key."""
+
+    def test_core_declares_jsonl_and_csv(self):
+        declared = {entry.name for entry in MANIFESTS.entries("formats") if entry.extension == "core"}
+        assert declared == {"jsonl", "csv"}
+
+    def test_each_core_format_is_declared_under_its_key(self):
+        assert FORMATS["jsonl"] is JSONLFormat
+        assert JSONLFormat.key == "jsonl"
+        assert FORMATS["csv"] is CSVFormat
+        assert CSVFormat.key == "csv"
 
 
-class TestParquetWithoutPyarrow:
-    """Core does not depend on pyarrow; Parquet says what to install."""
+class TestAdoption:
+    """A declared format is adopted only as a FileFormat class setting every class attribute a format sets."""
 
-    @pytest.fixture
-    def no_pyarrow(self, monkeypatch):
-        real_import = builtins.__import__
+    def test_a_complete_format_keeps_its_declared_name(self):
+        assert _adopt_format("jsonl", JSONLFormat) == ("jsonl", JSONLFormat)
 
-        def fake_import(name, *args, **kwargs):
-            if name == "pyarrow" or name.startswith("pyarrow."):
-                raise ImportError(name)
-            return real_import(name, *args, **kwargs)
+    def test_a_format_missing_its_label_is_refused(self):
+        class Unlabelled(FileFormat):
+            """A format that sets everything but its label."""
 
-        monkeypatch.setattr(builtins, "__import__", fake_import)
+            key = extension = "unlabelled"
+            content_type = "text/plain"
 
-    @pytest.mark.usefixtures("no_pyarrow")
-    def test_serialize_names_the_install(self):
-        with pytest.raises(ImportError, match="Parquet needs pyarrow: pip install pyarrow"):
-            ParquetFormat().serialize([{"id": 1}], None)
+            def serialize(self, rows: list[dict[str, Any]], specs: list[FieldSpec] | None) -> bytes:
+                return b""
 
-    @pytest.mark.usefixtures("no_pyarrow")
-    def test_deserialize_names_the_install(self):
-        with pytest.raises(ImportError, match="Parquet needs pyarrow: pip install pyarrow"):
-            ParquetFormat().deserialize(b"")
+            def deserialize(self, payload: bytes) -> list[dict[str, Any]]:
+                return []
 
-    @pytest.mark.usefixtures("no_pyarrow")
-    def test_text_formats_unaffected(self):
-        assert JSONLFormat().deserialize(JSONLFormat().serialize([{"id": 1}], None)) == [{"id": 1}]
+        with pytest.raises(TypeError, match=r"'unlabelled'.*does not set label"):
+            _adopt_format("unlabelled", Unlabelled)
+
+    def test_anything_but_a_format_class_is_refused(self):
+        with pytest.raises(TypeError, match=r"'jsonl'.*not a FileFormat class"):
+            _adopt_format("jsonl", JSONLFormat())

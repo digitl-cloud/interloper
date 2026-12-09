@@ -180,3 +180,14 @@ class TestThroughTheBase:
         dest = _make_destination(FakeS3())
         with pytest.raises(DataNotFoundError, match=r"'s3://test-bucket/plain_asset/data\.parquet' does not exist"):
             dest.read(IOContext(asset=plain_asset()))
+
+
+class TestFormat:
+    """S3 writes Parquet unless told otherwise, and offers every installed format."""
+
+    def test_defaults_to_parquet(self):
+        assert _make_destination(MagicMock()).format == "parquet"
+
+    def test_form_offers_every_installed_format(self):
+        options = S3Destination.config_schema()["properties"]["format"]["x-options"]
+        assert {option["value"] for option in options} >= {"parquet", "jsonl", "csv"}

@@ -1,0 +1,27 @@
+# ###############
+# PROJECT / UV
+# ###############
+[project]
+name = "interloper-arrow"
+version = "0.152.0"
+description = "Interloper Arrow integration: the Parquet file format"
+readme = "README.md"
+authors = [{ name = "Guillaume Onfroy", email = "guillaume@digitlcloud.com" }]
+requires-python = ">=3.11"
+dependencies = ["interloper-core", "pyarrow>=14"]
+
+[project.entry-points."interloper.extensions"]
+arrow = "interloper_arrow"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+interloper-core = { workspace = true }
+
+# ###############
+# RUFF
+# ###############
+[tool.ruff]
+extend = "../../../pyproject.toml"

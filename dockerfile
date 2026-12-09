@@ -99,6 +99,7 @@ COPY packages/platform/interloper-agent/pyproject.toml          packages/platfor
 COPY packages/platform/interloper-mcp/pyproject.toml            packages/platform/interloper-mcp/pyproject.toml
 COPY packages/extensions/interloper-assets/pyproject.toml       packages/extensions/interloper-assets/pyproject.toml
 COPY packages/extensions/interloper-pandas/pyproject.toml       packages/extensions/interloper-pandas/pyproject.toml
+COPY packages/extensions/interloper-arrow/pyproject.toml        packages/extensions/interloper-arrow/pyproject.toml
 COPY packages/extensions/interloper-google-cloud/pyproject.toml packages/extensions/interloper-google-cloud/pyproject.toml
 COPY packages/extensions/interloper-aws/pyproject.toml          packages/extensions/interloper-aws/pyproject.toml
 COPY packages/extensions/interloper-azure/pyproject.toml        packages/extensions/interloper-azure/pyproject.toml
