@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any
 
 from interloper_db import Audience, Store
+from interloper_db.settings import EncryptionSettings
 from mcp.server.auth.settings import AuthSettings as McpAuthSettings
 from mcp.server.mcpserver import MCPServer
+from mcp.server.request_state import RequestStateSecurity
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Icon
 
@@ -20,6 +24,9 @@ if TYPE_CHECKING:
 
 SERVER_NAME = "interloper"
 SERVER_TITLE = "Interloper"
+
+REQUEST_STATE_TTL = 3600
+"""Seconds a tool's request state stays valid: as long as a user may keep the connection form open."""
 
 INSTRUCTIONS = (
     "Access to an interloper deployment: the catalog of available component "
@@ -60,6 +67,22 @@ def http_options(settings: McpSettings, *, boundary: ServerSettings | None = Non
             allowed_origins=[boundary.origin],
         )
     return options
+
+
+def request_state_security() -> RequestStateSecurity:
+    """How the server seals the state a tool's input request carries.
+
+    The key is derived from the encryption key, so every replica opens state
+    another one sealed. Without one, the key is this process's own.
+
+    Returns:
+        The policy, valid for ``REQUEST_STATE_TTL`` seconds.
+    """
+    key = EncryptionSettings.get().key
+    if not key:
+        return RequestStateSecurity.ephemeral(ttl=REQUEST_STATE_TTL)
+    derived = hmac.new(key.encode(), b"interloper/mcp/request-state", hashlib.sha256).digest()
+    return RequestStateSecurity(keys=[derived], ttl=REQUEST_STATE_TTL)
 
 
 def create_mcp_server(public_url: str, store: Store | None = None) -> MCPServer:
@@ -108,6 +131,7 @@ def create_mcp_server(public_url: str, store: Store | None = None) -> MCPServer:
         website_url=public_url,
         icons=[Icon(src=f"{public_url}/icon.svg", mime_type="image/svg+xml", sizes=["any"])],
         version=version("interloper-mcp"),
+        request_state_security=request_state_security(),
         **auth_kwargs,
     )
     register_tools(mcp)

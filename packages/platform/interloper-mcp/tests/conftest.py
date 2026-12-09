@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import interloper as il
 import pytest
+from interloper.settings import ServerSettings
 from interloper_db import engine as engine_module
 from interloper_db.models import (
     Backfill,
@@ -70,9 +71,33 @@ def mcp_db() -> Iterator[Engine]:
         engine_module._engine = None
 
 
+class SetupConnection(il.Connection):
+    """The connection the setup tests ask the user for, keyed ``setup_connection``."""
+
+
 @pytest.fixture
 def catalog() -> il.Catalog:
     return il.Catalog(components={})
+
+
+@pytest.fixture
+def setup_catalog() -> il.Catalog:
+    return il.Catalog().including([SetupConnection])
+
+
+@pytest.fixture
+def external_url(request: pytest.FixtureRequest) -> Iterator[str]:
+    """Activate settings whose public app URL is the parametrised value, ``https://app.example.com`` by default.
+
+    Yields:
+        The URL the settings carry.
+    """
+    url = getattr(request, "param", "https://app.example.com")
+    ServerSettings.activate(ServerSettings(external_url=url))
+    try:
+        yield url
+    finally:
+        ServerSettings.clear_active()
 
 
 @pytest.fixture
