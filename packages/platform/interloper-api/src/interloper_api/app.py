@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 from interloper.catalog import Catalog
 from interloper.errors import ConfigError
 from interloper_db import (
+    ComponentExistsError,
     ComponentLoadError,
     ConflictError,
     DecryptionError,
@@ -136,6 +137,23 @@ async def _in_use(_request: Request, exception: InUseError) -> JSONResponse:
     )
 
 
+async def _component_exists(_request: Request, exception: ComponentExistsError) -> JSONResponse:
+    """Render a create under a taken id as a 409 naming the id.
+
+    Args:
+        _request: The incoming request, unused.
+        exception: The raised :class:`ComponentExistsError`.
+
+    Returns:
+        A 409 response whose ``detail`` carries the message and the taken id
+        as ``component_id``.
+    """
+    return JSONResponse(
+        status_code=409,
+        content={"detail": {"message": str(exception), "component_id": str(exception.component_id)}},
+    )
+
+
 async def _quota_exceeded(_request: Request, exception: QuotaExceededError) -> JSONResponse:
     """Render store-level quota enforcement as a 429 with structured context.
 
@@ -162,6 +180,7 @@ async def _quota_exceeded(_request: Request, exception: QuotaExceededError) -> J
 
 #: Errors whose response carries more than the message.
 _STRUCTURED_ERRORS: dict[type[Exception], Any] = {
+    ComponentExistsError: _component_exists,
     InUseError: _in_use,
     QuotaExceededError: _quota_exceeded,
 }

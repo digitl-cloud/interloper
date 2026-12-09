@@ -38,6 +38,7 @@ const {
     editing: editingResource,
     presetTypeKey,
     presetName,
+    presetId,
     openCreate: handleCreate,
     openCreateWithType: handleCreateFromCatalog,
     openEdit: handleEdit,
@@ -46,9 +47,9 @@ const {
 componentsStore.fetchAll([kind.value])
 watch(kind, () => componentsStore.fetchAll([kind.value]))
 
-// Deep link: `?new` opens the create wizard; `?new=<definition key>&name=<name>`
-// opens it on that type with the name prefilled (the connection setup hand-off
-// an MCP tool returns). `?edit=<id>` opens the edit wizard for that component
+// Deep link: `?new` opens the create wizard; `?new=<definition key>&name=<name>&id=<id>`
+// opens it on that type with the name prefilled, creating under that id (the
+// connection setup hand-off an MCP tool returns). `?edit=<id>` opens the edit wizard for that component
 // (the overview's Reconnect link); an empty `?edit=` opens nothing, and neither
 // does any while the collection is read-only here. The query is consumed so a
 // reload does not reopen it.
@@ -57,8 +58,9 @@ watchEffect(async () => {
     const key = route.query.new
     const edit = route.query.edit
     const name = typeof route.query.name === 'string' ? route.query.name : undefined
+    const id = typeof route.query.id === 'string' && route.query.id ? route.query.id : undefined
     if (key === undefined && edit === undefined) return
-    router.replace({ query: { ...route.query, new: undefined, name: undefined, edit: undefined } })
+    router.replace({ query: { ...route.query, new: undefined, name: undefined, id: undefined, edit: undefined } })
     await componentsStore.fetchServedFrom()
     if (!canEdit.value) return
     if (typeof edit === 'string' && edit) {
@@ -67,7 +69,7 @@ watchEffect(async () => {
             .catch(e => toast.add(errorToast(e, "Couldn't open the connection")))
     }
     else if (edit === undefined) {
-        if (typeof key === 'string' && key) handleCreateFromCatalog(key, name)
+        if (typeof key === 'string' && key) handleCreateFromCatalog(key, name, id)
         else handleCreate()
     }
 })
@@ -295,6 +297,7 @@ const typeKey = useQueryParam('type', null)
                                          :component="editingResource"
                                          :initial-type-key="presetTypeKey"
                                          :initial-name="presetName"
+                                         :component-id="presetId"
                                          :definitions="definitions"
                                          :credentials-label="kind === 'connection' ? 'Credentials' : undefined"
                                          @created="handleSaved"

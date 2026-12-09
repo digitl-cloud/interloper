@@ -15,7 +15,7 @@ from interloper.partitioning import TimeGranularity
 from sqlalchemy import Engine, event
 from sqlmodel import Session, select
 
-from interloper_db import InUseError, NotFoundError, ReadOnlyError
+from interloper_db import ComponentExistsError, InUseError, NotFoundError, ReadOnlyError
 from interloper_db.models import Component, ComponentRelation, table_of
 from interloper_db.settings import QuotaSettings
 from interloper_db.store import ComponentQuery, RelationQuery, Store
@@ -279,6 +279,35 @@ class TestCrud:
         store = Store(catalog=il.Catalog.from_assets([DemoSource]))
         with pytest.raises(ConfigError, match=r"declares no asset\(s\) \['typo'\]"):
             store.components.create(_ORG, kind="source", key="demo_source", children=["a", "typo"])
+
+    def test_create_takes_the_given_id(self, store: Store):
+        given = uuid4()
+
+        row = store.components.create(_ORG, kind="connection", key="conn", name="given", component_id=given)
+
+        assert row.id == given
+
+    def test_create_refuses_a_taken_id(self, store: Store):
+        given = uuid4()
+        store.components.create(_ORG, kind="connection", key="conn", name="first", component_id=given)
+
+        with pytest.raises(ComponentExistsError) as raised:
+            store.components.create(_ORG, kind="connection", key="conn", name="second", component_id=given)
+
+        assert raised.value.component_id == given
+        assert store.components.get(given).name == "first"
+
+    def test_create_refuses_an_id_taken_in_another_organisation(self, store: Store):
+        given = uuid4()
+        store.components.create(_ORG, kind="connection", key="elsewhere_conn", name="Elsewhere", component_id=given)
+
+        with pytest.raises(ComponentExistsError) as raised:
+            store.components.create(uuid4(), kind="connection", key="conn", name="mine", component_id=given)
+
+        assert raised.value.component_id == given
+        assert "Elsewhere" not in str(raised.value)
+        assert "elsewhere_conn" not in str(raised.value)
+        assert str(_ORG) not in str(raised.value)
 
     def test_create_refuses_an_unbound_required_relation(self, store: Store):
         # A class declares what it needs to work; a row saved without it

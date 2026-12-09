@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from interloper.errors import CatalogKeyError, ConfigError, DataNotFoundError
 from interloper_db import (
     Component,
+    ComponentExistsError,
     ComponentLoadError,
     ComponentQuery,
     ComponentReading,
@@ -491,6 +492,23 @@ class TestCreateComponent:
         assert response.json()["key"] == "nightly"
         assert crud_store.created[0]["kind"] == "job"
         assert crud_store.created[0]["config"] == {"cron": "0 2 * * *"}
+
+    def test_passes_the_given_id_to_the_store(self, crud_client: TestClient, crud_store: CrudStore) -> None:
+        given = uuid4()
+
+        response = crud_client.post("/components", json={"kind": "job", "key": "nightly", "id": str(given)})
+
+        assert response.status_code == 201
+        assert crud_store.created[0]["component_id"] == given
+
+    def test_a_taken_id_answers_409_naming_it(self, crud_client: TestClient, crud_store: CrudStore) -> None:
+        given = uuid4()
+        crud_store.error = ComponentExistsError(f"A component with id {given} already exists", given)
+
+        response = crud_client.post("/components", json={"kind": "job", "key": "nightly", "id": str(given)})
+
+        assert response.status_code == 409
+        assert response.json()["detail"]["component_id"] == str(given)
 
     def test_relations_are_flattened_into_store_bindings(self, crud_client: TestClient, crud_store: CrudStore) -> None:
         destination_id = uuid4()

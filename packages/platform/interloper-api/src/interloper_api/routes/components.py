@@ -120,8 +120,11 @@ class ComponentCreateRequest(BaseModel):
     ``children`` applies to source kinds only and names the child asset keys
     to enable (None enables all of them). Every relation name listed in
     ``relations`` is replaced wholesale, so an empty list clears that name.
+    ``id`` creates the component under that id, as the connection setup link
+    does; an id already taken answers 409 naming it.
     """
 
+    id: UUID | None = None
     kind: str
     key: str
     name: str | None = None
@@ -361,6 +364,7 @@ def create_component(
         encrypted=body.encrypted,
         children=body.children,
         relations=_bindings(body.relations),
+        component_id=body.id,
     )
     return ComponentResponse.from_row(row, store, include_config=True)
 

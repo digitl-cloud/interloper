@@ -41,7 +41,7 @@ from sqlalchemy import select as sa_select
 from sqlalchemy.orm import aliased, selectinload
 from sqlmodel import Session, col, select
 
-from interloper_db.errors import InUseError, NotFoundError, ReadOnlyError
+from interloper_db.errors import ComponentExistsError, InUseError, NotFoundError, ReadOnlyError
 from interloper_db.models import Component, ComponentRelation
 from interloper_db.session import commit, save, session_scope
 from interloper_db.store.components.declaration import Declaration
@@ -369,6 +369,7 @@ class ComponentStore:
         encrypted: bool | None = None,
         children: Sequence[str] | None = None,
         relations: Mapping[str, Sequence[UUID]] | None = None,
+        component_id: UUID | None = None,
     ) -> Component:
         """Create a component of any kind.
 
@@ -385,17 +386,25 @@ class ComponentStore:
             children: Source kinds only — which child asset keys to enable
                 (``None`` enables all the catalog class declares).
             relations: ``{name: [to_id, …]}``, replaced per name.
+            component_id: The id to create it under, as a declared collection
+                and a connection setup link give one; ``None`` generates it.
 
         Returns:
             The created component row, eager-loaded.
 
         Raises:
             ConfigError: If ``children`` is passed for a kind that has none.
+            ComponentExistsError: If ``component_id`` is already held, in any
+                organisation.
         """
         self._refuse_served()
         with session_scope(self._engine) as session:
             self._quotas.admit_component(org_id, kind)
+            if component_id is not None and session.get(Component, component_id) is not None:
+                raise ComponentExistsError(f"A component with id {component_id} already exists", component_id)
             db_component = Component(org_id=org_id, kind=kind, key=key, name=name)
+            if component_id is not None:
+                db_component.id = component_id
             db_component.write_config(config, encrypt=self._encrypt, encrypted=encrypted)
             if name is None:
                 db_component.name = self._derived_name(db_component, config)

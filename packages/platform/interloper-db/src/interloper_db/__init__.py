@@ -2,6 +2,7 @@
 
 from interloper_db.engine import get_engine, init_engine
 from interloper_db.errors import (
+    ComponentExistsError,
     ComponentLoadError,
     ConflictError,
     DecryptionError,
@@ -68,6 +69,7 @@ __all__ = [
     "BackfillQuery",
     "BackfillStatus",
     "Component",
+    "ComponentExistsError",
     "ComponentLoadError",
     "ComponentQuery",
     "ComponentReading",

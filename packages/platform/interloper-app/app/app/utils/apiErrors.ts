@@ -16,6 +16,16 @@ export function usedByFromError(e: unknown): UsedByRef[] | null {
     return (err?.status ?? err?.statusCode) === 409 && Array.isArray(usedBy) && usedBy.length ? usedBy : null
 }
 
+/**
+ * The id a create named that another component already holds, from its 409
+ * response (`{detail: {message, component_id}}`), or `null` for any other error.
+ */
+export function takenIdFromError(e: unknown): string | null {
+    const err = e as { status?: number, statusCode?: number, data?: { detail?: { component_id?: string } } }
+    const takenId = err?.data?.detail?.component_id
+    return (err?.status ?? err?.statusCode) === 409 && typeof takenId === 'string' ? takenId : null
+}
+
 /** Human-readable list of referrer names for a toast description. */
 export function usedByNames(refs: UsedByRef[]): string {
     return refs.map(r => r.name ?? r.key).join(', ')
