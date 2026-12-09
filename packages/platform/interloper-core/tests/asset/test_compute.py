@@ -78,10 +78,21 @@ class Reporting(il.Source):
         return f"SELECT date, SUM(total) AS total FROM {order_totals.data.name} GROUP BY date"
 
 
+class EchoCompute(il.Python):
+    """Python compute recording what its ``output`` hook receives."""
+
+    received: ClassVar[list[Any]] = []
+
+    def output(self, asset, result):
+        self.received.append(result)
+        return super().output(asset, result)
+
+
 @pytest.fixture(autouse=True)
 def _reset() -> None:
     RecordingWarehouse.views.clear()
     TrackingWarehouse.tables.clear()
+    EchoCompute.received.clear()
     il.MemoryDestination.clear()
 
 
@@ -216,3 +227,24 @@ class TestValidation:
         rebuilt = il.Component.from_spec(reporting.to_spec())
         assert isinstance(rebuilt, Reporting)
         assert isinstance(rebuilt.order_totals.storage, il.View)
+
+
+class TestOutputHook:
+    def test_a_compute_receives_what_data_returned(self):
+        @il.asset(compute=EchoCompute())
+        def one() -> dict[str, int]:
+            return {"value": 1}
+
+        one().materialize()
+
+        assert EchoCompute.received == [{"value": 1}]
+
+    def test_a_generator_is_consumed_before_the_compute_sees_it(self):
+        @il.asset(compute=EchoCompute())
+        def counted():
+            yield {"value": 1}
+            yield {"value": 2}
+
+        counted().materialize()
+
+        assert EchoCompute.received == [[{"value": 1}, {"value": 2}]]
