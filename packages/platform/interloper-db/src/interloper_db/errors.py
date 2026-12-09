@@ -58,6 +58,27 @@ class InUseError(ConflictError):
         self.referrers = referrers or []
 
 
+class ComponentExistsError(ConflictError):
+    """A component cannot be created under an id another component already holds.
+
+    Raised by the store layer for a create that names its id, as a connection
+    setup link does; the API answers HTTP 409 naming the id, so a caller that
+    opened the same link twice can tell its connection already exists. The
+    message names the id only, never the component holding it, whose
+    organisation may not be the caller's.
+    """
+
+    def __init__(self, message: str, component_id: UUID) -> None:
+        """Initialize with a user-facing message and the id that is taken.
+
+        Args:
+            message: User-facing explanation of the conflict.
+            component_id: The id another component already holds.
+        """
+        super().__init__(message)
+        self.component_id = component_id
+
+
 class ReadOnlyError(ConflictError):
     """The collection is served from files, so the app cannot change it.
 

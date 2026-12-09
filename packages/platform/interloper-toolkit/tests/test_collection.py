@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable, Iterator
 from typing import cast
+from urllib.parse import parse_qs, urlparse
 from uuid import UUID, uuid4
 
 import pytest
@@ -298,8 +299,41 @@ class TestConnections:
         result = collection.request_connection_setup(ctx, "demo_connection", name="Main account")
 
         assert result.status == "success"
-        expected = "https://app.example.com/acme/components/connections?new=demo_connection&name=Main+account"
+        expected = (
+            "https://app.example.com/acme/components/connections"
+            f"?new=demo_connection&name=Main+account&id={result.connection_id}"
+        )
         assert result.setup_url == (expected if external_url else None)
+
+    @pytest.mark.parametrize("external_url", ["https://app.example.com/"], indirect=True)
+    def test_request_connection_setup_preassigns_the_connection_id(
+        self, ctx: ToolkitContext, store: Store, external_url: str
+    ):
+        ctx = dataclasses.replace(ctx, org_id=store.organisations.create("Acme").id)
+
+        result = collection.request_connection_setup(ctx, "demo_connection")
+
+        assert isinstance(result, ConnectionSetup)
+        assert isinstance(result.connection_id, UUID) and result.setup_url is not None
+        assert parse_qs(urlparse(result.setup_url).query)["id"] == [str(result.connection_id)]
+        assert result.created is None
+
+    @pytest.mark.parametrize("external_url", ["https://app.example.com/"], indirect=True)
+    def test_each_setup_gets_its_own_id(self, ctx: ToolkitContext, store: Store, external_url: str):
+        ctx = dataclasses.replace(ctx, org_id=store.organisations.create("Acme").id)
+        first = collection.request_connection_setup(ctx, "demo_connection")
+        second = collection.request_connection_setup(ctx, "demo_connection")
+
+        assert isinstance(first, ConnectionSetup) and isinstance(second, ConnectionSetup)
+        assert first.connection_id != second.connection_id
+
+    @pytest.mark.parametrize("external_url", [""], indirect=True)
+    def test_a_setup_without_a_link_names_no_id(self, ctx: ToolkitContext, external_url: str):
+        result = collection.request_connection_setup(ctx, "demo_connection")
+
+        assert isinstance(result, ConnectionSetup)
+        assert (result.setup_url, result.connection_id) == (None, None)
+        assert "list_components" in result.message
 
     def test_request_connection_setup_presents_the_form_even_when_connections_exist(
         self, ctx: ToolkitContext, store: Store
@@ -319,6 +353,8 @@ class TestConnections:
             "oauth",
             "oauth_available",
             "setup_url",
+            "connection_id",
+            "created",
         }
         assert unknown.status == "error"
         assert unknown.valid_values == ["demo_connection"]

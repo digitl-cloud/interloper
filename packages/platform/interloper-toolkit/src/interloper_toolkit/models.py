@@ -274,7 +274,10 @@ class ConnectionSetup(BaseModel):
     """The hand-off ``request_connection_setup`` makes.
 
     ``setup_url`` opens the app's connection form for this definition, when
-    the deployment knows its public URL.
+    the deployment knows its public URL; the form creates the connection
+    under ``connection_id``, unset with the link. ``created`` says whether
+    that connection existed when a surface last looked, and stays unset until
+    one has.
     """
 
     status: Literal["success"] = "success"
@@ -284,6 +287,8 @@ class ConnectionSetup(BaseModel):
     oauth: bool
     oauth_available: bool
     setup_url: str | None = None
+    connection_id: UUID | None = None
+    created: bool | None = None
 
 
 class ConnectionCheck(CheckResult):

@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 from urllib.parse import urlencode
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from interloper.component import KINDS
 from interloper.connection import Connection
@@ -347,8 +347,11 @@ def request_connection_setup(
     otherwise) sends the credentials directly to the API. Never ask the user
     to share credentials in the chat instead. Give the user ``setup_url`` to
     open it, ask them to say when they are done, then verify with
-    check_connection. A null ``setup_url`` means this deployment has no
-    public app URL: the user sets the connection up in the app themselves.
+    check_connection using the returned ``connection_id``, the id the form
+    creates the connection under. A null ``setup_url`` (and so a null
+    ``connection_id``) means this deployment has no public app URL: the user
+    sets the connection up in the app themselves; find it with
+    list_components, then verify it with check_connection.
 
     The response notes whether the user can sign in with the provider
     (``oauth_available``) or must enter credentials manually; an unknown key
@@ -364,15 +367,22 @@ def request_connection_setup(
         if isinstance(defn, ToolError):
             return defn
         oauth = (defn.get("config_schema") or {}).get("x-oauth")
+        connection_id = uuid4()
+        setup_url = _setup_url(ctx, connection_key, name, connection_id)
         return ConnectionSetup(
             message=(
-                "Give the user the setup link, ask them to say when they are done, then verify with list_components."
+                "Give the user setup_url; when they say they are done, verify with check_connection using "
+                "connection_id."
+                if setup_url
+                else "This deployment has no public app URL: ask the user to set the connection up in the app, "
+                "then find it with list_components and verify it with check_connection."
             ),
             connection_key=connection_key,
             name=name,
             oauth=oauth is not None,
             oauth_available=OAuthAppCredentials.is_configured(oauth["provider"]) if oauth else False,
-            setup_url=_setup_url(ctx, connection_key, name),
+            setup_url=setup_url,
+            connection_id=connection_id if setup_url else None,
         )
     except Exception as e:
         return ToolError(error=str(e))
@@ -472,13 +482,14 @@ async def check_connection(ctx: ToolkitContext, connection_id: str) -> Connectio
         return ToolError(error=str(e))
 
 
-def _setup_url(ctx: ToolkitContext, connection_key: str, name: str | None) -> str | None:
+def _setup_url(ctx: ToolkitContext, connection_key: str, name: str | None, connection_id: UUID) -> str | None:
     """The app's connection form for a definition in the context's organisation, pre-filled with a name.
 
     Args:
         ctx: The call's context, whose organisation's key leads the path.
         connection_key: The connection definition to open the form for.
         name: The display name to prefill, or ``None``.
+        connection_id: The id the form creates the connection under.
 
     Returns:
         The deep link, or ``None`` when the deployment has no public app URL.
@@ -487,5 +498,5 @@ def _setup_url(ctx: ToolkitContext, connection_key: str, name: str | None) -> st
     if not base:
         return None
     organisation_key = ctx.store.organisations.get(ctx.org_id).key
-    query = {"new": connection_key, **({"name": name} if name else {})}
+    query = {"new": connection_key, **({"name": name} if name else {}), "id": str(connection_id)}
     return f"{base}/{organisation_key}/components/connections?{urlencode(query)}"

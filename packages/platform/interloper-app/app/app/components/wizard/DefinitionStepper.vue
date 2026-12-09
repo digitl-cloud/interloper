@@ -66,6 +66,8 @@ const props = withDefaults(defineProps<{
     initialTypeKey?: string
     /** Prefill the name instead of the type's default (create mode, with `initialTypeKey`). */
     initialName?: string
+    /** Create under this id (create mode), as a connection setup link carries one. */
+    componentId?: string
     relationSteps?: RelationStep[]
     extraSteps?: ExtraStep[]
     /** Config fields kept out of the generated form. */
@@ -93,6 +95,7 @@ const props = withDefaults(defineProps<{
     definitions: undefined,
     initialTypeKey: undefined,
     initialName: undefined,
+    componentId: undefined,
     relationSteps: () => [],
     extraSteps: () => [],
     exclude: () => [],
@@ -443,7 +446,12 @@ async function submit() {
             saved = await componentsStore.update(props.component.id, input)
         }
         else {
-            saved = await componentsStore.create({ ...input, kind: props.kind, key: definition.value.key })
+            saved = await componentsStore.create({
+                ...input,
+                kind: props.kind,
+                key: definition.value.key,
+                ...(props.componentId ? { id: props.componentId } : {}),
+            })
         }
         await props.afterSave?.(saved)
 
@@ -452,6 +460,12 @@ async function submit() {
         else emit('created')
     }
     catch (e) {
+        // A setup link opened again after its connection was created: nothing failed.
+        if (props.componentId && takenIdFromError(e) === props.componentId) {
+            toast.add({ title: `This ${props.noun.toLowerCase()} is already set up`, color: 'info' })
+            emit('created')
+            return
+        }
         toast.add(errorToast(e, `Couldn't ${isEditing.value ? 'save' : 'create'} ${props.noun.toLowerCase()}`))
     }
     finally {

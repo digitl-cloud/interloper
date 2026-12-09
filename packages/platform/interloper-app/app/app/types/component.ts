@@ -81,6 +81,8 @@ export interface RelationInput {
 
 /** Create/update payload. Each relations name listed is fully replaced. */
 export interface ComponentInput {
+    /** Create only: the id to create under, as a connection setup link carries one. */
+    id?: string
     kind?: string
     key?: string
     name?: string
