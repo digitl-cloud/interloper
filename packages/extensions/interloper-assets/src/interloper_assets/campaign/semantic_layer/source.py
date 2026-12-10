@@ -25,7 +25,15 @@ class CampaignSemanticLayer(il.Source):
     effect on the next question asked of the data, with nothing to deploy.
     """
 
-    @il.reference(editable=True, schema=MetricDefinitions)
+    # The definitions apply to these facts at question time; a reference never reads its upstream, so the relation
+    # only places the layer after the star schemas in the organisation's lineage.
+    @il.reference(
+        editable=True,
+        schema=MetricDefinitions,
+        relations={
+            "fact_campaign_performance": il.Relation("asset", "*.fact_campaign_performance", many=True, optional=True)
+        },
+    )
     def metric_definitions(self) -> None:
         """The organisation's metric definitions, one per row.
 
