@@ -44,11 +44,11 @@ And the assistant's model. By default it is Gemini on Vertex AI, with no API key
 
 ```sh
 cd dev/live-demo
-uv run python seed.py                 # idempotent; --reset deletes the warehouse first
-uv run interloper dev -f collection.yaml --port 3100 --no-browser
+uv run python seed.py --reset         # the warehouse from scratch, history up to the day before yesterday
+GOOGLE_CLOUD_PROJECT=<project> GOOGLE_CLOUD_LOCATION=global uv run interloper dev -f collection.yaml --port 3100
 ```
 
-Seed while `interloper dev` is stopped: DuckDB admits one process at a time. Open the printed sign-in link
+Seed while `interloper dev` is stopped when you can: DuckDB admits one process at a time. Open the printed sign-in link
 (`http://127.0.0.1:3100/api/dev/sign-in?code=...`); it lands in the organisation `interloper-workspace`, named after
 the uv workspace this folder belongs to. Within a minute the cron job runs the feed and yesterday appears.
 
@@ -61,28 +61,45 @@ collection in a database of its own beside the configured one. The warehouse is 
 
 ## Demo script
 
-1. **A refused question.** Ask the assistant "ROAS for Facebook and Bing together, last 30 days, EUR accounts". The
-   recipe engine refuses it: Bing publishes no `revenue` (it reports conversions, whose meaning is Bing's), so the
-   two platforms' ROAS does not compare. The assistant explains why instead of guessing.
-2. **The semantic layer.** Open Assets, the `Campaign Semantic Layer`, the asset `metric_definitions`, and the table
-   icon next to Edit. Show the two KPIs already defined (`cost_per_order`, `click_to_order_rate`). Add two rows:
-   - kind `mapping`, platform `bing_ads`, source_metric `conversions`, metric `purchases`;
-   - kind `mapping`, platform `bing_ads`, source_metric `conversion_value`, metric `revenue`.
+Start every question in a new conversation (the **+** at the top of the assistant's panel), so each answer is a
+fresh query. Run the whole demo within one clock hour: the feed compresses a day of late data into an hour,
+growing yesterday from half to complete and starting over at the full hour.
 
-   Save and run. The organisation has now said what Bing's conversions mean for it; nothing is deployed.
-3. **Ask again.** The same question is answered, and the widget notes the definition it relies on
-   ("bing_ads: conversion_value counted as revenue").
-4. **The client's KPI.** "Cost per order by platform last 30 days": the organisation's own metric, labelled
-   "Cost per order", computed as total cost over total purchases per platform, Bing's purchases through the mapping,
-   and the widget says so. The rules still hold: Facebook has a CHF account, so the cost per order is split by
-   currency (or narrowed to EUR accounts) rather than adding EUR to CHF, as for any money.
-5. **A refused sum.** "Total spend across all currencies": the recipe engine refuses to add EUR to CHF and the
-   assistant explains why, and offers spend by currency instead.
-6. **Save widgets.** On each widget card, Save to dashboard, the first into a new dashboard ("Demo").
-7. **Live updates.** Open Dashboards, "Demo". Ask for "Yesterday's spend by currency as a KPI" and save it too: every
-   minute the feed restates yesterday, the run's execution succeeds, and the widgets rerun their recipes, so
-   yesterday's spend climbs each minute with no AI involved. The feed compresses a day of late data into an hour:
-   yesterday grows from half to complete through each hour and starts over at the full hour, so run the demo within
-   one hour.
+1. **The setup.** Open Assets and group by source: two Facebook star schemas (DE in EUR, CH in CHF), one Bing star
+   schema, the demo feed, and the Campaign Semantic Layer, which every star schema leads into: the organisation's
+   definitions apply on top of all of its platforms.
+2. **A refused question.** Ask the assistant "ROAS for Facebook and Bing together, last 30 days, EUR accounts". Bing
+   publishes no `revenue` (it reports conversions, whose meaning is Bing's), so the recipe engine will not add the
+   two platforms' ROAS together. The assistant explains why, or shows them side by side with Bing empty, instead of
+   guessing a number.
+3. **The organisation's definitions.** Open the Campaign Semantic Layer, the asset `metric_definitions`, and Edit:
+   the Definitions form opens (Table shows the raw rows).
+   - Under **Our KPIs**, the two KPIs already defined: "Cost per order" (cost / purchases) and "Click-to-order rate"
+     (purchases / clicks). Each card says where it works: **Facebook ads only**, since Bing has no purchases.
+   - Under **Platform mappings**, Add mapping: **On** Bing ads **count** conversions **as** purchases. The dropdowns
+     offer only what the engine accepts: Bing's own metrics, and only targets in the same unit that Bing does not
+     publish. As the row completes, the KPI cards change to **works on all platforms (Bing ads through your
+     mapping)**.
+   - Add a second mapping: On Bing ads count conversion value as revenue. Describe both ("Our Bing conversion goal
+     is an online order").
+   - Save and run. Nothing is deployed: the next question uses the definitions.
 
-Before the next demo, reset: `uv run python seed.py --reset`.
+   Mistakes are caught before saving: a KPI named "CPC" is refused as a built-in metric, an incomplete row blocks
+   Save and run, and a platform with nothing of its own to map says so.
+4. **Ask again (new conversation).** The same question is answered: one ROAS for Facebook and Bing, and the widget
+   names the definitions it relies on ("Per your organisation's definition: bing_ads: conversion_value counted as
+   revenue"). Save to dashboard, New dashboard, "Paid media".
+5. **The client's KPI (new conversation).** "Cost per order by platform and currency, last 30 days": the
+   organisation's own metric, Bing's purchases through the mapping, and the widget says so. Asked without
+   "currency", it is refused for the CHF account rather than adding EUR to CHF. Save it to "Paid media".
+6. **A refused sum (new conversation).** "Total spend across all currencies": refused, with spend by currency
+   offered instead.
+7. **Live updates.** Ask "Yesterday's spend for the EUR accounts as a KPI", save it to "Paid media", and open
+   Dashboards, "Paid media". Every minute the feed restates yesterday, its run succeeds, and every widget reruns its
+   recipe: the KPI and "Updated" change on their own, with no AI involved.
+
+## Back to a clean state
+
+- The warehouse (history, feed rows, metric definitions back to the two KPIs): `uv run python seed.py --reset`.
+- Dashboards: delete each on the Dashboards page. Conversations: delete them from the assistant's conversation list.
+  Both live in the app's own database, which `seed.py` does not touch.
