@@ -1,7 +1,8 @@
 """Dashboards API: an organisation's named sets of widgets, each a chart over a recipe.
 
 Reading needs the viewer role, writing the editor role. A widget's recipe is
-validated when it is added; it is run through ``/recipes/run``.
+validated when it is added; it is run through ``/recipes/run``, a ``lineage``
+widget's through ``/recipes/lineage``, which explains the recipe's one metric.
 """
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ from uuid import UUID
 from fastapi import APIRouter, Response
 from interloper_db.models import Dashboard
 from interloper_toolkit.recipe import Recipe
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_validator, model_validator
 
 from interloper_api.dependencies import EditorDep, StoreDep, ViewerDep
 
@@ -28,7 +29,7 @@ class WidgetResponse(BaseModel):
 
     id: str
     title: str
-    chart: Literal["kpi", "line", "bar", "table"]
+    chart: Literal["kpi", "line", "bar", "table", "lineage"]
     recipe: dict[str, Any]
 
 
@@ -72,7 +73,7 @@ class WidgetRequest(BaseModel):
     """A widget to add: a title, how to draw it, and the recipe it runs."""
 
     title: str
-    chart: Literal["kpi", "line", "bar", "table"]
+    chart: Literal["kpi", "line", "bar", "table", "lineage"]
     recipe: dict[str, Any]
 
     @field_validator("recipe")
@@ -88,6 +89,20 @@ class WidgetRequest(BaseModel):
         """
         Recipe.model_validate(value)
         return value
+
+    @model_validator(mode="after")
+    def _one_metric_to_explain(self) -> WidgetRequest:
+        """Check a lineage widget's recipe names the one metric it explains.
+
+        Returns:
+            The request, unchanged.
+
+        Raises:
+            ValueError: A lineage widget's recipe names no metric or several.
+        """
+        if self.chart == "lineage" and len(self.recipe.get("metrics", [])) != 1:
+            raise ValueError("a lineage widget's recipe names exactly one metric, the one it explains")
+        return self
 
 
 # -- Routes --------------------------------------------------------------------

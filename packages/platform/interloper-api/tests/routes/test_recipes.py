@@ -21,7 +21,7 @@ from interloper_toolkit.models import (
     ToolError,
     VocabularyDescription,
 )
-from interloper_toolkit.recipe import Recipe, RecipeResult
+from interloper_toolkit.recipe import LineageNode, MetricLineage, Recipe, RecipeResult
 from interloper_toolkit.recipe.result import ColumnMeta
 from sqlalchemy import event
 from sqlalchemy.pool import StaticPool
@@ -126,6 +126,67 @@ class TestRunRecipe:
         client, _, _ = client_and_org
 
         assert client.post("/recipes/run", json={"recipe": {"metrics": ["cost"]}}).status_code == 422
+
+
+class TestExplainMetric:
+    def test_a_viewer_gets_the_lineage_scoped_by_the_recipe(
+        self, client_and_org: tuple[TestClient, Store, Any], monkeypatch: pytest.MonkeyPatch
+    ):
+        client, _, org = client_and_org
+        calls: list[tuple[ToolkitContext, str, dict[str, Any]]] = []
+        scope = {
+            "platforms": ["facebook_ads"],
+            "metrics": ["ignored"],
+            "filters": [{"dimension": "currency", "op": "eq", "value": "EUR"}],
+            "date_range": {"relative": "last_30_days"},
+        }
+        leaf = LineageNode(
+            name="facebook_ads", label="facebook_ads", kind="platform", unit="money", value=12.5, provenance="native"
+        )
+        fake = MetricLineage(
+            metric="cost",
+            root=LineageNode(name="cost", label="Cost", kind="metric", unit="money", value=12.5, children=[leaf]),
+            start=date(2026, 11, 1),
+            end=date(2026, 11, 30),
+            platforms=["facebook_ads"],
+            recipe=Recipe.model_validate({**scope, "metrics": ["cost"]}),
+            organisation_definitions=[],
+        )
+
+        def fake_explain(context: ToolkitContext, metric: str, date_range: Any, **scoping: Any) -> MetricLineage:
+            calls.append((context, metric, {"date_range": date_range, **scoping}))
+            return fake
+
+        monkeypatch.setattr(recipes_module, "explain_metric", fake_explain)
+
+        response = client.post("/recipes/lineage", json={"metric": "cost", "recipe": scope})
+
+        assert response.status_code == 200
+        body = response.json()
+        assert (body["status"], body["metric"], body["start"]) == ("success", "cost", "2026-11-01")
+        assert body["root"]["children"][0]["provenance"] == "native"
+        context, metric, scoping = calls[0]
+        assert (context.org_id, context.role, metric) == (org.id, "viewer", "cost")
+        assert scoping["date_range"].relative == "last_30_days"
+        assert scoping["platforms"] == ["facebook_ads"]
+        assert [recipe_filter.value for recipe_filter in scoping["filters"]] == ["EUR"]
+
+    def test_a_tool_error_is_a_422_with_its_text(
+        self, client_and_org: tuple[TestClient, Store, Any], monkeypatch: pytest.MonkeyPatch
+    ):
+        client, _, _ = client_and_org
+        refusal = ToolError(error="cost mixes CHF and EUR; add 'currency' as a dimension")
+        monkeypatch.setattr(recipes_module, "explain_metric", lambda *args, **kwargs: refusal)
+
+        response = client.post("/recipes/lineage", json={"metric": "cost", "recipe": RECIPE})
+
+        assert response.status_code == 422
+        assert response.json() == {"detail": refusal.error}
+
+    def test_an_invalid_body_is_a_422(self, client_and_org: tuple[TestClient, Store, Any]):
+        client, _, _ = client_and_org
+
+        assert client.post("/recipes/lineage", json={"recipe": RECIPE}).status_code == 422
 
 
 class TestDescribeVocabulary:

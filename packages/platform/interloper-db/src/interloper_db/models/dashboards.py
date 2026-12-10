@@ -15,9 +15,10 @@ class Dashboard(SQLModel, table=True):
     """One dashboard of an organisation.
 
     ``widgets`` is a list of ``{id, title, chart, recipe}`` objects: ``chart``
-    is how a client draws the result (``kpi``, ``line``, ``bar`` or ``table``)
-    and ``recipe`` the toolkit recipe it reruns. The list is replaced whole on
-    every change, so the column stays one JSON document.
+    is how a client draws the result (``kpi``, ``line``, ``bar``, ``table``,
+    or ``lineage``: the tree explaining the recipe's one metric) and ``recipe``
+    the toolkit recipe it reruns. The list is replaced whole on every change,
+    so the column stays one JSON document.
     """
 
     __tablename__: ClassVar[str] = "dashboards"

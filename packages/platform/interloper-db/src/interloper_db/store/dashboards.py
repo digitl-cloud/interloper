@@ -117,7 +117,7 @@ class DashboardStore:
             dashboard_id: The dashboard UUID.
             org_id: Organisation the dashboard must belong to.
             title: The widget's title.
-            chart: How the widget is drawn: ``kpi``, ``line``, ``bar`` or ``table``.
+            chart: How the widget is drawn: ``kpi``, ``line``, ``bar``, ``table`` or ``lineage``.
             recipe: The recipe the widget runs, as a JSON object.
 
         Returns:

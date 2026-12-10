@@ -149,6 +149,20 @@ class TestDashboards:
         assert bad_chart.status_code == 422
         assert client.get(f"/dashboards/{dashboard_id}").json()["widgets"] == []
 
+    def test_a_lineage_widget_explains_its_recipes_one_metric(self, store: Store, member: Member):
+        client = _client(store, member)
+        dashboard_id = client.post("/dashboards", json={"name": "D"}).json()["id"]
+        path = f"/dashboards/{dashboard_id}/widgets"
+        two_metrics = {**RECIPE, "metrics": ["cost", "clicks"]}
+
+        refused = client.post(path, json={"title": "t", "chart": "lineage", "recipe": two_metrics})
+        added = client.post(path, json={"title": "How cost is built", "chart": "lineage", "recipe": RECIPE})
+
+        assert refused.status_code == 422
+        assert "exactly one metric" in str(refused.json()["detail"])
+        assert added.status_code == 200
+        assert added.json()["widgets"][0]["chart"] == "lineage"
+
     def test_another_organisation_gets_404(self, store: Store, member: Member):
         dashboard_id = _client(store, member).post("/dashboards", json={"name": "D"}).json()["id"]
         other_org = store.organisations.create(name="Other", creator_id=member.profile.id)
