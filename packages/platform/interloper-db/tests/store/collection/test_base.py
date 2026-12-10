@@ -721,6 +721,30 @@ class TestRefs:
         assert len(refs) == 1
         assert refs[0] is listed
 
+    def test_a_row_is_named_once_and_refs_answer_with_that_ref(
+        self, store: Store, rollup_org: SimpleNamespace, component_db: Engine
+    ):
+        rollup, provider_a = rollup_org.rollup, rollup_org.provider_a
+        collection = store.collection(_ORG)
+
+        with _statements(component_db) as sent:
+            first = collection.ref(rollup)
+            again = collection.ref(rollup)
+            other = collection.ref(provider_a)
+            listed = collection.refs([str(rollup.id)])
+
+        assert sent == []
+        assert again is first
+        assert first == ComponentRef.from_row(rollup, collection)
+        assert other.id == str(provider_a.id)
+        assert listed[0] is first
+
+    def test_a_row_names_itself_as_the_ref_the_collection_already_read(self, store: Store, rollup_org: SimpleNamespace):
+        collection = store.collection(_ORG)
+        read = collection.refs([str(rollup_org.rollup.id)])[0]
+
+        assert collection.ref(rollup_org.rollup) is read
+
     def test_the_store_takes_a_new_collection_every_time(self, store: Store):
         assert store.collection(_ORG) is not store.collection(_ORG)
         assert isinstance(store.collection(_ORG), Collection)

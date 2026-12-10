@@ -10,7 +10,7 @@ from uuid import uuid4
 import pytest
 from interloper_db import RunStatus
 from interloper_db import engine as engine_module
-from interloper_db.models import Backfill, Component, Event, Run
+from interloper_db.models import Backfill, Component, Event, Execution, Run
 from interloper_db.store import ComponentQuery, RunQuery, Store
 from sqlmodel import Session, select
 
@@ -195,6 +195,118 @@ class TestListingTotals:
         assert (backfill_page.count, backfill_page.total) == (1, 2)
 
 
+class TestNestedReferences:
+    def test_list_recent_runs_nests_each_target_with_its_counts(self, ctx: ToolkitContext, store: Store):
+        job = Component(org_id=ctx.org_id, kind="job", key="nightly")
+        job_id = job.id
+        run = Run(id=uuid4(), org_id=ctx.org_id, component_id=job_id, status="running")
+        with Session(engine_module.get_engine()) as session:
+            session.add(job)
+            session.commit()
+            session.add(run)
+            session.commit()
+            session.add_all(
+                [
+                    Execution(
+                        org_id=ctx.org_id, run_id=run.id, component_id=uuid4(), component_key="a", status="success"
+                    ),
+                    Execution(
+                        org_id=ctx.org_id, run_id=run.id, component_id=uuid4(), component_key="b", status="running"
+                    ),
+                ]
+            )
+            session.commit()
+
+        result = scheduling.list_recent_runs(ctx)
+
+        assert result.status == "success"
+        assert result.runs[0].component is not None
+        assert result.runs[0].component.id == str(job_id)
+        assert result.runs[0].execution_counts == {"success": 1, "running": 1}
+
+    def test_list_backfills_carries_partition_progress(self, ctx: ToolkitContext, store: Store):
+        job_id = _job_id(ctx.org_id)
+        backfill = store.backfills.create(
+            ctx.org_id, component_id=job_id, start_key="2026-07-01", end_key="2026-07-03", concurrency=1
+        )
+
+        result = scheduling.list_backfills(ctx)
+
+        assert result.status == "success"
+        assert result.backfills[0].component is not None
+        assert result.backfills[0].component.id == str(job_id)
+        assert result.backfills[0].run_counts == store.backfills.run_counts([backfill.id])[backfill.id]
+
+    def test_list_failures_counts_each_failed_runs_executions(self, ctx: ToolkitContext):
+        run_id = _failed_run_with_many_events(ctx.org_id, early=0)
+        with Session(engine_module.get_engine()) as session:
+            session.add_all(
+                [
+                    Execution(org_id=ctx.org_id, run_id=run_id, component_id=uuid4(), component_key=key, status=status)
+                    for key, status in [("a", "success"), ("b", "failed")]
+                ]
+            )
+            session.commit()
+
+        result = scheduling.list_failures(ctx)
+
+        assert result.status == "success"
+        assert result.failures[0].run.execution_counts == {"success": 1, "failed": 1}
+
+    def test_trigger_backfill_counts_its_queued_runs(self, ctx: ToolkitContext, store: Store):
+        job_id = _job_id(ctx.org_id)
+
+        result = scheduling.trigger_backfill(ctx, str(job_id), "2026-07-01", "2026-07-03")
+
+        assert result.status == "success"
+        assert result.backfill.run_counts == {"queued": 1, "pending": 2}
+
+    def test_backfill_timeline_counts_the_backfills_runs(self, ctx: ToolkitContext, store: Store):
+        backfill = store.backfills.create(
+            ctx.org_id, component_id=_job_id(ctx.org_id), start_key="2026-07-01", end_key="2026-07-02"
+        )
+
+        result = scheduling.backfill_timeline(ctx, str(backfill.id))
+
+        assert result.status == "success"
+        assert result.backfill.run_counts == {"queued": 1, "pending": 1}
+
+    def test_get_run_detail_counts_the_executions_it_carries(self, ctx: ToolkitContext):
+        job = Component(org_id=ctx.org_id, kind="job", key="nightly")
+        run = Run(id=uuid4(), org_id=ctx.org_id, component_id=job.id, status="failed")
+        run_id = run.id
+        with Session(engine_module.get_engine()) as session:
+            session.add(job)
+            session.commit()
+            session.add(run)
+            session.commit()
+            session.add_all(
+                [
+                    Execution(org_id=ctx.org_id, run_id=run_id, component_id=uuid4(), component_key=key, status=status)
+                    for key, status in [("a", "success"), ("b", "failed"), ("c", "failed")]
+                ]
+            )
+            session.commit()
+
+        result = scheduling.get_run_detail(ctx, str(run_id))
+
+        assert result.status == "success"
+        assert result.run.execution_counts == {"success": 1, "failed": 2}
+        assert result.run.component is not None
+        assert result.run.component.key == "nightly"
+
+    def test_a_deleted_target_nests_none(self, ctx: ToolkitContext):
+        run_id = _failed_run_with_many_events(ctx.org_id, early=0)
+
+        detail = scheduling.get_run_detail(ctx, str(run_id))
+        failures = scheduling.list_failures(ctx)
+
+        assert detail.status == "success"
+        assert failures.status == "success"
+        assert detail.run.component is None
+        assert failures.failures[0].run.component is None
+
+
 class TestErrorBreakdown:
     def _seed(self, ctx: ToolkitContext) -> tuple[Any, Any]:
         job = Component(org_id=ctx.org_id, kind="job", key="amazon", name="Amazon SP")
@@ -233,12 +345,29 @@ class TestErrorBreakdown:
         assert result.status == "success"
         assert result.total == 2
         top = result.groups[0]
-        assert (top.job_id, top.job_name, top.asset_key) == (job_id, "Amazon SP", "orders")
+        assert top.job is not None
+        assert (top.job.id, top.job.name, top.asset_key) == (str(job_id), "Amazon SP", "orders")
         assert (top.failed_attempts, top.terminal_failures, top.runs_affected) == (2, 1, 1)
         assert top.cause is not None
         assert top.cause.http_status == 429
         assert top.sample_run_id == run_id
         assert result.scan.truncated is False
+
+    def test_groups_name_their_job_by_reference(self, ctx: ToolkitContext):
+        job_id, _ = self._seed(ctx)
+
+        result = scheduling.error_breakdown(ctx, since="2026-09-01", group_by=["job"])
+
+        assert result.status == "success"
+        group = result.groups[0]
+        assert group.job is not None
+        assert (group.job.id, group.job.kind, group.job.key, group.job.name) == (
+            str(job_id),
+            "job",
+            "amazon",
+            "Amazon SP",
+        )
+        assert group.asset_key is None
 
     def test_grouping_by_job_alone_collapses_assets_and_causes(self, ctx: ToolkitContext):
         self._seed(ctx)
@@ -259,6 +388,29 @@ class TestErrorBreakdown:
         assert result.status == "success"
         assert result.since is None
         assert result.total == 2
+
+    def test_a_group_of_an_assets_run_names_that_asset(self, ctx: ToolkitContext):
+        asset = Component(org_id=ctx.org_id, kind="asset", key="orders", name="Orders")
+        asset_id = asset.id
+        run = Run(
+            id=uuid4(),
+            org_id=ctx.org_id,
+            component_id=asset_id,
+            status="failed",
+            completed_at=datetime.datetime(2026, 9, 29, 4, 0, 5, tzinfo=datetime.UTC),
+        )
+        with Session(engine_module.get_engine()) as session:
+            session.add_all([asset, run])
+            session.commit()
+            session.add(_event(ctx.org_id, run.id, "operation_failed", 1, error="RuntimeError: boom"))
+            session.commit()
+
+        result = scheduling.error_breakdown(ctx, since="2026-09-01", group_by=["job"])
+
+        assert result.status == "success"
+        group = result.groups[0]
+        assert group.job is not None
+        assert (group.job.id, group.job.kind) == (str(asset_id), "asset")
 
     def test_unknown_group_keys_are_refused(self, ctx: ToolkitContext):
         assert scheduling.error_breakdown(ctx, group_by=["asset", "colour"]).status == "error"
@@ -344,6 +496,10 @@ class TestWrites:
         assert run.status == "success"
         assert backfill.status == "success"
         assert run.run.partition_key == "2026-07-01"
+        assert run.run.component is not None
+        assert run.run.component.key == "cron_job"
+        assert backfill.backfill.component is not None
+        assert backfill.backfill.component.id == str(job.id)
         assert (backfill.backfill.partitions, backfill.backfill.concurrency) == (3, 2)
         assert store.runs.list(ctx.org_id, RunQuery(component_id=job.id)).total == 4
 
@@ -375,6 +531,8 @@ class TestWrites:
 
         assert result.status == "success"
         assert (result.run.attempt, result.run.root_run_id, result.run.status) == (2, failed.id, "queued")
+        assert result.run.component is not None
+        assert result.run.component.id == str(job.id)
         assert not_failed.status == "error"
         assert scheduling.retry_run(ctx, str(failed.id), scope="sometimes").status == "error"
 
@@ -386,11 +544,14 @@ class TestWrites:
 
         assert result.status == "success"
         assert result.run.status == "canceled"
+        assert result.run.component is not None
+        assert result.run.component.key == "cron_job"
         assert again.status == "error"
 
     def test_cancels_a_backfills_undispatched_runs(self, ctx: ToolkitContext, store: Store):
+        job_id = _job_id(ctx.org_id)
         backfill = store.backfills.create(
-            ctx.org_id, component_id=_job_id(ctx.org_id), start_key="2026-07-01", end_key="2026-07-03", concurrency=1
+            ctx.org_id, component_id=job_id, start_key="2026-07-01", end_key="2026-07-03", concurrency=1
         )
 
         result = scheduling.cancel_backfill(ctx, str(backfill.id))
@@ -399,6 +560,9 @@ class TestWrites:
         assert result.status == "success"
         assert result.runs_canceled == 3
         assert result.backfill.status == "canceled"
+        assert result.backfill.component is not None
+        assert result.backfill.component.id == str(job_id)
+        assert result.backfill.run_counts == {"canceled": 3}
         assert again.status == "error"
 
     def test_retry_and_cancel_refuse_a_viewer_and_another_org(self, ctx: ToolkitContext, store: Store):

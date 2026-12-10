@@ -41,7 +41,7 @@ from interloper_db.models import (
     UserOrganisation,
     table_of,
 )
-from interloper_db.store import PageQuery, Store
+from interloper_db.store import ComponentRef, PageQuery, Store
 from interloper_db.store.components import ComponentStatus
 from interloper_db.store.insights import ActivityEntry
 from interloper_db.store.insights import base as insights_base
@@ -502,8 +502,8 @@ class TestCoverageByKey:
         coverage = store.insights.coverage_by_key(_ORG, job.id, start_key="2026-07-01", end_key="2026-07-02", now=_T0)
 
         assert coverage.keys == ["2026-07-01", "2026-07-02"]
-        by_key = {asset.asset_key: asset for asset in coverage.assets}
-        assert {key: asset.asset_id for key, asset in by_key.items()} == {
+        by_key = {asset.asset.key: asset for asset in coverage.assets}
+        assert {key: asset.asset.id for key, asset in by_key.items()} == {
             key: str(asset_id) for key, asset_id in assets.items()
         }
         assert (by_key["a"].successful, by_key["a"].failed, by_key["a"].missing) == (
@@ -554,6 +554,29 @@ class TestCoverageByKey:
         assert (_statements(store, by_key), _statements(store, by_day)) == (6, 6)
 
 
+class TestOutcomes:
+    """Each job's run outcomes over a window."""
+
+    def test_outcomes_cost_the_same_statements_for_one_job_as_for_four(self, store: Store) -> None:
+        source = store.components.create(_ORG, kind="source", key="demo_source")
+        outcomes = partial(store.insights.outcomes, _ORG, since=None)
+
+        def add_job() -> Component:
+            job = store.components.create(_ORG, kind="job", key="cron_job", relations={"targets": [source.id]})
+            _run(job.id, status="success")
+            return job
+
+        first = add_job()
+        counts = [_statements(store, outcomes)]
+        for _ in range(3):
+            add_job()
+        counts.append(_statements(store, outcomes))
+
+        assert counts[0] == counts[1]
+        assert len(outcomes()) == 4
+        assert {outcome.job.id for outcome in outcomes() if outcome.job} >= {str(first.id)}
+
+
 class TestHealth:
     """Each job's state and next firing."""
 
@@ -584,7 +607,21 @@ class TestHealth:
             self._source(store, index)
         counts.append(_statements(store, health))
 
-        assert counts == [11, 11]
+        assert counts == [10, 10]
+
+    def test_a_job_is_named_from_its_detached_row_in_no_statement(self, store: Store) -> None:
+        source = store.components.create(_ORG, kind="source", key="demo_source")
+        job = store.components.create(
+            _ORG, kind="job", key="cron_job", name="Nightly", relations={"targets": [source.id]}
+        )
+        rows = store.insights._rows(_ORG, kinds=["job"])
+
+        collection = store.collection(_ORG)
+        sent = _statements(store, lambda: [ComponentRef.from_row(row, collection) for row in rows])
+        [health] = store.insights.health(_ORG, now=_T0).jobs
+
+        assert sent == 0
+        assert (health.job.id, health.job.name) == (str(job.id), "Nightly")
 
     def test_an_unreadable_connection_is_drift_and_needs_attention(self, store: Store) -> None:
         catalog = il.Catalog.from_assets([TokenConnection])
@@ -604,7 +641,7 @@ class TestHealth:
         assert (item.kind, item.status, item.component.id if item.component else None) == (
             "drift",
             ComponentStatus.UNREADABLE,
-            row.id,
+            str(row.id),
         )
         assert {inventory.kind: inventory.attention for inventory in health.inventory}["connection"] == 1
         assert "drift" not in {entry.kind for entry in written.insights.health(_ORG, now=_T0).attention}

@@ -105,16 +105,17 @@ export function useRunTimelineRows(runs: MaybeRefOrGetter<Run[]>): ComputedRef<T
                 ...interval,
                 detail: run.partition_key ?? undefined,
             }
-            if (!run.component_id) {
+            const target = run.component
+            if (!target) {
                 orphaned.push(bar)
                 continue
             }
-            const name = run.component_name ?? run.component_key
-            if (name && !targetNames.has(run.component_id)) targetNames.set(run.component_id, name)
-            if (run.component_kind) targetKinds.set(run.component_id, run.component_kind)
-            const existing = barsByTarget.get(run.component_id)
+            const name = target.name ?? target.key
+            if (name && !targetNames.has(target.id)) targetNames.set(target.id, name)
+            targetKinds.set(target.id, target.kind)
+            const existing = barsByTarget.get(target.id)
             if (existing) existing.push(bar)
-            else barsByTarget.set(run.component_id, [bar])
+            else barsByTarget.set(target.id, [bar])
         }
 
         const jobs = componentsStore.byKind('job')

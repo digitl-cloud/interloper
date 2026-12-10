@@ -81,12 +81,12 @@ export const useRunsStore = defineStore('runs', () => {
     /** The client-side reading of the active filters, for records arriving over realtime. */
     function _matches(run: Run): boolean {
         const { q, kind, key, status } = filters.value
-        if (kind && run.component_kind !== kind) return false
-        if (key && run.component_key !== key) return false
+        if (kind && run.component?.kind !== kind) return false
+        if (key && run.component?.key !== key) return false
         if (status && run.status !== status) return false
         if (!q) return true
         const needle = q.toLowerCase()
-        return [run.component_name, run.component_key].some(text => text?.toLowerCase().includes(needle))
+        return [run.component?.name, run.component?.key].some(text => text?.toLowerCase().includes(needle))
     }
 
     function _isShown(id: string): boolean {

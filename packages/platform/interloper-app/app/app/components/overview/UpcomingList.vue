@@ -31,7 +31,7 @@ const columns = withSkeletons<Row>([
         header: 'Job',
         cell: ({ row }) => h('span', { class: 'flex min-w-0 items-center gap-2' }, [
             h(UIcon, { name: appConfig.icons.job, class: 'size-4 shrink-0 text-dimmed' }),
-            h('span', { class: 'truncate font-medium text-highlighted' }, row.original.job_name),
+            h('span', { class: 'truncate font-medium text-highlighted' }, refLabel(row.original.job)),
         ]),
     },
     {
@@ -69,7 +69,7 @@ const columns = withSkeletons<Row>([
                 :get-row-id="skeletonRowId"
                 :columns="columns"
                 :ui="{ tr: 'cursor-pointer' }"
-                @select="(_e: Event, row: any) => isSkeletonRow(row.original) || navigateTo({ path: organisationStore.path(kindPath('job')), query: { q: row.original.job_name } })">
+                @select="(_e: Event, row: any) => isSkeletonRow(row.original) || navigateTo({ path: organisationStore.path(kindPath('job')), query: { q: refLabel(row.original.job) } })">
             <template #empty>
                 <UEmpty :icon="appConfig.icons.job"
                         title="Nothing scheduled"

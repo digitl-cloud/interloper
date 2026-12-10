@@ -7,15 +7,19 @@ speak. The models are the tool contract: MCP derives per-tool output
 schemas from them, and the fields of row-projecting models act as an
 allowlist of what leaves the platform.
 
-Row-shaped payloads deliberately embed the interloper-db models (``Run``,
-``Backfill``, ``Event``, ``Component`` — already pydantic via SQLModel)
-rather than duplicating their shape: the full-row contract predates this
-module, and embedding makes the coupling visible in the signature. The exceptions
+Row-shaped payloads deliberately embed the interloper-db models (``Event``,
+``Execution``, ``Component``, already pydantic via SQLModel) rather than
+duplicating their shape: the full-row contract predates this module, and
+embedding makes the coupling visible in the signature. The exceptions
 project on purpose: :class:`ComponentSummary`, because sensitive kinds must
 never expose config or credential material, so the model's fields fail
 closed instead of relying on conditional key insertion; and
 :class:`EventRecord`, because a page of tracebacks would not fit a tool
 response.
+
+Runs and backfills are the platform's :class:`~interloper_db.RunResponse` and
+:class:`~interloper_db.BackfillResponse`, the shapes the API answers with: each
+names its target by a :class:`~interloper_db.store.ComponentRef`.
 
 Catalog definition payloads stay ``dict[str, Any]``: their content is
 definition-specific JSON schema material with no fixed shape to type.
@@ -28,7 +32,8 @@ from typing import Any, Literal
 from uuid import UUID
 
 from interloper.connection import CheckResult
-from interloper_db.models import Backfill, Component, Event, Execution, Run
+from interloper_db import BackfillResponse, RunResponse
+from interloper_db.models import Component, Event, Execution
 from interloper_db.store import ComponentRef, Edge
 from interloper_db.store.insights import (
     Activity,
@@ -447,7 +452,7 @@ class RunQueued(BaseModel):
 
     status: Literal["success"] = "success"
     message: str
-    run: Run
+    run: RunResponse
 
 
 class BackfillQueued(BaseModel):
@@ -455,7 +460,7 @@ class BackfillQueued(BaseModel):
 
     status: Literal["success"] = "success"
     message: str
-    backfill: Backfill
+    backfill: BackfillResponse
 
 
 class BackfillCanceled(BaseModel):
@@ -467,7 +472,7 @@ class BackfillCanceled(BaseModel):
 
     status: Literal["success"] = "success"
     message: str
-    backfill: Backfill
+    backfill: BackfillResponse
     runs_canceled: int
 
 
@@ -476,7 +481,7 @@ class RunCanceled(BaseModel):
 
     status: Literal["success"] = "success"
     message: str
-    run: Run
+    run: RunResponse
 
 
 class RunRetried(BaseModel):
@@ -484,7 +489,7 @@ class RunRetried(BaseModel):
 
     status: Literal["success"] = "success"
     message: str
-    run: Run
+    run: RunResponse
 
 
 class JobList(BaseModel):
@@ -502,14 +507,14 @@ class RunList(BaseModel):
     status: Literal["success"] = "success"
     count: int
     total: int
-    runs: list[Run]
+    runs: list[RunResponse]
 
 
 class RunDetail(BaseModel):
     """One run with its per-operation execution summary."""
 
     status: Literal["success"] = "success"
-    run: Run
+    run: RunResponse
     executions: list[Execution]
 
 
@@ -566,7 +571,7 @@ class RunFailure(BaseModel):
     page of them.
     """
 
-    run: Run
+    run: RunResponse
     error_count: int
     errors: list[RunErrorEvent]
 
@@ -586,7 +591,7 @@ class BackfillList(BaseModel):
     status: Literal["success"] = "success"
     count: int
     total: int
-    backfills: list[Backfill]
+    backfills: list[BackfillResponse]
 
 
 class Scan(BaseModel):
@@ -604,8 +609,7 @@ class ErrorGroupRow(BaseModel):
     run's final word.
     """
 
-    job_id: UUID | None = None
-    job_name: str | None = None
+    job: ComponentRef | None = None
     asset_key: str | None = None
     cause: ErrorCause | None = None
     failed_attempts: int
@@ -651,7 +655,7 @@ class BackfillTimeline(BaseModel):
     """
 
     status: Literal["success"] = "success"
-    backfill: Backfill
+    backfill: BackfillResponse
     max_concurrent_runs: int
     first_start_lag_s: float | None = None
     duration_p50_s: float | None = None
@@ -685,8 +689,7 @@ class JobHealthRow(BaseModel):
     bound the partitions the next firing covers.
     """
 
-    job_id: UUID
-    job_name: str | None = None
+    job: ComponentRef
     enabled: bool
     failing: bool
     overdue: bool
@@ -709,8 +712,7 @@ class JobHealthRow(BaseModel):
         """
         window = health.window
         return cls(
-            job_id=health.job.id,
-            job_name=health.job.name,
+            job=health.job,
             enabled=health.job.enabled,
             failing=health.failing,
             overdue=health.overdue,
@@ -748,9 +750,7 @@ class AttentionRow(BaseModel):
 
     kind: str
     since: datetime | None = None
-    component_id: UUID | None = None
-    component_kind: str | None = None
-    component_name: str | None = None
+    component: ComponentRef | None = None
     run_id: UUID | None = None
     error: str | None = None
     runs: int | None = None
@@ -767,7 +767,6 @@ class AttentionRow(BaseModel):
         Returns:
             The row.
         """
-        component = item.component
         group = item.error_group
         if group is not None:
             error = group.cause.summary if group.cause else group.sample
@@ -776,9 +775,7 @@ class AttentionRow(BaseModel):
         return cls(
             kind=item.kind,
             since=item.since,
-            component_id=component.id if component else None,
-            component_kind=component.kind if component else None,
-            component_name=(component.name or component.key) if component else None,
+            component=item.component,
             run_id=item.run_id,
             error=error,
             runs=len(group.runs) if group is not None else None,
@@ -889,8 +886,7 @@ class AssetCoverageRow(BaseModel):
     ranges, at most 20 of them, missed ones excluded.
     """
 
-    asset_id: UUID
-    asset_key: str | None = None
+    asset: ComponentRef
     successful: int
     failed: int
     missing: int
@@ -912,8 +908,7 @@ class AssetCoverageRow(BaseModel):
         unsuccessful = [key for key in keys if key in asset.failed or key in asset.missing]
         ranges = PartitionRange.from_keys(unsuccessful, keys)
         return cls(
-            asset_id=asset.asset_id,
-            asset_key=asset.asset_key,
+            asset=asset.asset,
             successful=len(asset.successful),
             failed=len(asset.failed),
             missing=len(asset.missing),
@@ -958,7 +953,7 @@ class AssetCoverage(BaseModel):
         keys = coverage.keys
         assets = sorted(
             (AssetCoverageRow.from_coverage(asset, keys) for asset in coverage.assets),
-            key=lambda row: (row.successful, row.asset_key or ""),
+            key=lambda row: (row.successful, row.asset.key),
         )
         per_key = [
             (

@@ -1,12 +1,10 @@
+import type { ComponentRef } from '~/types/component'
+
 export interface Backfill {
     id: string
     org_id: string
-    /** Target component (backfills are job-only); null if the job was deleted. */
-    component_id: string | null
-    /** Target identity, resolved server-side on API and realtime records alike; null when deleted. */
-    component_kind: string | null
-    component_key: string | null
-    component_name: string | null
+    /** The target job (backfills are job-only); null if the job was deleted. */
+    component: ComponentRef | null
     status: string
     start_key: string
     end_key: string

@@ -545,7 +545,7 @@ class TestAttention:
         assert groups[0]["target"] == "meta-ads-daily"
         assert groups[0]["severity"] == "error"
         assert groups[0]["run_id"] is not None
-        assert groups[0]["component_kind"] == "job"
+        assert groups[0]["component"]["kind"] == "job"
         assert groups[0]["since"].startswith("2026-08-13T08:14")
 
     def test_an_error_group_of_another_target_names_no_job(
@@ -559,7 +559,7 @@ class TestAttention:
         groups = [i for i in _overview(client)["attention"] if i["kind"] == "error_group"]
 
         assert len(groups) == 2
-        assert all(group["target"] is None and group["component_kind"] is None for group in groups)
+        assert all(group["target"] is None and group["component"] is None for group in groups)
 
     def test_a_connection_with_a_renewal_error_needs_reauthorisation(
         self, client: TestClient, store: Store, member: SimpleNamespace
@@ -573,7 +573,7 @@ class TestAttention:
 
         assert item["title"] == "tiktok-ads connection needs re-authorisation"
         assert item["target"] == "invalid_grant: token revoked"
-        assert item["component_id"] == str(connection.id)
+        assert item["component"]["id"] == str(connection.id)
 
     def test_a_stack_still_failing_after_retries(self, client: TestClient, store: Store, member: SimpleNamespace):
         job = _job(store, member.org_id, "google-ads-daily")
@@ -707,7 +707,7 @@ class TestUpcomingAndRecent:
 
         upcoming = _overview(client)["upcoming"]
 
-        assert [u["job_name"] for u in upcoming] == ["sooner", "plain", "later"]
+        assert [u["job"]["name"] for u in upcoming] == ["sooner", "plain", "later"]
         assert upcoming[0]["start_key"] == "2026-08-12" and upcoming[0]["end_key"] == "2026-08-12"
         assert upcoming[1]["start_key"] is None
 
@@ -747,6 +747,22 @@ class TestUpcomingAndRecent:
         ]
         assert recent[0]["attempt"] == 2 and recent[0]["root_run_id"] == str(first.id)
 
+    def test_recent_runs_nest_their_component(self, client: TestClient, store: Store, member: SimpleNamespace):
+        job = _job(store, member.org_id, "j")
+        _run(store, member.org_id, job, status="success", started=NOW - dt.timedelta(hours=1), completed=NOW)
+
+        [run] = _overview(client)["recent"]
+
+        assert run["component"] == {
+            "id": str(job.id),
+            "kind": "job",
+            "key": job.key,
+            "source_key": None,
+            "parent_id": None,
+            "name": "j",
+        }
+        assert not [key for key in run if key.startswith("component_")]
+
     def test_queued_runs_do_not_displace_completed_ones(
         self, client: TestClient, store: Store, member: SimpleNamespace
     ):
@@ -767,6 +783,73 @@ class TestUpcomingAndRecent:
         recent = _overview(client)["recent"]
 
         assert [r["id"] for r in recent] == [str(run.id) for run in done]
+
+
+class TestStatements:
+    """The overview costs the same statements whatever the number of jobs it names."""
+
+    def _busy_job(self, store: Store, member: SimpleNamespace, name: str) -> None:
+        """Give a job a failed and retried stack, an overdue slot and a recent run.
+
+        Args:
+            store: The store to write through.
+            member: The signed-in viewer.
+            name: The job's name.
+        """
+        job = _job(store, member.org_id, name)
+        store.components.stamp_state(job.id, next_run_at=NOW - dt.timedelta(hours=3))
+        at = NOW - dt.timedelta(hours=5)
+        first = _run(
+            store, member.org_id, job, status="failed", started=at, completed=at, partition_key="2026-08-11", error="x"
+        )
+        _run(
+            store,
+            member.org_id,
+            job,
+            status="failed",
+            started=at,
+            completed=at,
+            partition_key="2026-08-11",
+            attempt=2,
+            root=first.id,
+            error="x",
+        )
+        _run(store, member.org_id, job, status="success", started=NOW - dt.timedelta(hours=1), completed=NOW)
+
+    def _statements(self, client: TestClient, engine: Engine) -> list[str]:
+        """List the statements one overview read sends.
+
+        Args:
+            client: The test client.
+            engine: The store's engine.
+
+        Returns:
+            The statements, in order.
+        """
+        sent: list[str] = []
+
+        def record(_connection: Any, _cursor: Any, statement: str, *_: Any) -> None:
+            sent.append(statement)
+
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            assert client.get("/overview", params={"now": NOW.isoformat()}).status_code == 200
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        return sent
+
+    def test_the_overview_costs_the_same_statements_for_one_job_as_for_four(
+        self, client: TestClient, store: Store, member: SimpleNamespace, engine: Engine
+    ):
+        self._busy_job(store, member, "first")
+        _overview(client)  # the session's first read also stamps its token
+        one = self._statements(client, engine)
+        for name in ("second", "third", "fourth"):
+            self._busy_job(store, member, name)
+        four = self._statements(client, engine)
+
+        assert len(one) == len(four), (one, four)
+        assert len(_overview(client)["attention"]) > 4
 
 
 class TestComponents:
@@ -994,7 +1077,7 @@ class TestCoverage:
                     continue
                 days.append(
                     {
-                        "source_id": source["id"],
+                        "source_id": source["component"]["id"],
                         "date": (start + dt.timedelta(days=i)).isoformat(),
                         "partitions": partitions,
                         "successful": successful,
@@ -1032,10 +1115,14 @@ class TestCoverage:
             "until": "2026-08-13",
             "sources": [
                 {
-                    "id": str(source.id),
-                    "key": Shop.key,
-                    "name": "shop",
-                    "kind": "source",
+                    "component": {
+                        "id": str(source.id),
+                        "kind": "source",
+                        "key": Shop.key,
+                        "source_key": None,
+                        "parent_id": None,
+                        "name": "shop",
+                    },
                     "start": "2026-08-10",
                     "successful": [1, 0, 0],
                     "failed": [0, 1, 0],
@@ -1059,10 +1146,14 @@ class TestCoverage:
 
         assert body["sources"] == [
             {
-                "id": str(source.id),
-                "key": Shop.key,
-                "name": "shop",
-                "kind": "source",
+                "component": {
+                    "id": str(source.id),
+                    "kind": "source",
+                    "key": Shop.key,
+                    "source_key": None,
+                    "parent_id": None,
+                    "name": "shop",
+                },
                 "start": "2026-08-12",
                 "successful": [1],
                 "failed": [0],
@@ -1100,7 +1191,7 @@ class TestCoverage:
 
         [row] = self._coverage(client, "2026-08-01", "2026-08-13", Warehouse.key)["sources"]
 
-        assert (row["key"], row["name"]) == (Warehouse.key, "warehouse")
+        assert (row["component"]["key"], row["component"]["name"]) == (Warehouse.key, "warehouse")
         assert row["start"] == "2026-08-02"
         assert (row["successful"], row["failed"], row["missing"]) == ([1, 0, 0, 0], [0, 0, 0, 1], [0, 0, 0, 0])
         assert row["failed_run_ids"] == {"3": str(failed.id)}
@@ -1144,9 +1235,10 @@ class TestCoverage:
 
         assert [kind["key"] for kind in types] == [Shop.key]
         assert self._coverage(client, "2026-08-01", "2026-08-13", Launch.key)["sources"] == []
-        assert [(source["id"], source["name"], source["kind"]) for source in body["sources"]] == [
-            (str(shop.id), "shop", "source")
-        ]
+        assert [
+            (source["component"]["id"], source["component"]["name"], source["component"]["kind"])
+            for source in body["sources"]
+        ] == [(str(shop.id), "shop", "source")]
         assert self._counts(body) == [("2026-08-05", 1, 1, 0)]
 
     def test_a_disabled_asset_stops_at_its_last_evidence(
@@ -1180,10 +1272,27 @@ class TestCoverage:
 
         body = self._coverage(client, "2026-08-01", "2026-08-13", visits.key)
 
-        assert [(source["id"], source["name"], source["kind"]) for source in body["sources"]] == [
-            (str(asset.id), "visits", "asset")
-        ]
+        assert [
+            (source["component"]["id"], source["component"]["name"], source["component"]["kind"])
+            for source in body["sources"]
+        ] == [(str(asset.id), "visits", "asset")]
         assert [(day["source_id"], day["date"]) for day in self._days(body)] == [(str(asset.id), "2026-08-12")]
+
+    def test_a_nameless_source_reads_its_key_and_no_name(
+        self, client: TestClient, store: Store, member: SimpleNamespace
+    ):
+        source = store.components.create(member.org_id, kind="source", key=Shop.key)
+        with Session(store.engine) as session:
+            row = session.get(Component, source.id)
+            assert row is not None
+            row.name = None
+            session.commit()
+        self._partition_run(store, member, source, source.children[0], "2026-08-12", "success")
+
+        [row] = self._coverage(client, "2026-08-01", "2026-08-13", Shop.key)["sources"]
+
+        assert row["component"]["name"] is None
+        assert row["component"]["key"] == Shop.key
 
     def test_a_day_sums_each_asset_of_a_source(self, client: TestClient, store: Store, member: SimpleNamespace):
         source = store.components.create(member.org_id, kind="source", key=Warehouse.key, name="warehouse")
@@ -1218,7 +1327,7 @@ class TestCoverage:
 
         body = self._coverage(client, "2026-08-01", "2026-08-13", Shop.key)
 
-        assert [source["name"] for source in body["sources"]] == ["alpha", "zeta"]
+        assert [source["component"]["name"] for source in body["sources"]] == ["alpha", "zeta"]
         assert [(day["source_id"], day["date"]) for day in self._days(body)] == [
             (str(earlier.id), "2026-08-11"),
             (str(earlier.id), "2026-08-12"),
@@ -1409,10 +1518,14 @@ class TestCoverage:
             "until": "2026-08-13",
             "sources": [
                 {
-                    "id": str(launch.id),
-                    "key": Launch.key,
-                    "name": "launch",
-                    "kind": "source",
+                    "component": {
+                        "id": str(launch.id),
+                        "kind": "source",
+                        "key": Launch.key,
+                        "source_key": None,
+                        "parent_id": None,
+                        "name": "launch",
+                    },
                     "start": "2026-08-12",
                     "successful": [1],
                     "failed": [0],

@@ -128,7 +128,7 @@ async def test_list_recent_runs_returns_seeded_run(store: Store, catalog: il.Cat
 
     assert result["status"] == "success"
     assert result["count"] == 1
-    assert result["runs"][0]["component_id"] == str(seeded["job_id"])
+    assert result["runs"][0]["component"]["id"] == str(seeded["job_id"])
 
 
 async def test_tool_errors_are_structured_not_raised(store: Store, catalog: il.Catalog, seeded: dict):
@@ -158,6 +158,25 @@ async def test_tools_declare_output_schemas(store: Store, catalog: il.Catalog, s
         "parent_id",
         "name",
     ]
+    nesting = {
+        "RunResponse": [
+            "trigger_run",
+            "retry_run",
+            "cancel_run",
+            "list_recent_runs",
+            "get_run_detail",
+            "list_failures",
+        ],
+        "BackfillResponse": ["trigger_backfill", "cancel_backfill", "list_backfills", "backfill_timeline"],
+    }
+    by_name = {t.name: t for t in tools}
+    lacking = [
+        (name, response)
+        for response, names in nesting.items()
+        for name in names
+        if not {response, "ComponentRef"} <= set((by_name[name].output_schema or {}).get("$defs", {}))
+    ]
+    assert lacking == []
 
 
 async def test_every_toolkit_tool_takes_an_optional_organisation(store: Store, catalog: il.Catalog, seeded: dict):

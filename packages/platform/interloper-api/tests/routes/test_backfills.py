@@ -87,6 +87,7 @@ class FakeStore:
             run_counts=lambda backfill_ids: {},
         )
         self.components = SimpleNamespace()
+        self.collection = lambda org_id: SimpleNamespace()
 
     def _list_backfills(self, org_id: UUID, query: BackfillQuery) -> Page:
         self.list_calls.append((org_id, query))
@@ -136,6 +137,19 @@ def store() -> FakeStore:
 
 
 # -- Cancel ---------------------------------------------------------------------
+
+
+def test_a_backfill_response_nests_its_component(store: FakeStore) -> None:
+    backfill_id = uuid4()
+    store.listed_backfills = [_fake_backfill(backfill_id)]
+
+    client = _client(store)
+    listed = client.get("/backfills").json()["items"][0]
+    fetched = client.get(f"/backfills/{backfill_id}").json()
+
+    for body in (listed, fetched):
+        assert body["component"] is None
+        assert not [key for key in body if key.startswith("component_")]
 
 
 def test_cancel_returns_the_canceled_backfill(store: FakeStore) -> None:

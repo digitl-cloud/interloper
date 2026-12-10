@@ -121,7 +121,7 @@ export function coverageDay(days: CoverageDays, date: string): DayAggregate | nu
 export function sourceDay(source: CoverageSource, date: string): CoverageDay | null {
     const day = coverageDay(source, date)
     if (!day) return null
-    return { ...day, date, source_id: source.id, failed_run_id: source.failed_run_ids[String(dayIndex(source, date))] ?? null }
+    return { ...day, date, source_id: source.component.id, failed_run_id: source.failed_run_ids[String(dayIndex(source, date))] ?? null }
 }
 
 /** Sum the days of the selected type, or of every type, per date. */

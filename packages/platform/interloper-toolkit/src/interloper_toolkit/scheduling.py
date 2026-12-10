@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime
 from uuid import UUID
 
@@ -9,11 +10,13 @@ from interloper.utils import percentile
 from interloper_db import (
     ACTIVE_BACKFILL_STATUSES,
     BackfillQuery,
+    BackfillResponse,
     ComponentQuery,
     EventQuery,
     ExecutionQuery,
     PageQuery,
     RunQuery,
+    RunResponse,
     RunStatus,
 )
 from interloper_db.store import ComponentRef
@@ -149,7 +152,13 @@ def list_recent_runs(
         jid = UUID(component_id) if component_id else None
         query = RunQuery(component_id=jid, status=[status] if status else None, limit=limit, offset=offset)
         runs = ctx.store.runs.list(ctx.org_id, query)
-        return RunList(count=len(runs.items), total=runs.total, runs=runs.items)
+        collection = ctx.store.collection(ctx.org_id)
+        counts = ctx.store.executions.counts([run.id for run in runs.items])
+        return RunList(
+            count=len(runs.items),
+            total=runs.total,
+            runs=[RunResponse.from_run(run, collection, counts.get(run.id)) for run in runs.items],
+        )
     except Exception as e:
         return ToolError(error=str(e))
 
@@ -167,7 +176,9 @@ def trigger_run(ctx: ToolkitContext, component_id: str, partition_key: str | Non
     try:
         target = ctx.store.components.get(UUID(component_id), org_id=ctx.org_id)
         run = ctx.store.runs.create(ctx.org_id, component_id=target.id, partition_key=partition_key)
-        return RunQueued(message="Run queued successfully", run=run)
+        return RunQueued(
+            message="Run queued successfully", run=RunResponse.from_run(run, ctx.store.collection(ctx.org_id))
+        )
     except Exception as e:
         return ToolError(error=str(e))
 
@@ -190,7 +201,10 @@ def retry_run(ctx: ToolkitContext, run_id: str, scope: str = "all") -> RunRetrie
     try:
         ctx.store.runs.get(UUID(run_id), org_id=ctx.org_id)
         run = ctx.store.runs.retry(UUID(run_id), scope=scope)
-        return RunRetried(message=f"Retry queued as attempt {run.attempt}", run=run)
+        return RunRetried(
+            message=f"Retry queued as attempt {run.attempt}",
+            run=RunResponse.from_run(run, ctx.store.collection(ctx.org_id)),
+        )
     except Exception as e:
         return ToolError(error=str(e))
 
@@ -209,7 +223,8 @@ def cancel_run(ctx: ToolkitContext, run_id: str) -> RunCanceled | ToolError:
     try:
         ctx.store.runs.get(UUID(run_id), org_id=ctx.org_id)
         ctx.store.runs.cancel(UUID(run_id))
-        return RunCanceled(message="Run canceled", run=ctx.store.runs.get(UUID(run_id), org_id=ctx.org_id))
+        canceled = ctx.store.runs.get(UUID(run_id), org_id=ctx.org_id)
+        return RunCanceled(message="Run canceled", run=RunResponse.from_run(canceled, ctx.store.collection(ctx.org_id)))
     except Exception as e:
         return ToolError(error=str(e))
 
@@ -228,7 +243,8 @@ def get_run_detail(ctx: ToolkitContext, run_id: str) -> RunDetail | ToolError:
         run = ctx.store.runs.get(rid, org_id=ctx.org_id)
         executions = ctx.store.executions.list(ctx.org_id, ExecutionQuery(limit=None), run_id=rid).items
 
-        return RunDetail(run=run, executions=executions)
+        counts = Counter(execution.status for execution in executions)
+        return RunDetail(run=RunResponse.from_run(run, ctx.store.collection(ctx.org_id), counts), executions=executions)
     except Exception as e:
         return ToolError(error=str(e))
 
@@ -313,6 +329,8 @@ def list_failures(ctx: ToolkitContext, limit: int = 10, offset: int = 0) -> Fail
         failed_runs = ctx.store.runs.failures(ctx.org_id, PageQuery(limit=limit, offset=offset))
 
         query = EventQuery(event_type=list(FAILURE_EVENT_TYPES), has_error=True, limit=_ERRORS_PER_FAILURE)
+        collection = ctx.store.collection(ctx.org_id)
+        counts = ctx.store.executions.counts([run.id for run in failed_runs.items])
         results = []
         for run in failed_runs.items:
             events = ctx.store.events.list(ctx.org_id, query, run_id=run.id)
@@ -325,7 +343,13 @@ def list_failures(ctx: ToolkitContext, limit: int = 10, offset: int = 0) -> Fail
                 )
                 for e in events.items
             ]
-            results.append(RunFailure(run=run, error_count=events.total, errors=errors))
+            results.append(
+                RunFailure(
+                    run=RunResponse.from_run(run, collection, counts.get(run.id)),
+                    error_count=events.total,
+                    errors=errors,
+                )
+            )
 
         return FailureList(count=len(results), total=failed_runs.total, failures=results)
     except Exception as e:
@@ -381,12 +405,13 @@ def error_breakdown(
             run_id=UUID(run_id) if run_id else None,
             group_by=keys,
         )
-        jobs = ctx.store.components.list(ctx.org_id, ComponentQuery(kind=["job"], roots_only=False, limit=None))
-        job_names = {job.id: job.name for job in jobs.items}
+        refs = {
+            ref.id: ref
+            for ref in ctx.store.collection(ctx.org_id).refs([str(g.job_id) for g in errors.groups if g.job_id])
+        }
         page = [
             ErrorGroupRow(
-                job_id=group.job_id,
-                job_name=job_names.get(group.job_id) if group.job_id else None,
+                job=refs.get(str(group.job_id)) if group.job_id else None,
                 asset_key=group.asset_key,
                 cause=group.cause,
                 failed_attempts=group.failed_attempts,
@@ -431,7 +456,16 @@ def list_backfills(
     try:
         query = BackfillQuery(status=[*ACTIVE_BACKFILL_STATUSES] if active_only else None, limit=limit, offset=offset)
         backfills = ctx.store.backfills.list(ctx.org_id, query)
-        return BackfillList(count=len(backfills.items), total=backfills.total, backfills=backfills.items)
+        collection = ctx.store.collection(ctx.org_id)
+        counts = ctx.store.backfills.run_counts([backfill.id for backfill in backfills.items])
+        return BackfillList(
+            count=len(backfills.items),
+            total=backfills.total,
+            backfills=[
+                BackfillResponse.from_backfill(backfill, collection, counts.get(backfill.id))
+                for backfill in backfills.items
+            ],
+        )
     except Exception as e:
         return ToolError(error=str(e))
 
@@ -466,7 +500,14 @@ def trigger_backfill(
             concurrency=concurrency,
             fail_fast=fail_fast,
         )
-        return BackfillQueued(message="Backfill created successfully", backfill=backfill)
+        return BackfillQueued(
+            message="Backfill created successfully",
+            backfill=BackfillResponse.from_backfill(
+                backfill,
+                ctx.store.collection(ctx.org_id),
+                ctx.store.backfills.run_counts([backfill.id]).get(backfill.id),
+            ),
+        )
     except Exception as e:
         return ToolError(error=str(e))
 
@@ -486,9 +527,12 @@ def cancel_backfill(ctx: ToolkitContext, backfill_id: str) -> BackfillCanceled |
         bid = UUID(backfill_id)
         ctx.store.backfills.get(bid, org_id=ctx.org_id)
         backfill = ctx.store.backfills.cancel(bid)
-        canceled = ctx.store.backfills.run_counts([bid]).get(bid, {}).get(RunStatus.CANCELED, 0)
+        counts = ctx.store.backfills.run_counts([bid]).get(bid, {})
+        canceled = counts.get(RunStatus.CANCELED, 0)
         return BackfillCanceled(
-            message=f"Backfill canceled, {canceled} run(s) canceled", backfill=backfill, runs_canceled=canceled
+            message=f"Backfill canceled, {canceled} run(s) canceled",
+            backfill=BackfillResponse.from_backfill(backfill, ctx.store.collection(ctx.org_id), counts),
+            runs_canceled=canceled,
         )
     except Exception as e:
         return ToolError(error=str(e))
@@ -504,7 +548,7 @@ def backfill_timeline(
         limit: Maximum number of run attempts to return (default 50).
         offset: Number of attempts to skip, for paging past the first page.
 
-    Returns the backfill row, the peak number of attempts running at once
+    Returns the backfill, the peak number of attempts running at once
     (to compare with its declared concurrency), the lag from creation to
     the first start, run duration percentiles, attempts by status, and a
     page of attempts in start order with their timing.
@@ -536,7 +580,9 @@ def backfill_timeline(
             for r in runs[offset : offset + limit]
         ]
         return BackfillTimeline(
-            backfill=backfill,
+            backfill=BackfillResponse.from_backfill(
+                backfill, ctx.store.collection(ctx.org_id), ctx.store.backfills.run_counts([bid]).get(bid)
+            ),
             max_concurrent_runs=max_concurrent(spans),
             first_start_lag_s=_seconds(backfill.created_at, first_start),
             duration_p50_s=percentile([d for d in durations if d is not None], 50),

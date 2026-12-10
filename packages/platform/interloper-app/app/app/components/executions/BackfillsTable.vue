@@ -41,7 +41,7 @@ const shown = computed(() => {
     return backfills.value.filter(backfill =>
         (showSinglePartition.value || backfill.partitions !== 1)
         && (!status.value || backfill.status === status.value)
-        && (!needle || [backfill.component_name, backfill.component_key].some(text => text?.toLowerCase().includes(needle))),
+        && (!needle || [backfill.component?.name, backfill.component?.key].some(text => text?.toLowerCase().includes(needle))),
     )
 })
 

@@ -54,13 +54,19 @@ def save(session: Session, row: Any, *loads: str) -> None:
     Args:
         session: The session the calling method is working in.
         row: The row to persist.
-        *loads: Relationship names to load before the session closes.
+        *loads: Relationship names to load before the session closes. A
+            dotted path (``"target.parent"``) loads each step from the one
+            before, one attribute at a time, and stops at the first ``None``.
     """
     session.add(row)
     commit(session)
     session.refresh(row)
-    for name in loads:
-        getattr(row, name)
+    for path in loads:
+        loaded: Any = row
+        for name in path.split("."):
+            loaded = getattr(loaded, name)
+            if loaded is None:
+                break
 
 
 @contextmanager

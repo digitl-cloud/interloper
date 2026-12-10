@@ -16,6 +16,7 @@ from uuid import UUID
 from interloper.utils import percentile
 
 from interloper_db.models import TERMINAL_RUN_STATUSES, Backfill, Run, RunStatus
+from interloper_db.store.collection import Collection, ComponentRef
 
 
 @dataclass(frozen=True)
@@ -167,8 +168,7 @@ class JobOutcome:
     later attempt succeeded and ``still_failing`` when none has.
 
     Attributes:
-        job_id: The job, or ``None`` for runs whose target was deleted.
-        job_name: The job's name at read time.
+        job: The job's ref, or ``None`` for runs whose target was deleted.
         stacks: Stacks by their latest attempt's status.
         attempts: Every attempt.
         duration_p50_seconds: Median attempt duration, to a tenth of a second.
@@ -180,8 +180,7 @@ class JobOutcome:
         last_success_at: The latest successful completion in the window.
     """
 
-    job_id: UUID | None
-    job_name: str | None
+    job: ComponentRef | None
     stacks: dict[str, int]
     attempts: int
     duration_p50_seconds: float | None
@@ -193,22 +192,24 @@ class JobOutcome:
     last_success_at: dt.datetime | None
 
     @classmethod
-    def from_runs(cls, runs: Iterable[Run]) -> list[JobOutcome]:
+    def from_runs(cls, runs: Iterable[Run], collection: Collection) -> list[JobOutcome]:
         """Group attempts into stacks per job and summarise each job, most failures first.
 
         Args:
-            runs: Every attempt in the window, their targets loaded.
+            runs: Every attempt in the window, their targets and the targets' parents loaded.
+            collection: The collection each target's ref belongs to.
 
         Returns:
             One outcome per job that ran, the most failed stacks first, then by name.
         """
         stacks: dict[UUID | None, dict[UUID, list[Run]]] = defaultdict(lambda: defaultdict(list))
-        names: dict[UUID | None, str | None] = {}
+        jobs: dict[UUID | None, ComponentRef | None] = {}
         for run in runs:
             stacks[run.component_id][run.root_run_id].append(run)
-            names.setdefault(run.component_id, run.target.name if run.target else None)
+            if run.component_id not in jobs:
+                jobs[run.component_id] = ComponentRef.from_row(run.target, collection) if run.target else None
         outcomes = []
-        for job_id, by_root in stacks.items():
+        for component_id, by_root in stacks.items():
             by_status: Counter[str] = Counter()
             durations: list[float] = []
             attempts = retried = healed = still_failing = 0
@@ -230,8 +231,7 @@ class JobOutcome:
                     still_failing += latest.status == RunStatus.FAILED
             outcomes.append(
                 cls(
-                    job_id=job_id,
-                    job_name=names[job_id],
+                    job=jobs[component_id],
                     stacks=dict(by_status),
                     attempts=attempts,
                     duration_p50_seconds=percentile(durations, 50),
@@ -243,4 +243,10 @@ class JobOutcome:
                     last_success_at=last_success,
                 )
             )
-        return sorted(outcomes, key=lambda outcome: (-outcome.stacks.get(RunStatus.FAILED, 0), outcome.job_name or ""))
+        return sorted(
+            outcomes,
+            key=lambda outcome: (
+                -outcome.stacks.get(RunStatus.FAILED, 0),
+                (outcome.job.name or "") if outcome.job else "",
+            ),
+        )

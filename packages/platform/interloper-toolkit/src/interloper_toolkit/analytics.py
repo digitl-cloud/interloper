@@ -59,7 +59,7 @@ def job_health(ctx: ToolkitContext, limit: int = 50, offset: int = 0) -> JobHeal
         health = ctx.store.insights.health(ctx.org_id, now=datetime.datetime.now(tz=datetime.UTC))
         rows = sorted(
             (JobHealthRow.from_health(job) for job in health.jobs),
-            key=lambda row: (not row.failing, not row.overdue, row.job_name or ""),
+            key=lambda row: (not row.failing, not row.overdue, row.job.name or ""),
         )
         page = rows[offset : offset + limit]
         return JobHealthReport(

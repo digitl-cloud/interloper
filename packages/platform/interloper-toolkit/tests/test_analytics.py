@@ -36,7 +36,7 @@ class TestPipelineOverview:
         assert result.status == "success"
         assert (result.runs_succeeded_24h, result.runs_failed_24h, result.running, result.queued) == (1, 1, 0, 1)
         assert (result.jobs, result.jobs_failing, result.jobs_overdue) == (2, 1, 0)
-        assert [(job.job_id, job.latest_status) for job in result.failing_jobs] == [(red_id, "failed")]
+        assert [(job.job.id, job.latest_status) for job in result.failing_jobs] == [(str(red_id), "failed")]
         assert {row.kind: row.failing for row in result.inventory}["job"] == 1
 
     def test_a_failed_read_comes_back_as_a_tool_error(self, ctx: ToolkitContext, monkeypatch: pytest.MonkeyPatch):
@@ -69,9 +69,9 @@ class TestJobHealth:
 
         assert result.status == "success"
         assert (result.failing, result.overdue, result.total) == (1, 0, 2)
-        assert [(job.job_id, job.failing, job.latest_status) for job in result.jobs] == [
-            (red_id, True, "failed"),
-            (green_id, False, "success"),
+        assert [(job.job.id, job.failing, job.latest_status) for job in result.jobs] == [
+            (str(red_id), True, "failed"),
+            (str(green_id), False, "success"),
         ]
         assert result.jobs[1].last_success_at == finished
 
@@ -111,7 +111,8 @@ class TestRunStats:
         assert result.status == "success"
         assert result.total == 1
         stats = result.jobs[0]
-        assert (stats.job_id, stats.job_name) == (job_id, "Daily")
+        assert stats.job is not None
+        assert (stats.job.id, stats.job.name) == (str(job_id), "Daily")
         assert stats.stacks == {"success": 2, "failed": 1}
         assert stats.attempts == 5
         assert (stats.retried, stats.healed, stats.still_failing) == (2, 1, 1)
@@ -180,7 +181,7 @@ class TestAssetCoverage:
             1,
             2,
         )
-        assert [a.asset_id for a in result.assets] == [revenue, orders]
+        assert [a.asset.id for a in result.assets] == [str(revenue), str(orders)]
         worst = result.assets[0]
         assert (worst.successful, worst.failed, worst.missing) == (1, 1, 2)
         assert [(r.start_key, r.end_key) for r in worst.unsuccessful] == [

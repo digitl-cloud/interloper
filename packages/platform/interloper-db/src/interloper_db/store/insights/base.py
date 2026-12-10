@@ -11,7 +11,7 @@ to land.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from itertools import chain
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -41,7 +41,7 @@ from interloper_db.models import (
 )
 from interloper_db.session import session_scope
 from interloper_db.store.backfills import BackfillQuery, BackfillStore
-from interloper_db.store.collection import ComponentStatus
+from interloper_db.store.collection import ComponentRef, ComponentStatus
 from interloper_db.store.components import SENSITIVE_KINDS, ComponentStore
 from interloper_db.store.executions import ExecutionStore
 from interloper_db.store.insights.coverage import (
@@ -128,14 +128,15 @@ class InsightStore:
             The organisation's health.
         """
         day_ago = now - dt.timedelta(hours=24)
-        refs = self._collection(org_id).refs()
+        collection = self._collection(org_id)
+        refs = collection.refs()
+        ref_by_id = {ref.id: ref for ref in refs}
+        job_refs = {ref.id: ref for ref in refs if ref.kind == "job"}
         rows = self._rows(org_id, kinds=["job", "hook", *SENSITIVE_KINDS])
-        job_rows = [row for row in rows if row.kind == "job"]
-        jobs = self._job_health(org_id, job_rows, now)
-        job_by_id = {job.id: job for job in job_rows}
+        jobs = self._job_health(org_id, [row for row in rows if row.kind == "job"], collection, now)
 
         execution_failed = self._executions.latest_failed(org_id)
-        failing = {str(job.job.id) for job in jobs if job.failing} | execution_failed
+        failing = {job.job.id for job in jobs if job.failing} | execution_failed
         for ref in refs:
             if ref.kind == "asset" and ref.id in execution_failed and ref.parent_id:
                 failing.add(ref.parent_id)
@@ -161,13 +162,13 @@ class InsightStore:
         }
         drifted = Attention.drifted(refs, unreadable)
         attention = [
-            *Attention.from_error_groups(errors.groups, job_by_id),
-            *Attention.from_connections(connections),
-            *Attention.from_stacks(failed_stacks, job_by_id, day_ago, now),
-            *Attention.from_drift(self._rows(org_id, ids=list(drifted)), drifted),
+            *Attention.from_error_groups(errors.groups, job_refs),
+            *Attention.from_connections(connections, collection),
+            *Attention.from_stacks(failed_stacks, job_refs, day_ago, now),
+            *Attention.from_drift(drifted, ref_by_id),
             *Attention.from_overdue(jobs),
         ]
-        renewals = {str(item.component.id) for item in attention if item.kind == "renewal_error" and item.component}
+        renewals = {item.component.id for item in attention if item.kind == "renewal_error" and item.component}
         return OrgHealth(
             jobs=jobs,
             failing=failing,
@@ -213,7 +214,7 @@ class InsightStore:
             One outcome per job that ran, the most failed stacks first.
         """
         query = RunQuery(component_id=job_id, after=since, before=until, all_attempts=True, limit=None)
-        return JobOutcome.from_runs(self._runs.list(org_id, query).items)
+        return JobOutcome.from_runs(self._runs.list(org_id, query).items, self._collection(org_id))
 
     def error_groups(
         self,
@@ -420,12 +421,15 @@ class InsightStore:
 
     # -- Internals -------------------------------------------------------------
 
-    def _job_health(self, org_id: UUID, jobs: list[Component], now: dt.datetime) -> list[JobHealth]:
+    def _job_health(
+        self, org_id: UUID, jobs: list[Component], collection: Collection, now: dt.datetime
+    ) -> list[JobHealth]:
         """Each job's state and next firing.
 
         Args:
             org_id: Organisation UUID.
-            jobs: The organisation's job rows.
+            jobs: The organisation's job rows, read for their config and state.
+            collection: The collection each job's ref belongs to.
             now: The reference instant, aware UTC.
 
         Returns:
@@ -448,7 +452,7 @@ class InsightStore:
                     window = None
             health.append(
                 JobHealth(
-                    job=job,
+                    job=ComponentRef.from_row(job, collection),
                     failing=job.enabled and run is not None and run.status == RunStatus.FAILED,
                     latest_run=run,
                     last_success_at=last_success.get(job.id),
@@ -559,9 +563,7 @@ class InsightStore:
                 rows.append(ErrorRow(run.component_id, run.id, None, "run_failed", run.error or "", 1, ended, ended))
         return rows
 
-    def _rows(
-        self, org_id: UUID, *, kinds: Sequence[str] | None = None, ids: Iterable[str] | None = None
-    ) -> list[Component]:
+    def _rows(self, org_id: UUID, *, kinds: Sequence[str] | None = None) -> list[Component]:
         """An organisation's component rows, oldest first, with their parents and no other relation.
 
         The insights read many rows of an organisation at once, and the
@@ -573,8 +575,6 @@ class InsightStore:
         Args:
             org_id: Organisation UUID.
             kinds: Keep these kinds; ``None`` keeps every kind.
-            ids: Keep the rows of these ids, as refs hold them; ``None`` keeps
-                every row.
 
         Returns:
             The rows, safe to read detached as far as their parents.
@@ -587,8 +587,6 @@ class InsightStore:
         )
         if kinds is not None:
             statement = statement.where(col(Component.kind).in_(kinds))
-        if ids is not None:
-            statement = statement.where(col(Component.id).in_([UUID(component_id) for component_id in ids]))
         with session_scope(self._engine) as session:
             return list(session.exec(statement).all())
 

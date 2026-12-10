@@ -18,6 +18,7 @@ from interloper_db.models import (
     Backfill,
     Component,
     ComponentRelation,
+    Execution,
     Identity,
     Organisation,
     Profile,
@@ -36,7 +37,7 @@ from interloper_mcp import context as mcp_context
 
 @pytest.fixture
 def mcp_db() -> Iterator[Engine]:
-    """A fresh in-memory database with auth, token, component, and run tables.
+    """A fresh in-memory database with auth, token, component, run and execution tables.
 
     Yields:
         The engine bound to that database, disposed once the test finishes.
@@ -62,6 +63,7 @@ def mcp_db() -> Iterator[Engine]:
         ComponentRelation,
         Backfill,
         Run,
+        Execution,
     ):
         table_of(model).create(eng)
     try:

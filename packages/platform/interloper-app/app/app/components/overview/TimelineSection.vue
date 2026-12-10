@@ -26,7 +26,7 @@ const now = ref(new Date())
 
 /** Job rows gain a dashed bar at their next firing; its length is the job's latest completed run in view. */
 const rows = computed<TimelineRow[]>(() => runRows.value.map((row) => {
-    const slot = props.upcoming.find(u => u.job_id === row.id)
+    const slot = props.upcoming.find(u => u.job.id === row.id)
     if (!slot) return row
     const start = new Date(slot.next_run_at).getTime()
     if (start < now.value.getTime() || start > rangeEnd.value) return row

@@ -18,7 +18,7 @@ from sqlalchemy import event
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, col, select
 
-from interloper_db import BackfillStatus, ConflictError, NotFoundError, RunStatus
+from interloper_db import BackfillResponse, BackfillStatus, ConflictError, NotFoundError, RunStatus
 from interloper_db import engine as engine_module
 from interloper_db.models import Backfill, Component, Event, Execution, Quota, Run, Usage, table_of
 from interloper_db.settings import QuotaSettings
@@ -792,3 +792,42 @@ class TestLifecycleEvents:
         store.backfills.cancel(backfill.id)
 
         assert [event.event_type for event in _lifecycle(store, backfill.id)] == ["backfill_started"]
+
+
+class TestBackfillResponse:
+    """A backfill's response nests its job as a reference, however the row was read."""
+
+    def test_a_backfill_nests_its_job(self, store: Store):
+        backfill = _backfill(store)
+
+        response = BackfillResponse.from_backfill(store.backfills.get(backfill.id), store.collection(_ORG_ID))
+
+        assert response.component is not None
+        assert response.component.id == str(backfill.component_id)
+        assert response.component.kind == "job"
+        assert response.component.source_key is None
+        assert "component_id" not in response.model_dump()
+
+    def test_a_canceled_backfill_reads_its_job_detached(self, store: Store):
+        backfill = _backfill(store)
+
+        canceled = store.backfills.cancel(backfill.id)
+        response = BackfillResponse.from_backfill(canceled, store.collection(_ORG_ID))
+
+        assert response.component is not None
+        assert response.component.id == str(backfill.component_id)
+
+    def test_a_backfill_whose_job_was_deleted_nests_none(self, store: Store):
+        backfill = _backfill(store)
+        with Session(store.engine) as session:
+            row = session.get(Backfill, backfill.id)
+            component = session.get(Component, backfill.component_id)
+            assert row is not None and component is not None
+            row.component_id = None
+            session.add(row)
+            session.delete(component)
+            session.commit()
+
+        response = BackfillResponse.from_backfill(store.backfills.get(backfill.id), store.collection(_ORG_ID))
+
+        assert response.component is None

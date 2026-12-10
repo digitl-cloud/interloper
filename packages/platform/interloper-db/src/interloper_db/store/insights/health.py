@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 from uuid import UUID
@@ -23,7 +24,7 @@ from uuid import UUID
 from interloper.partitioning import TimePartitionWindow
 
 from interloper_db.models import Component, Run, RunStatus
-from interloper_db.store.collection import ComponentRef, ComponentStatus
+from interloper_db.store.collection import Collection, ComponentRef, ComponentStatus
 from interloper_db.store.insights.failures import ErrorGroup
 
 OVERDUE_AFTER = dt.timedelta(minutes=15)
@@ -38,7 +39,7 @@ class JobHealth:
     """One job's state and its next firing.
 
     Attributes:
-        job: The job row.
+        job: The job's ref.
         failing: Whether it is enabled and its latest attempt failed.
         latest_run: Its most recent attempt, or ``None`` when it never ran.
         last_success_at: When it last succeeded, or ``None`` when it never did.
@@ -50,7 +51,7 @@ class JobHealth:
             unpartitioned job or one with no next slot.
     """
 
-    job: Component
+    job: ComponentRef
     failing: bool
     latest_run: Run | None
     last_success_at: dt.datetime | None
@@ -66,7 +67,7 @@ class Attention:
     Attributes:
         kind: What it is.
         since: When it started or was last seen.
-        component: The component it concerns, when one does.
+        component: The ref of the component it concerns, when one does.
         run_id: The run to open, when one does.
         error_group: The group, for an ``error_group``.
         status: The catalog status, for a ``drift``.
@@ -77,7 +78,7 @@ class Attention:
 
     kind: AttentionKind
     since: dt.datetime | None
-    component: Component | None = None
+    component: ComponentRef | None = None
     run_id: UUID | None = None
     error_group: ErrorGroup | None = None
     status: ComponentStatus | None = None
@@ -86,12 +87,12 @@ class Attention:
     partition_key: str | None = None
 
     @classmethod
-    def from_error_groups(cls, groups: list[ErrorGroup], jobs: dict[UUID, Component]) -> list[Attention]:
+    def from_error_groups(cls, groups: list[ErrorGroup], jobs: Mapping[str, ComponentRef]) -> list[Attention]:
         """Flag each error group that holds a final failure.
 
         Args:
             groups: The window's error groups.
-            jobs: The job rows by id; a group whose runs target anything else
+            jobs: The job refs by id; a group whose runs target anything else
                 (an ad-hoc asset run, a deleted target) names no job.
 
         Returns:
@@ -101,7 +102,7 @@ class Attention:
             cls(
                 "error_group",
                 group.last_seen,
-                component=jobs.get(group.job_id) if group.job_id else None,
+                component=jobs.get(str(group.job_id)) if group.job_id else None,
                 run_id=group.sample_run_id,
                 error_group=group,
             )
@@ -110,11 +111,12 @@ class Attention:
         ]
 
     @classmethod
-    def from_connections(cls, connections: list[Component]) -> list[Attention]:
+    def from_connections(cls, connections: list[Component], collection: Collection) -> list[Attention]:
         """Flag the connections whose last renewal failed.
 
         Args:
             connections: The organisation's connection rows.
+            collection: The collection each connection's ref belongs to.
 
         Returns:
             One item per connection carrying ``state.last_renewal_error``.
@@ -123,7 +125,7 @@ class Attention:
             cls(
                 "renewal_error",
                 connection.state_datetime("last_renewed_at"),
-                component=connection,
+                component=ComponentRef.from_row(connection, collection),
                 detail=error.splitlines()[0],
             )
             for connection in connections
@@ -132,7 +134,7 @@ class Attention:
 
     @classmethod
     def from_stacks(
-        cls, failed: list[Run], jobs: dict[UUID, Component], since: dt.datetime, now: dt.datetime
+        cls, failed: list[Run], jobs: Mapping[str, ComponentRef], since: dt.datetime, now: dt.datetime
     ) -> list[Attention]:
         """Flag the stacks whose latest attempt is a retry that still failed.
 
@@ -142,7 +144,7 @@ class Attention:
         Args:
             failed: The latest attempt of each job stack whose latest attempt
                 failed, whether or not that attempt ever started.
-            jobs: The job rows by id.
+            jobs: The job refs by id.
             since: Only stacks that finished at or after this instant count.
             now: Only stacks that finished by this instant count.
 
@@ -155,7 +157,7 @@ class Attention:
                 continue
             finished = run.completed_at
             if since <= finished <= now:
-                job = jobs.get(run.component_id) if run.component_id else None
+                job = jobs.get(str(run.component_id)) if run.component_id else None
                 items.append(
                     cls(
                         "still_failing",
@@ -196,17 +198,18 @@ class Attention:
         return {ref.id: statuses[ref.id] for ref in refs if ref.id in statuses and ref.parent_id not in statuses}
 
     @classmethod
-    def from_drift(cls, components: list[Component], statuses: dict[str, ComponentStatus]) -> list[Attention]:
+    def from_drift(cls, statuses: Mapping[str, ComponentStatus], refs: Mapping[str, ComponentRef]) -> list[Attention]:
         """Flag the drifted components.
 
         Args:
-            components: The rows of the components :meth:`drifted` names.
-            statuses: Their statuses, by component id.
+            statuses: The status of each drifted component, by component id.
+            refs: Every component's ref by id.
 
         Returns:
-            One item per row, in the rows' order.
+            One item per drifted component, ordered by qualified key.
         """
-        return [cls("drift", None, component=component, status=statuses[str(component.id)]) for component in components]
+        drifted = sorted((refs[component_id] for component_id in statuses), key=lambda ref: (ref.qualified_key, ref.id))
+        return [cls("drift", None, component=ref, status=statuses[ref.id]) for ref in drifted]
 
     @classmethod
     def from_overdue(cls, jobs: list[JobHealth]) -> list[Attention]:

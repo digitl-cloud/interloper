@@ -808,8 +808,7 @@ class KeyCoverage:
     """One asset's coverage over a range of partition keys.
 
     Attributes:
-        asset_id: The asset's id, as its ref holds it.
-        asset_key: The asset's key.
+        asset: The asset's ref.
         successful: The keys with a successful execution.
         failed: The keys with a failed execution and no successful one.
         missing: The keys that count and have neither yet.
@@ -818,8 +817,7 @@ class KeyCoverage:
             count, and are never worth a backfill.
     """
 
-    asset_id: str
-    asset_key: str
+    asset: ComponentRef
     successful: frozenset[str]
     failed: frozenset[str]
     missing: frozenset[str]
@@ -843,8 +841,7 @@ class KeyCoverage:
             if verdict is not None:
                 verdicts[verdict[0]].add(key)
         return cls(
-            asset.asset.id,
-            asset.asset.key,
+            asset.asset,
             successful=frozenset(verdicts[Verdict.SUCCESSFUL]),
             failed=frozenset(verdicts[Verdict.FAILED]),
             missing=frozenset(verdicts[Verdict.MISSING]),
@@ -897,4 +894,4 @@ class JobCoverage:
             KeyCoverage.from_asset(asset, periods, now)
             for asset in AssetPartitions.from_results(assets, partitionings, results)
         ]
-        return cls(job_id, keys, sorted(coverages, key=lambda coverage: order[coverage.asset_id]))
+        return cls(job_id, keys, sorted(coverages, key=lambda coverage: order[coverage.asset.id]))

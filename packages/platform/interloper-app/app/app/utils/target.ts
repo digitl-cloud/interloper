@@ -1,20 +1,25 @@
 import type { Run } from '~/types/run'
 import type { Backfill } from '~/types/backfill'
+import type { ComponentRef } from '~/types/component'
 
 /** A record carrying a server-resolved target (runs, backfills). */
-type Targeted = Pick<Run | Backfill, 'component_kind' | 'component_key' | 'component_name'>
+type Targeted = Pick<Run | Backfill, 'component'>
+
+/** Display label for a component reference: its name, else its key. */
+export function refLabel(component: ComponentRef): string {
+    return component.name ?? component.key
+}
 
 /**
  * Display label for a run/backfill target.
  *
- * The target's identity is resolved on the record itself, by the API and
- * the realtime trigger alike, so no component lookup (and no loading race)
- * is involved. The identity fields null together exactly when the target
- * was deleted.
+ * The target is nested on the record itself as a reference, so no component
+ * lookup (and no loading race) is involved. It is null exactly when the
+ * target was deleted.
  */
 export function targetLabel(record: Targeted): string {
-    if (record.component_key === null) return 'Deleted'
-    return record.component_name ?? record.component_key
+    if (!record.component) return 'Deleted'
+    return refLabel(record.component)
 }
 
 /**
@@ -24,6 +29,6 @@ export function targetLabel(record: Targeted): string {
  */
 export function targetIcon(record: Targeted): string {
     const { icons } = useAppConfig()
-    if (record.component_key === null) return icons.deleted
-    return record.component_kind === 'job' ? icons.job : componentIcon(record.component_key)
+    if (!record.component) return icons.deleted
+    return record.component.kind === 'job' ? icons.job : componentIcon(record.component.key)
 }

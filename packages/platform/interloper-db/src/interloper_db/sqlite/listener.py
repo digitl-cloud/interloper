@@ -6,10 +6,10 @@ import json
 import logging
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 from uuid import UUID
 
-from sqlalchemy import JSON, Column, Connection, Engine, event
+from sqlalchemy import JSON, Column, Connection, Engine, Table, event
 from sqlalchemy.dialects import sqlite
 from sqlmodel import SQLModel
 
@@ -23,7 +23,13 @@ class SQLiteListener:
 
     Values are rendered as Postgres's JSON renders them. Only this process's
     writes are heard, which under ``interloper dev`` is every write.
+
+    Attributes:
+        NESTED: The record keys that nest another table's row, and that
+            table: a run's or backfill's ``component``, a ``components`` row.
     """
+
+    NESTED: ClassVar[dict[str, str]] = {"component": "components"}
 
     def __init__(self, engine: Engine, callback: Callable[[dict[str, Any]], None]) -> None:
         """Listen to the transactions the engine commits.
@@ -48,10 +54,7 @@ class SQLiteListener:
         change = json.loads(payload)
         table = SQLModel.metadata.tables[change["table"]]
         change["org_id"] = self._render(table.c.org_id, change["org_id"])
-        change["record"] = {
-            name: self._render(table.c[name], value) if name in table.c else value
-            for name, value in change["record"].items()
-        }
+        change["record"] = self._render_record(table, change["record"])
         return change
 
     # -- Internals -------------------------------------------------------------
@@ -72,6 +75,28 @@ class SQLiteListener:
             except Exception:
                 logger.exception("A change notified on SQLite could not be handed out; skipped")
         notifications.clear()
+
+    def _render_record(self, table: Table, record: dict[str, Any]) -> dict[str, Any]:
+        """Render a record's values through its table's columns, and each row it nests through that row's table's.
+
+        A key that is neither passes through: a nested component's ``source_key``, its owner's key.
+
+        Args:
+            table: The table the record is a row of.
+            record: The record as notified, its nested rows already objects, ``None`` where the row names none.
+
+        Returns:
+            The record, its values rendered as Postgres renders them.
+        """
+        rendered = {}
+        for name, value in record.items():
+            if name in table.c:
+                rendered[name] = self._render(table.c[name], value)
+            elif name in self.NESTED and value is not None:
+                rendered[name] = self._render_record(SQLModel.metadata.tables[self.NESTED[name]], value)
+            else:
+                rendered[name] = value
+        return rendered
 
     def _render(self, column: Column[Any], value: Any) -> Any:
         """Read a stored value through its column's type, then render it as Postgres's JSON does.
