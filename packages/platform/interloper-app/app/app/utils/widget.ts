@@ -1,4 +1,4 @@
-import type { RecipeColumn, RecipeResult, WidgetChart } from '~/types/dashboard'
+import type { LineageNode, RecipeColumn, RecipeResult, WidgetChart } from '~/types/dashboard'
 
 /** What an empty value shows as. */
 export const EMPTY_VALUE = '–'
@@ -85,8 +85,34 @@ export function resultNotes(result: RecipeResult): string[] {
     return notes
 }
 
-/** The days a result covers, "1 Nov → 30 Nov 2026". */
-export function resultRange(result: RecipeResult): string {
+/** The days a result or a lineage covers, "1 Nov → 30 Nov 2026". */
+export function resultRange(result: { start: string, end: string }): string {
     const sameYear = result.start.slice(0, 4) === result.end.slice(0, 4)
     return `${formatCalendarDay(result.start, { year: !sameYear })} → ${formatCalendarDay(result.end)}`
+}
+
+/** A platform key as words, "facebook_ads" as "Facebook ads". */
+export function platformName(platform: string): string {
+    const spaced = platform.replace(/_/g, ' ')
+    return spaced.charAt(0).toUpperCase() + spaced.slice(1)
+}
+
+/** A lineage node's value as text, formatted like the metric column it stands for. */
+export function lineageValue(node: LineageNode): string {
+    const column: RecipeColumn = {
+        name: node.kind === 'metric' ? node.name : '',
+        label: node.label,
+        role: 'metric',
+        unit: node.unit,
+        unavailable_on: [],
+        currency: node.currency,
+    }
+    return formatValue(column, node.value)
+}
+
+/** Where a platform's part of a metric comes from, as the tree's quiet note. */
+export function lineageProvenance(node: LineageNode): string | null {
+    if (node.source_metric) return `through your mapping: ${node.source_metric.replace(/_/g, ' ')}`
+    if (node.provenance === 'not published') return 'not published'
+    return null
 }

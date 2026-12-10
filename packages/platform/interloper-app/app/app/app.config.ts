@@ -476,6 +476,7 @@ export default defineAppConfig({
     rows: 'i-lucide-rows-3',
     mapping: 'i-lucide-arrow-right-left',
     kpi: 'i-lucide-divide',
+    metric: 'i-lucide-sigma',
     extension: 'i-lucide-puzzle',
     expandAll: 'i-lucide-unfold-vertical',
     collapseAll: 'i-lucide-fold-vertical',

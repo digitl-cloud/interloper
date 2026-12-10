@@ -1,4 +1,4 @@
-import type { Dashboard, DashboardWidget, Recipe, RecipeResult, WidgetState } from '~/types/dashboard'
+import type { Dashboard, DashboardWidget, MetricLineage, Recipe, RecipeResult, WidgetState } from '~/types/dashboard'
 
 /** The reason the API refused a recipe (a 422 with a sentence), or `null` for any other failure. */
 export function recipeRefusal(e: unknown): string | null {
@@ -75,19 +75,27 @@ export const useDashboardsStore = defineStore('dashboards', () => {
         return apiFetch<RecipeResult>('/recipes/run', { method: 'POST', body: { recipe } })
     }
 
+    /** Explain the recipe's one metric over its platforms, filters and date range. */
+    function explainMetric(recipe: Recipe): Promise<MetricLineage> {
+        const [metric] = (recipe.metrics as string[] | undefined) ?? []
+        return apiFetch<MetricLineage>('/recipes/lineage', { method: 'POST', body: { metric, recipe } })
+    }
+
     /**
-     * Run a recipe into a widget's state: its result, the API's refusal, or the failure. The
-     * previous result stays while a rerun is in flight, so a refresh redraws rather than blanks.
+     * Run a widget into its state: its result (a lineage widget's tree), the API's refusal, or the
+     * failure. The previous result stays while a rerun is in flight, so a refresh redraws rather than blanks.
      */
-    async function runInto(state: WidgetState, recipe: Recipe) {
+    async function runInto(state: WidgetState, widget: Pick<DashboardWidget, 'chart' | 'recipe'>) {
         state.loading = true
         try {
-            state.result = await runRecipe(recipe)
+            if (widget.chart === 'lineage') state.lineage = await explainMetric(widget.recipe)
+            else state.result = await runRecipe(widget.recipe)
             state.refusal = null
             state.error = null
         }
         catch (e) {
             state.result = null
+            state.lineage = null
             state.refusal = recipeRefusal(e)
             state.error = state.refusal ? null : e
         }
@@ -118,6 +126,7 @@ export const useDashboardsStore = defineStore('dashboards', () => {
         addWidget,
         removeWidget,
         runRecipe,
+        explainMetric,
         runInto,
         $reset,
     }

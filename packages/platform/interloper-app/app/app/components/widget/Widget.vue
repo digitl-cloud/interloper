@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
- * A recipe's result drawn as its widget: a KPI tile, a line or bar chart, or
- * a table, in a card titled with the widget and the days it covers. The chat
+ * A recipe's result drawn as its widget: a KPI tile, a line or bar chart, a
+ * table, or a metric's lineage tree, in a card titled with the widget and the days it covers. The chat
  * card and the dashboard both draw through it, so both show the same numbers
  * the same way. Without a result it shows why: still loading, the API's
  * refusal (a deliberate answer), or a failed load (with Retry when given).
@@ -14,7 +14,7 @@ import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { use } from 'echarts/core'
-import type { RecipeResult, WidgetChart } from '~/types/dashboard'
+import type { MetricLineage, RecipeResult, WidgetChart } from '~/types/dashboard'
 
 use([CanvasRenderer, LineChart, BarChart, GridComponent, LegendComponent, TooltipComponent])
 
@@ -22,6 +22,8 @@ const props = defineProps<{
     title: string
     chart: WidgetChart
     result?: RecipeResult | null
+    /** A `lineage` widget's tree, in place of a result. */
+    lineage?: MetricLineage | null
     loading?: boolean
     /** The API refused the recipe, with its reason. */
     refusal?: string | null
@@ -50,7 +52,14 @@ const SERIES_COLORS = [
 
 const drawn = computed<WidgetChart>(() => props.result ? drawableChart(props.chart, props.result) : props.chart)
 const axes = computed(() => props.result ? widgetAxes(props.result) : null)
-const notes = computed(() => props.result ? resultNotes(props.result) : [])
+const notes = computed(() => {
+    if (props.chart === 'lineage') {
+        return (props.lineage?.organisation_definitions ?? []).map(definition => `Per your organisation's definition: ${definition}`)
+    }
+    return props.result ? resultNotes(props.result) : []
+})
+/** What the card draws: the lineage tree for a lineage widget, the result otherwise. */
+const drawable = computed(() => props.chart === 'lineage' ? props.lineage : props.result)
 
 /** The KPI: the first metric of the first row. */
 const kpi = computed(() => {
@@ -172,9 +181,9 @@ const tableColumns = computed<TableColumn<Record<string, unknown>>[]>(() => {
     <UCard :ui="{ body: 'flex flex-col gap-3' }">
         <template #header>
             <CardHeader :title="title"
-                        :description="result ? resultRange(result) : undefined"
-                        :loading="loading && !result && !refusal && !error">
-                <UIcon v-if="loading && result"
+                        :description="drawable ? resultRange(drawable) : undefined"
+                        :loading="loading && !drawable && !refusal && !error">
+                <UIcon v-if="loading && drawable"
                        :name="appConfig.ui.icons.loading"
                        class="size-4 animate-spin text-dimmed" />
                 <slot name="actions" />
@@ -194,10 +203,10 @@ const tableColumns = computed<TableColumn<Record<string, unknown>>[]>(() => {
                    :error="error"
                    :on-retry="onRetry" />
 
-        <template v-else-if="!result">
+        <template v-else-if="!drawable">
             <USkeleton v-if="chart === 'kpi'"
                        class="h-9 w-32" />
-            <div v-else-if="chart === 'table'"
+            <div v-else-if="chart === 'table' || chart === 'lineage'"
                  class="flex flex-col gap-2">
                 <USkeleton v-for="i in 5"
                            :key="i"
@@ -210,7 +219,12 @@ const tableColumns = computed<TableColumn<Record<string, unknown>>[]>(() => {
 
         <div v-else
              class="flex animate-appear flex-col gap-3">
-            <div v-if="drawn === 'kpi' && kpi"
+            <WidgetLineage v-if="chart === 'lineage' && lineage"
+                           :lineage="lineage" />
+
+            <template v-else-if="!result" />
+
+            <div v-else-if="drawn === 'kpi' && kpi"
                  class="flex flex-col gap-1">
                 <span class="text-sm text-muted">{{ kpi.label }}</span>
                 <span class="text-3xl font-semibold tabular-nums text-highlighted">{{ kpi.value }}</span>

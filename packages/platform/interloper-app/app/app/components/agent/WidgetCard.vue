@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * The `show_widget` tool call drawn as its widget in the chat, with Save to
- * dashboard. It draws the result the tool returned; an output history elided
+ * dashboard. It draws the result the tool returned (a lineage widget's tree); an output history elided
  * reruns its recipe through the API, and a refusal shows the reason. While
  * the call runs, the card waits under the title the model gave it.
  */
@@ -15,14 +15,14 @@ const props = defineProps<{
 
 const dashboardsStore = useDashboardsStore()
 
-const state = reactive<WidgetState>({ result: null, loading: false, refusal: null, error: null })
+const state = reactive<WidgetState>({ result: null, lineage: null, loading: false, refusal: null, error: null })
 
 const title = computed(() => (props.output && 'title' in props.output ? props.output.title : props.input?.title) ?? 'Widget')
 const chart = computed<WidgetChart>(() => (props.output && 'chart' in props.output ? props.output.chart : props.input?.chart) ?? 'table')
 const recipe = computed(() => (props.output && 'recipe' in props.output ? props.output.recipe : props.input?.recipe))
 
 function rerun() {
-    if (recipe.value) void dashboardsStore.runInto(state, recipe.value)
+    if (recipe.value) void dashboardsStore.runInto(state, { chart: chart.value, recipe: recipe.value })
 }
 
 watch(() => props.output, (output) => {
@@ -30,8 +30,12 @@ watch(() => props.output, (output) => {
         state.loading = true
         return
     }
-    if (output.status === 'success') Object.assign(state, { result: output.result, loading: false, refusal: null, error: null })
-    else if (output.status === 'error') Object.assign(state, { result: null, loading: false, refusal: output.error, error: null })
+    if (output.status === 'success') {
+        const lineage = 'root' in output.result ? output.result : null
+        const result = 'rows' in output.result ? output.result : null
+        Object.assign(state, { result, lineage, loading: false, refusal: null, error: null })
+    }
+    else if (output.status === 'error') Object.assign(state, { result: null, lineage: null, loading: false, refusal: output.error, error: null })
     else rerun()
 }, { immediate: true })
 </script>
@@ -40,12 +44,13 @@ watch(() => props.output, (output) => {
     <Widget :title="title"
             :chart="chart"
             :result="state.result"
+            :lineage="state.lineage"
             :loading="state.loading"
             :refusal="state.refusal"
             :error="state.error"
             :on-retry="rerun"
             class="my-2 w-full bg-elevated">
-        <template v-if="recipe && state.result"
+        <template v-if="recipe && (state.result || state.lineage)"
                   #actions>
             <WidgetSaveMenu :title="title"
                             :chart="chart"

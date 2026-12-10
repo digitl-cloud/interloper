@@ -26,12 +26,12 @@ const refreshing = computed(() => Object.values(states).some(state => state.load
 
 /** A widget's state, created on its first run; one not run yet reads as loading. */
 function stateOf(widget: DashboardWidget): WidgetState {
-    return states[widget.id] ?? { result: null, loading: true, refusal: null, error: null }
+    return states[widget.id] ?? { result: null, lineage: null, loading: true, refusal: null, error: null }
 }
 
 async function runWidget(widget: DashboardWidget) {
-    states[widget.id] ??= { result: null, loading: false, refusal: null, error: null }
-    await dashboardsStore.runInto(states[widget.id]!, widget.recipe)
+    states[widget.id] ??= { result: null, lineage: null, loading: false, refusal: null, error: null }
+    await dashboardsStore.runInto(states[widget.id]!, widget)
 }
 
 async function refresh() {
@@ -76,7 +76,7 @@ useRealtimeSubscription({
     onReconnect: () => void refreshSoon(),
 })
 
-/** KPIs take one column, charts two, tables the row. */
+/** KPIs take one column, charts and lineage trees two, tables the row. */
 function span(chart: WidgetChart) {
     if (chart === 'kpi') return undefined
     if (chart === 'table') return 'sm:col-span-2 lg:col-span-4'
@@ -192,6 +192,7 @@ onMounted(load)
                         :title="widget.title"
                         :chart="widget.chart"
                         :result="stateOf(widget).result"
+                        :lineage="stateOf(widget).lineage"
                         :loading="stateOf(widget).loading"
                         :refusal="stateOf(widget).refusal"
                         :error="stateOf(widget).error"
