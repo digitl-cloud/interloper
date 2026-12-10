@@ -1,3 +1,3 @@
-from interloper_assets.campaign.semantic_layer.schemas.campaign_groups import CampaignGroups
+from interloper_assets.campaign.semantic_layer.schemas.metric_definitions import MetricDefinitions
 
-__all__ = ["CampaignGroups"]
+__all__ = ["MetricDefinitions"]

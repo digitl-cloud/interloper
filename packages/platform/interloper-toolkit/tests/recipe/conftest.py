@@ -160,14 +160,20 @@ class Warehouse:
             )
         return _reference(schema, "dim_accounts", DimAccounts)
 
-    def vocabulary(self, layer: SemanticLayer | None = None) -> Vocabulary:
+    def native(self) -> dict:
         platforms: dict = {}
         for views in self.views:
             merged = platforms.setdefault(views.platform, {})
             for reference in (views.fact, views.campaigns, views.accounts):
                 if reference is not None and reference.schema is not None:
                     merged.update(semantics_of(reference.schema))
-        return Vocabulary(platforms=platforms, layer=layer)
+        return platforms
+
+    def layer(self, *rows: dict[str, Any]) -> SemanticLayer:
+        return SemanticLayer.from_rows(list(rows), self.native())
+
+    def vocabulary(self, layer: SemanticLayer | None = None) -> Vocabulary:
+        return Vocabulary(platforms=self.native(), layer=layer or SemanticLayer())
 
     def query(self, max_rows: int = 100, layer: SemanticLayer | None = None, **recipe: Any) -> RecipeQuery:
         recipe.setdefault("date_range", RANGE)
@@ -176,8 +182,8 @@ class Warehouse:
         )
         return RecipeQuery.from_views(validated, self.views, max_rows, layer)
 
-    def expression(self, max_rows: int = 100, **recipe: Any) -> ibis.Table:
-        return self.query(max_rows, **recipe).expression()
+    def expression(self, max_rows: int = 100, layer: SemanticLayer | None = None, **recipe: Any) -> ibis.Table:
+        return self.query(max_rows, layer, **recipe).expression()
 
     def run(self, max_rows: int = 100, layer: SemanticLayer | None = None, **recipe: Any) -> RecipeResult:
         query = self.query(max_rows, layer, **recipe)

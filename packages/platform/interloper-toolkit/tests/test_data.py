@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from uuid import UUID
 
 import interloper as il
@@ -40,7 +40,6 @@ YESTERDAY = TODAY - dt.timedelta(days=1)
 BEFORE = TODAY - dt.timedelta(days=2)
 DUCKDB_TYPES = {
     str: "VARCHAR",
-    bool: "BOOLEAN",
     int: "BIGINT",
     float: "DOUBLE",
     dt.date: "DATE",
@@ -188,10 +187,9 @@ def seeded(warehouse: Warehouse) -> Warehouse:
     return warehouse
 
 
-def _seed_layer(warehouse: Warehouse, rules: Sequence[tuple]) -> None:
-    names = ("pattern", "campaign_group", "exclude", "priority")
-    rows = [dict(zip(names, rule, strict=True)) for rule in rules]
-    warehouse.seed("campaign", semantic_layer.CampaignSemanticLayer, "campaign_groups", "campaign_groups", rows)
+def _seed_layer(warehouse: Warehouse, rows: Sequence[dict[str, Any]]) -> None:
+    source = semantic_layer.CampaignSemanticLayer
+    warehouse.seed("campaign", source, "metric_definitions", "metric_definitions", list(rows))
 
 
 def _recipe(**fields: Any) -> Recipe:
@@ -445,28 +443,58 @@ class TestRunRecipe:
 
 
 class TestSemanticLayer:
-    RULES = (("summer", "Seasonal", False, 1), ("", "Ignored", True, 1), ("search", None, True, None))
+    MAPPINGS = (
+        {"kind": "mapping", "platform": "bing_ads", "source_metric": "conversions", "metric": "purchases"},
+        {"kind": "mapping", "platform": "bing_ads", "source_metric": "conversion_value", "metric": "revenue"},
+    )
+    COST_PER_ORDER: ClassVar[dict[str, str]] = {
+        "kind": "metric",
+        "metric": "cost_per_order",
+        "label": "Cost per order",
+        "numerator": "cost",
+        "denominator": "purchases",
+        "description": "What one online order costs us",
+    }
 
-    def test_groups_and_exclusions_apply_to_every_recipe(self, ctx: ToolkitContext, seeded: Warehouse):
+    def test_definitions_apply_to_every_recipe(self, ctx: ToolkitContext, seeded: Warehouse):
         seeded.add_star("campaign_semantic_layer")
-        _seed_layer(seeded, self.RULES)
+        _seed_layer(seeded, [*self.MAPPINGS, self.COST_PER_ORDER, {}])
 
-        total = _ok(run_recipe(ctx, _recipe(metrics=["cost"])))
-        grouped = _ok(run_recipe(ctx, _recipe(metrics=["cost"], dimensions=["campaign_group"])))
+        result = _ok(run_recipe(ctx, _recipe(metrics=["roas", "cost_per_order"])))
 
-        assert total.rows == [{"cost": 200.0}]
-        assert total.excluded_campaigns == 1
-        assert grouped.rows == [{"campaign_group": "Seasonal", "cost": 200.0}]
+        assert result.rows == [{"roas": 2.0, "cost_per_order": 55.0}]
+        roas, cost_per_order = result.columns
+        assert roas.organisation_definitions == ["bing_ads: conversion_value counted as revenue"]
+        assert cost_per_order.organisation_definitions == [
+            "Cost per order = cost / purchases (organisation metric)",
+            "bing_ads: conversions counted as purchases",
+        ]
 
-    def test_describe_lists_the_groups_and_exclusions(self, ctx: ToolkitContext, seeded: Warehouse):
+    def test_describe_lists_the_definitions_and_the_skipped_rows(self, ctx: ToolkitContext, seeded: Warehouse):
         seeded.add_star("campaign_semantic_layer")
-        _seed_layer(seeded, [*self.RULES, ("brand", "Brand", None, 2)])
+        invalid = {**self.MAPPINGS[0], "metric": "revenue", "description": "Orders are revenue"}
+        _seed_layer(seeded, [self.MAPPINGS[0], self.COST_PER_ORDER, invalid])
 
         result = describe_vocabulary(ctx)
 
         assert isinstance(result, VocabularyDescription)
-        assert result.campaign_groups == ["Brand", "Seasonal", "Ungrouped"]
-        assert result.excluding_rules == 1
+        [metric] = result.organisation_metrics
+        assert (metric.name, metric.label, metric.formula, metric.unit, metric.description) == (
+            "cost_per_order",
+            "Cost per order",
+            "cost / purchases",
+            "money",
+            "What one online order costs us",
+        )
+        assert [(mapping.platform, mapping.source_metric, mapping.metric) for mapping in result.metric_mappings] == [
+            ("bing_ads", "conversions", "purchases")
+        ]
+        [skipped] = result.skipped_definitions
+        assert skipped.description == "Orders are revenue" and "a mapping keeps the unit" in skipped.reason
+        bing = next(platform for platform in result.platforms if platform.platform == "bing_ads")
+        purchases = next(entry for entry in bing.metrics if entry.name == "purchases")
+        assert purchases.mapped_from == "conversions" and purchases.comparable
+        assert "cost_per_order" in bing.derived_metrics and "cpa" in bing.derived_metrics
 
     def test_an_unmaterialized_layer_changes_nothing(self, ctx: ToolkitContext, seeded: Warehouse):
         seeded.add_star("campaign_semantic_layer")
@@ -474,19 +502,16 @@ class TestSemanticLayer:
         result = _ok(run_recipe(ctx, _recipe(metrics=["cost"])))
         description = describe_vocabulary(ctx)
 
-        assert result.rows == [{"cost": 220.0}] and result.excluded_campaigns == 0
-        assert isinstance(description, VocabularyDescription) and description.campaign_groups is None
-        assert "unknown dimension 'campaign_group'" in _error(
-            run_recipe(ctx, _recipe(metrics=["cost"], dimensions=["campaign_group"]))
-        )
+        assert result.rows == [{"cost": 220.0}] and result.columns[0].organisation_definitions == []
+        assert isinstance(description, VocabularyDescription)
+        assert description.organisation_metrics == description.metric_mappings == description.skipped_definitions == []
+        assert "does not publish" in _error(run_recipe(ctx, _recipe(metrics=["roas"])))
 
     def test_a_layer_on_an_unreachable_destination_is_left_out(
         self, ctx: ToolkitContext, seeded: Warehouse, tmp_path: Path
     ):
         elsewhere = Warehouse(seeded.store, seeded.org_id, tmp_path / "elsewhere.duckdb")
         elsewhere.add_star("campaign_semantic_layer")
-        _seed_layer(elsewhere, self.RULES)
+        _seed_layer(elsewhere, self.MAPPINGS)
 
-        result = _ok(run_recipe(ctx, _recipe(metrics=["cost"])))
-
-        assert result.rows == [{"cost": 220.0}] and result.excluded_campaigns == 0
+        assert "does not publish" in _error(run_recipe(ctx, _recipe(metrics=["roas"])))

@@ -5,20 +5,18 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from interloper_toolkit.recipe.compile import (
     CURRENCY_MAX,
     CURRENCY_MIN,
     CURRENCY_NULLS,
-    EXCLUDED_COUNT,
     OVERLAP_COUNT,
     OVERLAP_MAX,
     OVERLAP_MIN,
-    PRESENT,
     RecipeQuery,
 )
-from interloper_toolkit.recipe.model import DERIVED, Recipe, RecipeError
+from interloper_toolkit.recipe.model import Recipe, RecipeError
 
 __all__ = ["ColumnMeta", "RecipeResult"]
 
@@ -27,7 +25,9 @@ class ColumnMeta(BaseModel):
     """One result column: its label, role, unit, and the selected platforms that do not publish it.
 
     ``currency`` is the one currency of a money column when ``currency`` is not a dimension; with it as a
-    dimension, each row carries its own and ``currency`` is ``None``.
+    dimension, each row carries its own and ``currency`` is ``None``. ``organisation_definitions`` names the
+    organisation's own definitions the column relies on, in words (``bing_ads: conversions counted as purchases``,
+    ``Cost per order = cost / purchases (organisation metric)``); empty when it relies on none.
     """
 
     name: str
@@ -36,6 +36,7 @@ class ColumnMeta(BaseModel):
     unit: str | None
     unavailable_on: list[str]
     currency: str | None = None
+    organisation_definitions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_dimension(cls, query: RecipeQuery, dimension: str) -> ColumnMeta:
@@ -65,8 +66,8 @@ class ColumnMeta(BaseModel):
         Returns:
             The column; a derived metric is ``money`` when it divides money by a count, otherwise a ``ratio``.
         """
-        if metric in DERIVED:
-            derived = DERIVED[metric]
+        derived = query.derived.get(metric)
+        if derived is not None:
             numerator, denominator = (query.semantics(name) for name in (derived.numerator, derived.denominator))
             is_money = numerator is not None and numerator.unit == "money"
             is_money = is_money and (denominator is None or denominator.unit != "money")
@@ -78,6 +79,9 @@ class ColumnMeta(BaseModel):
                 unit="money" if is_money else "ratio",
                 unavailable_on=unavailable,
                 currency=currency if is_money else None,
+                organisation_definitions=query.layer.provenance(
+                    (metric, derived.numerator, derived.denominator), query.validated.platforms
+                ),
             )
         semantics = query.semantics(metric)
         unit = semantics.unit if semantics is not None else None
@@ -88,6 +92,7 @@ class ColumnMeta(BaseModel):
             unit=unit,
             unavailable_on=cls._missing(query, (metric,)),
             currency=currency if unit == "money" else None,
+            organisation_definitions=query.layer.provenance((metric,), query.validated.platforms),
         )
 
     @classmethod
@@ -121,11 +126,7 @@ class ColumnMeta(BaseModel):
 
 
 class RecipeResult(BaseModel):
-    """The rows a recipe returned, its columns, the days and platforms it covered, and the recipe itself.
-
-    ``excluded_campaigns`` counts the distinct campaigns in range on the selected platforms that the organisation's
-    semantic layer left out of every number, 0 without a layer.
-    """
+    """The rows a recipe returned, its columns, the days and platforms it covered, and the recipe itself."""
 
     status: Literal["success"] = "success"
     columns: list[ColumnMeta]
@@ -135,7 +136,6 @@ class RecipeResult(BaseModel):
     platforms: list[str]
     recipe: Recipe
     truncated: bool
-    excluded_campaigns: int = 0
 
     @classmethod
     def from_rows(cls, query: RecipeQuery, rows: list[dict[str, Any]]) -> RecipeResult:
@@ -143,8 +143,7 @@ class RecipeResult(BaseModel):
 
         Args:
             query: The query that returned the rows.
-            rows: Its rows, by column name, up to one past the row limit; with a semantic layer, a padding row with
-                ``_present`` NULL when no group is left, carrying only the summaries.
+            rows: Its rows, by column name, up to one past the row limit.
 
         Returns:
             The result, cut to the row limit, ``truncated`` when ``max_rows`` cut rows off.
@@ -154,10 +153,6 @@ class RecipeResult(BaseModel):
                 ``currency`` as a dimension and the rows carry more than one currency, or some with none.
         """
         recipe = query.validated.recipe
-        excluded = 0
-        if query.layer is not None:
-            excluded = next((row[EXCLUDED_COUNT] for row in rows), None) or 0
-            rows = [row for row in rows if row[PRESENT] is not None]
         overlapping = next((row for row in rows if row[OVERLAP_COUNT]), None)
         if overlapping is not None:
             first, last, count = overlapping[OVERLAP_MIN], overlapping[OVERLAP_MAX], overlapping[OVERLAP_COUNT]
@@ -190,7 +185,6 @@ class RecipeResult(BaseModel):
             platforms=query.validated.platforms,
             recipe=recipe,
             truncated=query.capped and len(rows) > query.row_limit,
-            excluded_campaigns=excluded,
         )
 
     @classmethod

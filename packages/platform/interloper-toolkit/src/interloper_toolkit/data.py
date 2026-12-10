@@ -8,9 +8,9 @@ publish contributes its rows with that dimension's columns NULL. A recipe compil
 reachable from the destination the query runs on.
 
 An organisation with a ``campaign_semantic_layer`` source has its own semantic layer: the rows of its
-``campaign_groups`` table, read once per call from the destination the query runs on, group and exclude campaigns in
-every recipe. A layer whose table lives where the query cannot reach it, or is not materialized yet, is left out, and
-recipes run as they would without it.
+``metric_definitions`` table, read once per call from the destination the query runs on, map platforms' own metrics
+onto the vocabulary and define the organisation's KPIs. A table that lives where the query cannot reach it, or is not
+materialized yet, holds no definitions, and recipes run as they would without it.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ import ibis
 import interloper as il
 from interloper.destination import DatabaseDestination, TableReference
 from interloper.errors import QueryLimitError
+from interloper.semantics import ColumnSemantics
 from interloper.settings import RecipeSettings
 from interloper_db import ComponentDriftError, ComponentQuery, HydrationError
 from pydantic import ValidationError
@@ -48,7 +49,18 @@ logger = logging.getLogger(__name__)
 STAR_SCHEMA_SUFFIX = "_star_schema"
 VIEWS = {"fact_campaign_performance": "fact", "dim_campaigns": "campaigns", "dim_accounts": "accounts"}
 SEMANTIC_LAYER = "campaign_semantic_layer"
-CAMPAIGN_GROUPS = "campaign_groups"
+METRIC_DEFINITIONS = "metric_definitions"
+DEFINITION_COLUMNS = (
+    "kind",
+    "platform",
+    "source_metric",
+    "metric",
+    "label",
+    "numerator",
+    "denominator",
+    "scale",
+    "description",
+)
 
 
 @dataclass(frozen=True)
@@ -195,7 +207,7 @@ class _StarSchemaInstance:
 class _StarSchemas:
     """Every star schema instance of an organisation, the destination a recipe's query runs on, and its semantic layer.
 
-    ``layer_tables`` are the ``campaign_groups`` tables of the organisation's semantic layer sources that a query on
+    ``layer_tables`` are the ``metric_definitions`` tables of the organisation's semantic layer sources that a query on
     ``destination`` can reach.
     """
 
@@ -212,7 +224,7 @@ class _StarSchemas:
 
         Returns:
             Every instance that publishes a campaign fact, the query running on the first one's destination, and the
-            ``campaign_groups`` table of every semantic layer source that destination reaches.
+            ``metric_definitions`` table of every semantic layer source that destination reaches.
 
         Raises:
             RecipeError: The organisation has no star schema, one cannot be loaded, or their views live on
@@ -263,7 +275,7 @@ class _StarSchemas:
 
     @classmethod
     def _layer_tables(cls, layers: list[il.Source], destination: DatabaseDestination) -> list[_StarView]:
-        """Pick each semantic layer source's ``campaign_groups`` table that a query on the destination reaches.
+        """Pick each semantic layer source's ``metric_definitions`` table that a query on the destination reaches.
 
         Args:
             layers: The organisation's hydrated ``campaign_semantic_layer`` sources.
@@ -275,7 +287,7 @@ class _StarSchemas:
         tables: list[_StarView] = []
         for layer in layers:
             for asset in layer.assets:
-                if asset.key != CAMPAIGN_GROUPS:
+                if asset.key != METRIC_DEFINITIONS:
                     continue
                 table = _StarView.from_asset(asset)
                 if table is None or not destination.reaches(table.destination):
@@ -293,28 +305,39 @@ class _StarSchemas:
         """
         return [instance.platform_views for instance in self.instances]
 
-    def semantic_layer(self, *, max_bytes_billed: int) -> SemanticLayer | None:
-        """Read the organisation's campaign rules from every reachable, materialized ``campaign_groups`` table.
+    def semantic_layer(self, *, max_bytes_billed: int) -> SemanticLayer:
+        """Read the organisation's metric definitions from every reachable, materialized ``metric_definitions`` table.
 
         Args:
             max_bytes_billed: The most bytes each read may bill.
 
         Returns:
-            The layer over every table's rules, ``None`` when no table is reachable and materialized. Checking or
-            reading a table fails with a ``RecipeError`` whose backend message is logged, not returned.
+            The layer, its definitions checked against what the platforms publish natively; empty when no table is
+            reachable and materialized. Checking or reading a table fails with a ``RecipeError`` whose backend
+            message is logged, not returned.
         """
         tables = [table for table in self.layer_tables if table.materialized()]
-        if not tables:
-            return None
         rows: list[dict[str, Any]] = []
         for table in tables:
             reference = table_of(table.reference)
-            expression = reference.select("pattern", "campaign_group", "exclude", "priority")
-            rows += self.query(expression, max_bytes_billed=max_bytes_billed)
-        return SemanticLayer.from_rows(rows)
+            columns = [column for column in DEFINITION_COLUMNS if column in reference.columns]
+            rows += self.query(reference.select(*columns), max_bytes_billed=max_bytes_billed)
+        return SemanticLayer.from_rows(rows, self.native) if rows else SemanticLayer()
+
+    @cached_property
+    def native(self) -> dict[str, dict[str, ColumnSemantics]]:
+        """Merge what each platform's instances declare they publish.
+
+        Returns:
+            Each platform to its columns' semantics.
+        """
+        platforms: dict[str, dict[str, ColumnSemantics]] = {}
+        for views in self.views:
+            platforms.setdefault(views.platform, {}).update(views.semantics)
+        return platforms
 
     def vocabulary(self, layer: SemanticLayer | None = None) -> Vocabulary:
-        """Merge what each platform's instances publish.
+        """Describe what each platform publishes, under the organisation's semantic layer.
 
         Args:
             layer: The organisation's semantic layer, ``None`` when it has none.
@@ -322,16 +345,13 @@ class _StarSchemas:
         Returns:
             Each platform to its columns' semantics, and the layer.
         """
-        platforms: dict[str, dict] = {}
-        for views in self.views:
-            platforms.setdefault(views.platform, {}).update(views.semantics)
-        return Vocabulary(platforms=platforms, layer=layer)
+        return Vocabulary(platforms=self.native, layer=layer if layer is not None else SemanticLayer())
 
     def check_materialized(self, query: RecipeQuery) -> None:
         """Make sure every view a recipe reads exists: each selected instance's fact, and the dimensions it joins.
 
         Args:
-            query: The compiled recipe, whose view columns name the dimensions joined.
+            query: The compiled recipe, whose columns name the dimensions joined.
 
         Raises:
             RecipeError: Naming the views that are not materialized yet.
@@ -340,7 +360,7 @@ class _StarSchemas:
             view.label
             for instance in self.instances
             if instance.platform in query.validated.platforms
-            for view in instance.used(query.view_columns)
+            for view in instance.used(query.columns)
             if not view.materialized()
         ]
         if missing:
@@ -394,10 +414,13 @@ def describe_vocabulary(ctx: ToolkitContext) -> VocabularyDescription | ToolErro
     always excluded, since it is not complete yet: relative ranges end yesterday, and an explicit end must be before
     today.
 
-    When the organisation defines its own campaign groups, campaign_groups lists them: 'campaign_group' is then a
-    dimension of every platform, comparable across platforms, usable to group by and to filter on; a campaign no rule
-    matches is 'Ungrouped'. excluding_rules counts the organisation's rules that leave matching campaigns out of every
-    number.
+    The organisation can define what numbers mean for it. metric_mappings lists the platform metrics it counts as a
+    vocabulary metric (bing_ads conversions counted as purchases): that platform then publishes the metric, marked
+    mapped_from, and it compares and sums across platforms like the native one. organisation_metrics lists its own
+    KPIs (name, label, formula, description), used in a recipe like the built-in derived metrics, under the same
+    rules: comparable across platforms only when their inputs are, money only in one currency. skipped_definitions
+    lists the organisation's rows that break a rule and why; mention them when the user asks about a definition.
+    These definitions only add meaning: where the organisation declared nothing, the refusals still apply.
     """
     settings = RecipeSettings.get()
     try:
@@ -421,12 +444,14 @@ def run_recipe(ctx: ToolkitContext, recipe: Recipe) -> RecipeResult | ToolError:
 
     Money summed over several currencies is refused: add 'currency' as a dimension then. Each column says its unit,
     its currency when there is one, and the selected platforms that do not publish it (their rows count nothing
-    towards it). truncated means the row cap cut the result: narrow the recipe or set a limit. excluded_campaigns
-    counts the campaigns the organisation's own rules left out of every number; mention it when it is not 0.
+    towards it). truncated means the row cap cut the result: narrow the recipe or set a limit. A column's
+    organisation_definitions names the organisation's own definitions it relies on (a mapping, a KPI's formula); say
+    so in the answer when it is not empty.
 
     When the tool refuses a metric or a combination, explain the refusal to the user instead of computing the number
-    yourself from other columns. For a platform's own conversion value per cost use conversion_roas, with a single
-    platform or split by platform.
+    yourself from other columns; if the organisation could settle it with a definition (a mapping onto purchases or
+    revenue, a KPI), say so instead of assuming one. For a platform's own conversion value per cost use
+    conversion_roas, with a single platform or split by platform.
     """
     try:
         recipe = Recipe.model_validate(recipe)

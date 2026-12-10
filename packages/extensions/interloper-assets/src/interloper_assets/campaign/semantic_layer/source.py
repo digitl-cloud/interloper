@@ -1,33 +1,39 @@
-"""Campaign semantic layer: the organisation's own campaign groups and exclusions, edited in the app."""
+"""Campaign semantic layer: the organisation's own metric definitions, edited in the app."""
 
 from __future__ import annotations
 
 import interloper as il
 
-from interloper_assets.campaign.semantic_layer.schemas import CampaignGroups
+from interloper_assets.campaign.semantic_layer.schemas import MetricDefinitions
 
 
 @il.source(tags=["Analytics"], icon="carbon:category", maturity="alpha", dataset="campaign")
 class CampaignSemanticLayer(il.Source):
     """The organisation's own semantic layer over its advertising data.
 
-    Campaign names follow each team's conventions, not the platforms'. This
-    source holds the organisation's rules for reading them: a campaign whose
-    name contains a pattern belongs to that pattern's campaign group, the
-    same group on every platform, so spend and results compare across
-    platforms by what the campaigns are for. A rule can also exclude its
-    campaigns (tests, internal or brand-safety campaigns) from every number.
+    Interloper's vocabulary says what each platform's numbers mean and
+    refuses to compare numbers that mean different things. This source
+    holds what the organisation itself defines on top: which of a
+    platform's own metrics count as a vocabulary metric (Bing conversions
+    counted as purchases, so revenue and ROAS compare across platforms),
+    and its own KPIs, such as cost per order.
 
-    The rules are edited in the app and take effect on the next question
-    asked of the data, with nothing to deploy.
+    Definitions add meaning; they never override the vocabulary or its
+    safety rules. A definition cannot replace a metric a platform already
+    publishes, mixed currencies are still refused, and every answer that
+    relies on a definition says so. They are edited in the app and take
+    effect on the next question asked of the data, with nothing to deploy.
     """
 
-    @il.reference(editable=True, schema=CampaignGroups)
-    def campaign_groups(self) -> None:
-        """Campaign groups and exclusions, one rule per row.
+    @il.reference(editable=True, schema=MetricDefinitions)
+    def metric_definitions(self) -> None:
+        """The organisation's metric definitions, one per row.
 
-        A campaign belongs to the group of the first rule whose pattern its
-        name contains, case-insensitively, the lowest priority first; a
-        campaign no rule matches is Ungrouped. A campaign that any rule marked
-        as exclude matches is left out of every number.
+        A mapping row (kind mapping) counts a platform's own metric as a
+        vocabulary metric that platform does not publish, in the same unit:
+        platform bing_ads, source_metric conversions, metric purchases. A
+        metric row (kind metric) defines a KPI as numerator / denominator,
+        multiplied by scale: metric cost_per_order, numerator cost,
+        denominator purchases. A row that breaks a rule is skipped and
+        reported to the assistant, and never stops a question.
         """

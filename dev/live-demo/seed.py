@@ -1,8 +1,8 @@
-"""Seed the live demo's DuckDB warehouse: 90 days of history, the star schema views over it, and the campaign groups.
+"""Seed the live demo's DuckDB warehouse: 90 days of history, the star schema views over it, and the metric definitions.
 
 Run it from anywhere, before `interloper dev` (DuckDB admits one process at a time):
 
-    uv run python dev/live-demo/seed.py            # idempotent: the edited campaign groups and the feed's rows stay
+    uv run python dev/live-demo/seed.py            # idempotent: the edited metric definitions and the feed's rows stay
     uv run python dev/live-demo/seed.py --reset    # delete the warehouse first
 
 The tables are named the way the collection's star schema sources name their views (`<view>__<account>`), read from
@@ -47,11 +47,22 @@ STARS = {
 }
 OBJECTIVES = {"facebook_ads": "OUTCOME_SALES", "bing_ads": None}
 CAMPAIGN_TYPES = {"facebook_ads": "AUCTION", "bing_ads": "Search"}
-CAMPAIGN_GROUPS = [
-    {"pattern": "Black Friday", "campaign_group": "Black Friday", "exclude": False, "priority": 10},
-    {"pattern": "Retargeting", "campaign_group": "Always-on", "exclude": False, "priority": 20},
-    {"pattern": "Search", "campaign_group": "Search", "exclude": False, "priority": 30},
-    {"pattern": "Brand Awareness", "campaign_group": "Brand", "exclude": False, "priority": 40},
+METRIC_DEFINITIONS = [
+    {
+        "kind": "metric",
+        "metric": "cost_per_order",
+        "label": "Cost per order",
+        "numerator": "cost",
+        "denominator": "purchases",
+        "description": "What one online order costs us",
+    },
+    {
+        "kind": "metric",
+        "metric": "click_to_order_rate",
+        "label": "Click-to-order rate",
+        "numerator": "purchases",
+        "denominator": "clicks",
+    },
 ]
 
 
@@ -120,7 +131,7 @@ def view_name(star: il.Source, key: str) -> tuple[str, str]:
 
 
 def seed(connection: duckdb.DuckDBPyConnection) -> None:
-    """Write the history, the dimensions, the fact views and the starting campaign groups.
+    """Write the history, the dimensions, the fact views and the starting metric definitions.
 
     Args:
         connection: The warehouse.
@@ -199,9 +210,10 @@ def seed(connection: duckdb.DuckDBPyConnection) -> None:
 
     layer = next(iter(CampaignSemanticLayer().assets))
     layer_name = (layer.dataset, layer.table)
+    connection.execute(f"DROP TABLE IF EXISTS {quoted(layer.dataset, 'campaign_groups')}")
     create_table(connection, layer_name, layer.schema)
     if connection.execute(f"SELECT count(*) FROM {quoted(*layer_name)}").fetchone() == (0,):
-        replace_table(connection, layer_name, layer.schema, CAMPAIGN_GROUPS)
+        replace_table(connection, layer_name, layer.schema, METRIC_DEFINITIONS)
 
 
 def main() -> None:

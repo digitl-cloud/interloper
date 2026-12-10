@@ -13,8 +13,9 @@ answers with a live widget, the widget saved to a dashboard, and the dashboard u
   `demo_ads_feed` source, and a cron job running the feed every minute.
 - `seed.py`: writes the warehouse: 90 days of history ending the day before yesterday, the `dim_campaigns` and
   `dim_accounts` tables at the names the star schemas publish (`facebook_ads.dim_campaigns__1001`,
-  `bing_ads.dim_campaigns__b_01`, ...), each `fact_campaign_performance__<account>` as a view, and a starting set of
-  campaign groups in `campaign.campaign_groups`.
+  `bing_ads.dim_campaigns__b_01`, ...), each `fact_campaign_performance__<account>` as a view, and two organisation
+  KPIs in `campaign.metric_definitions`: `cost_per_order` (cost / purchases) and `click_to_order_rate`
+  (purchases / clicks). The Bing mapping is left out on purpose: the demo adds it live.
 - `demo_feed.py`: the source `DemoAdsFeed`, whose asset `campaign_day` writes yesterday's rows for every campaign,
   restated on each run a little more complete (spend, clicks and purchases grow as late data would), through the
   normal destination write, so each run is an execution the dashboards refresh on.
@@ -60,21 +61,28 @@ collection in a database of its own beside the configured one. The warehouse is 
 
 ## Demo script
 
-1. **The semantic layer.** Open Sources, the `Campaign Semantic Layer`, and the asset `campaign_groups`. Show the
-   rules: "Black Friday" is Black Friday, "Retargeting" is Always-on, "Search" is Search, "Brand Awareness" is Brand.
-   Edit one (rename Always-on to Retargeting), Save and run.
-2. **Ask the assistant.** "Show weekly spend by campaign group for the last 90 days": a line chart, split by currency,
-   with the group just renamed. Then "Top Facebook campaigns by ROAS last 30 days as a table".
-3. **A refused question.** "Total spend across all currencies": the recipe engine refuses to add EUR to CHF and the
+1. **A refused question.** Ask the assistant "ROAS for Facebook and Bing together, last 30 days, EUR accounts". The
+   recipe engine refuses it: Bing publishes no `revenue` (it reports conversions, whose meaning is Bing's), so the
+   two platforms' ROAS does not compare. The assistant explains why instead of guessing.
+2. **The semantic layer.** Open Assets, the `Campaign Semantic Layer`, the asset `metric_definitions`, and the table
+   icon next to Edit. Show the two KPIs already defined (`cost_per_order`, `click_to_order_rate`). Add two rows:
+   - kind `mapping`, platform `bing_ads`, source_metric `conversions`, metric `purchases`;
+   - kind `mapping`, platform `bing_ads`, source_metric `conversion_value`, metric `revenue`.
+
+   Save and run. The organisation has now said what Bing's conversions mean for it; nothing is deployed.
+3. **Ask again.** The same question is answered, and the widget notes the definition it relies on
+   ("bing_ads: conversion_value counted as revenue").
+4. **The client's KPI.** "Cost per order by platform last 30 days": the organisation's own metric, labelled
+   "Cost per order", computed as total cost over total purchases per platform, Bing's purchases through the mapping,
+   and the widget says so. The rules still hold: Facebook has a CHF account, so the cost per order is split by
+   currency (or narrowed to EUR accounts) rather than adding EUR to CHF, as for any money.
+5. **A refused sum.** "Total spend across all currencies": the recipe engine refuses to add EUR to CHF and the
    assistant explains why, and offers spend by currency instead.
-4. **Save widgets.** On each widget card, Save to dashboard, the first into a new dashboard ("Demo").
-5. **Live updates.** Open Dashboards, "Demo". Ask for "Yesterday's spend by currency as a KPI" and save it too: every
+6. **Save widgets.** On each widget card, Save to dashboard, the first into a new dashboard ("Demo").
+7. **Live updates.** Open Dashboards, "Demo". Ask for "Yesterday's spend by currency as a KPI" and save it too: every
    minute the feed restates yesterday, the run's execution succeeds, and the widgets rerun their recipes, so
    yesterday's spend climbs each minute with no AI involved. The feed compresses a day of late data into an hour:
    yesterday grows from half to complete through each hour and starts over at the full hour, so run the demo within
    one hour.
-6. **Exclude a campaign.** Back in `campaign_groups`, add a rule `pattern: Brand Awareness`, `exclude: true`, Save and
-   run. The dashboard drops the campaign from every widget on its next refresh, and the assistant's next answer says
-   one campaign was excluded.
 
 Before the next demo, reset: `uv run python seed.py --reset`.

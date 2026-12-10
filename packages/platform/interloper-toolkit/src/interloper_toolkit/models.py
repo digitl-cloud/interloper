@@ -30,7 +30,6 @@ from uuid import UUID
 
 from interloper.connection import CheckResult
 from interloper.errors import QueryLimitError
-from interloper.semantics import ColumnSemantics
 from interloper_db.models import Backfill, Component, Event, Execution, Run
 from interloper_db.store.insights import (
     Activity,
@@ -45,7 +44,8 @@ from interloper_db.store.insights import (
 )
 from pydantic import BaseModel
 
-from interloper_toolkit.recipe.model import DERIVED, RecipeError, RelativeRange
+from interloper_toolkit.recipe.layer import MetricMapping, OrganisationMetric, SkippedDefinition
+from interloper_toolkit.recipe.model import RecipeError, RelativeRange
 from interloper_toolkit.recipe.validate import Vocabulary
 
 logger = logging.getLogger(__name__)
@@ -1047,12 +1047,17 @@ class AssetCoverage(BaseModel):
 
 
 class VocabularyMetric(BaseModel):
-    """A metric a platform publishes: its label, its unit and whether it means the same on every platform."""
+    """A metric a platform publishes: its label, its unit and whether it means the same on every platform.
+
+    ``mapped_from`` is the platform's own column the organisation counts as this metric, ``None`` for a metric the
+    platform publishes itself.
+    """
 
     name: str
     label: str
     unit: str | None
     comparable: bool
+    mapped_from: str | None = None
 
 
 class VocabularyDimension(BaseModel):
@@ -1071,19 +1076,25 @@ class PlatformVocabulary(BaseModel):
     derived_metrics: list[str]
 
     @classmethod
-    def from_semantics(cls, platform: str, semantics: dict[str, ColumnSemantics]) -> PlatformVocabulary:
-        """Describe a platform from its columns' declared semantics.
+    def from_vocabulary(cls, vocabulary: Vocabulary, platform: str) -> PlatformVocabulary:
+        """Describe one platform of a vocabulary, the organisation's mappings and KPIs included.
 
         Args:
-            platform: The platform's name.
-            semantics: Each column it publishes to its semantics.
+            vocabulary: What each platform publishes.
+            platform: The platform's name, a key of the vocabulary's platforms.
 
         Returns:
             The platform's metrics and dimensions, and each derived metric whose two inputs it publishes.
         """
+        semantics = vocabulary.columns[platform]
+        mapped = vocabulary.layer.mapped(platform)
         metrics = [
             VocabularyMetric(
-                name=name, label=name.replace("_", " ").title(), unit=column.unit, comparable=column.comparable
+                name=name,
+                label=name.replace("_", " ").title(),
+                unit=column.unit,
+                comparable=column.comparable,
+                mapped_from=mapped[name].source_metric if name in mapped else None,
             )
             for name, column in semantics.items()
             if column.role == "metric"
@@ -1094,43 +1105,124 @@ class PlatformVocabulary(BaseModel):
             if column.role == "dimension"
         ]
         published = {metric.name for metric in metrics}
-        derived = [name for name, ratio in DERIVED.items() if {ratio.numerator, ratio.denominator} <= published]
+        derived = [
+            name for name, ratio in vocabulary.derived.items() if {ratio.numerator, ratio.denominator} <= published
+        ]
         return cls(platform=platform, metrics=metrics, dimensions=dimensions, derived_metrics=derived)
 
 
+class OrganisationMetricDescription(BaseModel):
+    """One of the organisation's own KPIs: a ratio of two summed metrics, scaled."""
+
+    name: str
+    label: str
+    formula: str
+    unit: str
+    description: str | None
+
+    @classmethod
+    def from_metric(cls, metric: OrganisationMetric) -> OrganisationMetricDescription:
+        """Describe a KPI for the model.
+
+        Args:
+            metric: The organisation's KPI.
+
+        Returns:
+            Its name, label, formula (``cost / purchases``), unit and the organisation's description.
+        """
+        return cls(
+            name=metric.name,
+            label=metric.label,
+            formula=metric.formula,
+            unit=metric.unit,
+            description=metric.description,
+        )
+
+
+class MetricMappingDescription(BaseModel):
+    """One of the organisation's mappings: a platform's own metric counted as a vocabulary metric."""
+
+    platform: str
+    source_metric: str
+    metric: str
+    description: str | None
+
+    @classmethod
+    def from_mapping(cls, mapping: MetricMapping) -> MetricMappingDescription:
+        """Describe a mapping for the model.
+
+        Args:
+            mapping: The organisation's mapping.
+
+        Returns:
+            Its platform, the platform's column, the metric it counts as and the organisation's description.
+        """
+        return cls(
+            platform=mapping.platform,
+            source_metric=mapping.source_metric,
+            metric=mapping.metric,
+            description=mapping.description,
+        )
+
+
+class SkippedDefinitionDescription(BaseModel):
+    """A row of the organisation's metric definitions that was left out, and why."""
+
+    definition: str
+    reason: str
+    description: str | None
+
+    @classmethod
+    def from_skipped(cls, skipped: SkippedDefinition) -> SkippedDefinitionDescription:
+        """Describe a skipped row for the model.
+
+        Args:
+            skipped: The skipped row.
+
+        Returns:
+            What the row tried to define, why it was skipped and the row's own description.
+        """
+        return cls(definition=skipped.definition, reason=skipped.reason, description=skipped.description)
+
+
 class VocabularyDescription(BaseModel):
-    """Every platform's vocabulary, the organisation's timezone, and the date ranges a recipe takes."""
+    """Every platform's vocabulary, the organisation's definitions, its timezone, and the date ranges a recipe takes.
+
+    ``organisation_metrics`` and ``metric_mappings`` are the organisation's definitions in effect;
+    ``skipped_definitions`` the rows of its definitions that break a rule, left out of every recipe. All three are
+    empty without definitions.
+    """
 
     status: Literal["success"] = "success"
     platforms: list[PlatformVocabulary]
     timezone: str
     relative_ranges: list[str]
     max_days: int
-    campaign_groups: list[str] | None = None
-    excluding_rules: int = 0
+    organisation_metrics: list[OrganisationMetricDescription] = []
+    metric_mappings: list[MetricMappingDescription] = []
+    skipped_definitions: list[SkippedDefinitionDescription] = []
 
     @classmethod
     def from_vocabulary(cls, vocabulary: Vocabulary, *, timezone: str, max_days: int) -> VocabularyDescription:
         """Describe a vocabulary for the model.
 
         Args:
-            vocabulary: What each platform publishes.
+            vocabulary: What each platform publishes, and the organisation's semantic layer.
             timezone: The IANA timezone the organisation's days are counted in.
             max_days: The longest date range a recipe may span.
 
         Returns:
-            The description, platforms sorted by name; with a semantic layer, its campaign groups (``Ungrouped``
-            last) and how many of its rules exclude campaigns.
+            The description, platforms sorted by name, then the organisation's KPIs, mappings and skipped rows.
         """
         layer = vocabulary.layer
         return cls(
             platforms=[
-                PlatformVocabulary.from_semantics(platform, vocabulary.platforms[platform])
-                for platform in sorted(vocabulary.platforms)
+                PlatformVocabulary.from_vocabulary(vocabulary, platform) for platform in sorted(vocabulary.platforms)
             ],
             timezone=timezone,
             relative_ranges=list(get_args(RelativeRange)),
             max_days=max_days,
-            campaign_groups=layer.groups if layer is not None else None,
-            excluding_rules=layer.exclusions if layer is not None else 0,
+            organisation_metrics=[OrganisationMetricDescription.from_metric(metric) for metric in layer.metrics],
+            metric_mappings=[MetricMappingDescription.from_mapping(mapping) for mapping in layer.mappings],
+            skipped_definitions=[SkippedDefinitionDescription.from_skipped(row) for row in layer.skipped],
         )
