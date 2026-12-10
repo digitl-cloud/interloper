@@ -15,7 +15,12 @@ from interloper_db import engine as engine_module
 from interloper_db.models import Identity, OAuthClient, Organisation, Profile, Token, UserOrganisation, table_of
 from interloper_db.store import Store
 from interloper_toolkit import ToolkitContext
-from interloper_toolkit.models import ToolError
+from interloper_toolkit.models import (
+    MetricMappingDescription,
+    SkippedDefinitionDescription,
+    ToolError,
+    VocabularyDescription,
+)
 from interloper_toolkit.recipe import Recipe, RecipeResult
 from interloper_toolkit.recipe.result import ColumnMeta
 from sqlalchemy import event
@@ -121,3 +126,53 @@ class TestRunRecipe:
         client, _, _ = client_and_org
 
         assert client.post("/recipes/run", json={"recipe": {"metrics": ["cost"]}}).status_code == 422
+
+
+class TestDescribeVocabulary:
+    def test_a_viewer_gets_the_vocabulary_with_the_organisations_definitions(
+        self, client_and_org: tuple[TestClient, Store, Any], monkeypatch: pytest.MonkeyPatch
+    ):
+        client, _, org = client_and_org
+        contexts: list[ToolkitContext] = []
+        fake = VocabularyDescription(
+            platforms=[],
+            timezone="Europe/Berlin",
+            relative_ranges=["last_7_days"],
+            max_days=400,
+            metric_mappings=[
+                MetricMappingDescription(
+                    platform="bing_ads", source_metric="conversions", metric="purchases", description=None
+                )
+            ],
+            skipped_definitions=[
+                SkippedDefinitionDescription(definition="metric cpc", reason="taken", description=None)
+            ],
+        )
+
+        def fake_describe(context: ToolkitContext) -> VocabularyDescription:
+            contexts.append(context)
+            return fake
+
+        monkeypatch.setattr(recipes_module, "describe_vocabulary", fake_describe)
+
+        response = client.get("/recipes/vocabulary")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["status"] == "success"
+        assert body["timezone"] == "Europe/Berlin"
+        assert body["metric_mappings"][0]["metric"] == "purchases"
+        assert body["skipped_definitions"] == [{"definition": "metric cpc", "reason": "taken", "description": None}]
+        assert contexts[0].org_id == org.id
+        assert contexts[0].role == "viewer"
+
+    def test_a_tool_error_is_a_422_with_its_text(
+        self, client_and_org: tuple[TestClient, Store, Any], monkeypatch: pytest.MonkeyPatch
+    ):
+        client, _, _ = client_and_org
+        monkeypatch.setattr(recipes_module, "describe_vocabulary", lambda context: ToolError(error="no star schema"))
+
+        response = client.get("/recipes/vocabulary")
+
+        assert response.status_code == 422
+        assert response.json() == {"detail": "no star schema"}

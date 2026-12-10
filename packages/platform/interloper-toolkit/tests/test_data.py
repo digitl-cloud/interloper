@@ -82,7 +82,7 @@ class Warehouse:
 
     def seed(self, dataset: str, source: type[il.Source], view: str, table: str, rows: list[dict[str, Any]]) -> None:
         schema = getattr(source, view).schema
-        columns = {spec.name: DUCKDB_TYPES[spec.type] for spec in schema.field_specs()}
+        columns = {spec.name: DUCKDB_TYPES.get(spec.type, "VARCHAR") for spec in schema.field_specs()}
         with duckdb.connect(str(self.path)) as connection:
             connection.execute(f'CREATE SCHEMA IF NOT EXISTS "{dataset}"')
             definition = ", ".join(f'"{name}" {kind}' for name, kind in columns.items())

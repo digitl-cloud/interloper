@@ -1,9 +1,11 @@
+from typing import Literal
+
 from interloper import Schema
 from pydantic import Field
 
 
 class MetricDefinitions(Schema):
-    kind: str | None = Field(
+    kind: Literal["mapping", "metric"] | None = Field(
         default=None,
         description="mapping (a platform's own metric counted as a vocabulary metric) or metric (an organisation KPI).",
     )

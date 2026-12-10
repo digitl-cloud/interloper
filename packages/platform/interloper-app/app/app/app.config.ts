@@ -474,6 +474,8 @@ export default defineAppConfig({
     window: 'i-lucide-calendar-range',
     partition: 'i-lucide-layers',
     rows: 'i-lucide-rows-3',
+    mapping: 'i-lucide-arrow-right-left',
+    kpi: 'i-lucide-divide',
     extension: 'i-lucide-puzzle',
     expandAll: 'i-lucide-unfold-vertical',
     collapseAll: 'i-lucide-fold-vertical',

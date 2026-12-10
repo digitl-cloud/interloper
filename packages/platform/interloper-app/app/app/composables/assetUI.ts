@@ -1,5 +1,5 @@
 import type { Component, InjectionKey, Ref } from 'vue'
-import { LazyAssetsRowsTable, LazyAssetsTableEditor, LazyAssetsUIModal } from '#components'
+import { LazyAssetsMetricDefinitionsEditor, LazyAssetsRowsTable, LazyAssetsTableEditor, LazyAssetsUIModal } from '#components'
 import { extensionAssetUI } from '~/composables/extensions'
 import { qualifiedKey } from '~/types/catalog'
 import type { ComponentRecord } from '~/types/component'
@@ -7,10 +7,18 @@ import type { ComponentRecord } from '~/types/component'
 /** Where the asset UI modal puts the shown tab's actions: its header, beside the close button. */
 export const ASSET_UI_ACTIONS: InjectionKey<Ref<HTMLElement | undefined>> = Symbol('asset-ui-actions')
 
+/**
+ * Editors the app ships for editable references it knows, by qualified asset key, in place of the
+ * grid editor; an extension's UI still wins over them.
+ */
+const BUILT_IN_EDITORS: Record<string, Component> = {
+    'campaign_semantic_layer.metric_definitions': LazyAssetsMetricDefinitionsEditor,
+}
+
 /** How an asset shows in the asset UI modal: its tab, the action that opens it, and what the tab renders. */
 export interface AssetUITab {
     asset: ComponentRecord
-    /** What the tab renders: an extension's UI, an editable reference's grid editor, or an asset's rows. */
+    /** What the tab renders: an extension's UI, an editable reference's editor (built in, else the grid), or an asset's rows. */
     kind: 'extension' | 'editor' | 'rows'
     /** The tab's label: the extension UI's own, else the asset's name. */
     label: string
@@ -23,7 +31,8 @@ export interface AssetUITab {
 
 /**
  * The UIs an asset opens in, in one modal per source: the UI an extension
- * contributed, else the grid editor of an editable asset, else its row preview.
+ * contributed, else the editor of an editable asset (one the app ships for it, else the grid),
+ * else its row preview.
  */
 export function useAssetUI() {
     const catalogStore = useCatalogStore()
@@ -40,7 +49,7 @@ export function useAssetUI() {
         }
         const definition = catalogStore.getAssetDefinition(key)
         if (definition?.editable)
-            return { asset, kind: 'editor', label: definition.name, action: 'Edit', icon: appConfig.icons.edit, component: LazyAssetsTableEditor }
+            return { asset, kind: 'editor', label: definition.name, action: 'Edit', icon: appConfig.icons.edit, component: BUILT_IN_EDITORS[key] ?? LazyAssetsTableEditor }
         return undefined
     }
 
