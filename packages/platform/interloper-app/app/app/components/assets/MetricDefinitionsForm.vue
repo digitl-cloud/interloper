@@ -503,9 +503,9 @@ async function save() {
                         <USelect :model-value="mapping.sourceMetric ?? undefined"
                                  :items="sourceOptions(mapping)"
                                  value-key="value"
-                                 placeholder="Its metric"
+                                 :placeholder="mapping.platform && !sourceOptions(mapping).length ? 'Nothing to map' : 'Its metric'"
                                  aria-label="The platform's metric"
-                                 :disabled="!mapping.platform"
+                                 :disabled="!mapping.platform || !sourceOptions(mapping).length"
                                  class="w-44"
                                  @update:model-value="setSourceMetric(mapping, String($event))" />
                         <span>as</span>
