@@ -2,6 +2,37 @@
 
 <!-- version list -->
 
+## v0.153.0 (2026-12-10)
+
+### Refactoring
+
+- File formats are a registry and Parquet moves to interloper-arrow
+  ([`79f4789`](https://github.com/digitl-cloud/interloper/commit/79f4789b338b88e9be516eaac5fd9d98b1c8ed7e))
+
+- One wire shape for a component reference and an edge
+  ([`934bb62`](https://github.com/digitl-cloud/interloper/commit/934bb628c1f0f63d1c186e3d4966663fdee5d295))
+
+- Responses nest the component they name
+  ([`8ad2197`](https://github.com/digitl-cloud/interloper/commit/8ad21977cb9dda8dfd7c19a93f706cb035eb246f))
+
+- The platform's component ref replaces the outline
+  ([`99333b0`](https://github.com/digitl-cloud/interloper/commit/99333b04533308b3ea42eaf7e87fd83379e9c3fd))
+
+### Breaking Changes
+
+- A run or backfill (API, overview recent, realtime record, toolkit) carries component {id, kind,
+  key, source_key, parent_id, name}, null once its target is deleted, in place of component_kind,
+  component_key and component_name; the API drops component_id, the realtime record keeps it. The
+  overview's attention nests component, upcoming nests job, coverage sources nest component, and
+  name no longer falls back to the key: label with name ?? key. The toolkit's run and backfill tools
+  answer RunResponse and BackfillResponse (execution_counts or run_counts where they list or read
+  one); job_health, run_stats and error_breakdown rows nest job, pipeline_overview attention nests
+  component, asset_coverage rows nest asset. RunResponse and BackfillResponse import from
+  interloper_db, and their from_run and from_backfill take a collection. JobOutcome.job and
+  KeyCoverage.asset replace their flat fields. A local SQLite database made before this release is
+  refused: delete .interloper/.
+
+
 ## v0.152.0 (2026-12-09)
 
 ### Bug Fixes
