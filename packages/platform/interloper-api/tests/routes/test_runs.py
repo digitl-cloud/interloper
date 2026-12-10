@@ -109,6 +109,7 @@ class FakeStore:
             spec=self._spec,
         )
         self.components = SimpleNamespace()
+        self.collection = lambda org_id: SimpleNamespace()
         self.executions = SimpleNamespace(counts=lambda run_ids: {}, list=self._list_executions)
 
     def _get_run(self, run_id: UUID):
@@ -395,6 +396,18 @@ def _viewer_client(store: FakeStore) -> TestClient:
     """
     store.role = "viewer"
     return _client(store)
+
+
+def test_a_run_response_nests_its_component(store: FakeStore) -> None:
+    run_id = uuid4()
+    store.listed_runs = [_fake_run(run_id)]
+
+    listed = _viewer_client(store).get("/runs").json()["items"][0]
+    fetched = _viewer_client(store).get(f"/runs/{run_id}").json()
+
+    for body in (listed, fetched):
+        assert body["component"] is None
+        assert not [key for key in body if key.startswith("component_")]
 
 
 def test_list_runs_is_a_page(store: FakeStore) -> None:

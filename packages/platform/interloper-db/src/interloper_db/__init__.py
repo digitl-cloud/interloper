@@ -42,6 +42,7 @@ from interloper_db.models import (
 from interloper_db.provision import bootstrap, create_all, downgrade, ensure_database, upgrade
 from interloper_db.store import (
     BackfillQuery,
+    BackfillResponse,
     ComponentQuery,
     ComponentReading,
     DeleteImpact,
@@ -54,6 +55,7 @@ from interloper_db.store import (
     ProfileQuery,
     RelationQuery,
     RunQuery,
+    RunResponse,
     Store,
     UsageQuery,
 )
@@ -67,6 +69,7 @@ __all__ = [
     "AuthorizationCode",
     "Backfill",
     "BackfillQuery",
+    "BackfillResponse",
     "BackfillStatus",
     "Component",
     "ComponentExistsError",
@@ -102,6 +105,7 @@ __all__ = [
     "Role",
     "Run",
     "RunQuery",
+    "RunResponse",
     "RunStatus",
     "SQLiteRevisionError",
     "Store",

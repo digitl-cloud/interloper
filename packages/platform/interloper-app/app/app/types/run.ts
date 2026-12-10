@@ -1,10 +1,10 @@
+import type { ComponentRef } from '~/types/component'
+
 export interface Run {
     id: string
     org_id: string
-    component_id: string | null
-    component_kind: string | null
-    component_key: string | null
-    component_name: string | null
+    /** What the run targets; null if the target was deleted. */
+    component: ComponentRef | null
     backfill_id: string | null
     partition_key: string | null
     status: string

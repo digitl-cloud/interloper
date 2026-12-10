@@ -7,7 +7,8 @@ tables) so status transitions are exercised against real SQL.
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from types import SimpleNamespace
 from typing import Any, ClassVar
 from uuid import UUID, uuid4
@@ -17,11 +18,11 @@ import pytest
 from interloper import runner
 from interloper.errors import ConfigError, DAGError, PartitionError
 from pydantic import ValidationError
-from sqlalchemy import event
+from sqlalchemy import Engine, event
 from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, col, select
 
-from interloper_db import ComponentLoadError, ConflictError, NotFoundError
+from interloper_db import ComponentLoadError, ConflictError, NotFoundError, RunResponse
 from interloper_db import engine as engine_module
 from interloper_db.crypto import hash_token
 from interloper_db.models import (
@@ -39,7 +40,7 @@ from interloper_db.models import (
     table_of,
 )
 from interloper_db.settings import QuotaSettings
-from interloper_db.store import Collection, EventQuery, PageQuery, RunQuery, Store
+from interloper_db.store import Collection, ComponentRef, EventQuery, PageQuery, RunQuery, Store
 from interloper_db.store.quotas import METRIC_SUCCESSFUL_RUNS, UsageLedger
 from interloper_db.store.runs import partition_key_range, partition_keys_overlapping
 
@@ -603,6 +604,125 @@ class TestTargetResolution:
         retry = store.runs.retry(run.id)
 
         assert retry.billable is False
+
+
+@contextmanager
+def _statements(engine: Engine) -> Generator[list[str]]:
+    sent: list[str] = []
+
+    def record(_connection, _cursor, statement, *_) -> None:
+        sent.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield sent
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+def _shop_orders(store: Store) -> tuple[Component, UUID]:
+    """Create the ``shop`` source and return it with the id of its ``orders`` asset.
+
+    Args:
+        store: The store under test, its catalog carrying the shop source.
+
+    Returns:
+        The source row and the asset's id.
+    """
+    connection = store.components.create(_ORG_ID, kind="connection", key="shop_connection", config={})
+    source = store.components.create(_ORG_ID, kind="source", key="shop", relations={"connection": [connection.id]})
+    return source, _child(source, "orders").id
+
+
+class TestRunResponse:
+    """A run's response nests its target as a reference, however the row was read."""
+
+    def test_a_run_nests_its_target_as_a_reference(self, store: Store):
+        job = _component(store, kind="job", name="nightly")
+        run = store.runs.create(_ORG_ID, component_id=job)
+
+        response = RunResponse.from_run(store.runs.get(run.id), store.collection(_ORG_ID))
+
+        assert response.component is not None
+        assert response.component.id == str(job)
+        assert response.component.kind == "job"
+        assert response.component.name == "nightly"
+        assert response.component.source_key is None
+        assert "component_id" not in response.model_dump()
+
+    def test_a_run_of_an_asset_names_its_source(self, store: Store):
+        source, orders = _shop_orders(store)
+        store.runs.create(_ORG_ID, component_id=orders)
+
+        [item] = store.runs.list(_ORG_ID, RunQuery()).items
+        response = RunResponse.from_run(item, store.collection(_ORG_ID))
+
+        assert response.component is not None
+        assert response.component.source_key == "shop"
+        assert response.component.parent_id == str(source.id)
+
+    def test_a_queued_run_of_an_asset_names_its_source_detached(self, store: Store):
+        source, orders = _shop_orders(store)
+        collection = store.collection(_ORG_ID)
+
+        queued = RunResponse.from_run(store.runs.create(_ORG_ID, component_id=orders), collection)
+        failed = store.runs.create(_ORG_ID, component_id=orders)
+        store.runs.fail(failed.id, "failed")
+        retried = RunResponse.from_run(store.runs.retry(failed.id), collection)
+
+        for response in (queued, retried):
+            assert response.component is not None
+            assert response.component.source_key == "shop"
+            assert response.component.parent_id == str(source.id)
+
+    def test_a_run_whose_target_was_deleted_nests_none(self, store: Store):
+        target = _component(store, kind="job")
+        created = store.runs.create(_ORG_ID, component_id=target)
+        with Session(store.engine) as session:
+            run_row = session.get(Run, created.id)
+            component = session.get(Component, target)
+            assert run_row is not None and component is not None
+            run_row.component_id = None
+            session.add(run_row)
+            session.delete(component)
+            session.commit()
+
+        response = RunResponse.from_run(store.runs.get(created.id), store.collection(_ORG_ID))
+
+        assert response.component is None
+
+    def test_a_run_listing_nests_its_targets_in_the_same_statements(self, store: Store):
+        _source, orders = _shop_orders(store)
+        collection = store.collection(_ORG_ID)
+
+        def listed() -> list[str]:
+            with _statements(store.engine) as sent:
+                page = store.runs.list(_ORG_ID, RunQuery())
+                sent_before_nesting = len(sent)
+                [RunResponse.from_run(run, collection) for run in page.items]
+            assert len(sent) == sent_before_nesting
+            return sent
+
+        store.runs.create(_ORG_ID, component_id=orders)
+        one = listed()
+        for _ in range(4):
+            store.runs.create(_ORG_ID, component_id=orders)
+        five = listed()
+
+        assert len(five) == len(one)
+
+    def test_a_run_listing_names_each_target_once(self, store: Store):
+        _source, orders = _shop_orders(store)
+        for _ in range(3):
+            store.runs.create(_ORG_ID, component_id=orders)
+        collection = store.collection(_ORG_ID)
+
+        responses = [RunResponse.from_run(run, collection) for run in store.runs.list(_ORG_ID, RunQuery()).items]
+
+        named = {id(response.component) for response in responses}
+        assert len(responses) == 3
+        assert len(named) == 1
+        assert responses[0].component == ComponentRef.from_row(store.components.get(orders), collection)
 
 
 class TestStackIdentity:

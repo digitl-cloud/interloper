@@ -1,3 +1,4 @@
+import type { ComponentRef } from '~/types/component'
 import type { Run } from '~/types/run'
 
 export interface HourBucket {
@@ -12,14 +13,12 @@ export interface AttentionItem {
     title: string
     target: string | null
     since: string | null
-    component_id: string | null
-    component_kind: string | null
+    component: ComponentRef | null
     run_id: string | null
 }
 
 export interface UpcomingRun {
-    job_id: string
-    job_name: string
+    job: ComponentRef
     next_run_at: string
     start_key: string | null
     end_key: string | null
@@ -62,10 +61,7 @@ export interface CoverageDays {
 
 /** A calendar group, a source with its assets or a standalone asset, and its days. */
 export interface CoverageSource extends CoverageDays {
-    id: string
-    key: string
-    name: string
-    kind: 'source' | 'asset'
+    component: ComponentRef
     failed_run_ids: Record<string, string>
 }
 

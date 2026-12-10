@@ -1,4 +1,4 @@
-"""The change notifications migration 0002 sends on Postgres, as SQLite triggers."""
+"""The change notifications migrations 0002 and 0007 send on Postgres, as SQLite triggers."""
 
 from __future__ import annotations
 
@@ -10,13 +10,14 @@ from sqlmodel import SQLModel
 
 
 class Notification(NamedTuple):
-    """How one table's changes are notified, as 0002's trigger on it notifies them.
+    """How one table's changes are notified, as the Postgres trigger on it notifies them.
 
     Attributes:
         operations: The operations notified (``INSERT``, ``UPDATE``, ``DELETE``).
         columns: The columns the record carries; every column when ``None``.
-        target: Whether the record also names the row's component: its kind,
-            key and name.
+        target: Whether the record also nests the row's component as a
+            reference, under ``component``: its id, kind, key, source key,
+            parent id and name; ``null`` when the row names none.
         update_when: The condition an update must meet to be notified;
             every update when ``None``.
     """
@@ -28,7 +29,7 @@ class Notification(NamedTuple):
 
 
 class SQLiteNotifications:
-    """0002's notifying triggers on SQLite: the same tables, conditions and payload, sent with ``notify()``.
+    """Postgres's notifying triggers on SQLite: the same tables, conditions and payload, sent with ``notify()``.
 
     Each record is built from the table's columns, so it follows the models.
     """
@@ -44,7 +45,7 @@ class SQLiteNotifications:
             yield definition
 
     def notifications(self) -> dict[str, Notification]:
-        """Each notifying table's notification, as 0002 sets them.
+        """Each notifying table's notification, as the migrations set them.
 
         Returns:
             The notification of each table, keyed by table name.
@@ -92,6 +93,9 @@ class SQLiteNotifications:
     def _record(table: Table, row: str, notification: Notification) -> str:
         """Render the record a change carries: its columns, JSON ones nested, and its component when targeted.
 
+        A subquery's result loses SQLite's JSON subtype, so the component's
+        object is read back through ``json()`` to stay nested.
+
         Args:
             table: The table changed.
             row: ``NEW``, or ``OLD`` for a delete.
@@ -106,10 +110,11 @@ class SQLiteNotifications:
             for name in names
         ]
         if notification.target:
-            pairs += [
-                f"'component_{field}', (SELECT {field} FROM components WHERE id = {row}.component_id)"
-                for field in ("kind", "key", "name")
-            ]
+            pairs.append(
+                "'component', json((SELECT json_object('id', c.id, 'kind', c.kind, 'key', c.key, "
+                "'source_key', p.key, 'parent_id', c.parent_id, 'name', c.name) "
+                f"FROM components c LEFT JOIN components p ON p.id = c.parent_id WHERE c.id = {row}.component_id))"
+            )
         return f"json_object({', '.join(pairs)})"
 
     @staticmethod

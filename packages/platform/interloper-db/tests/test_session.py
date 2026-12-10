@@ -16,7 +16,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlmodel import Session, select
 
 from interloper_db.models import Component
-from interloper_db.session import commit, dialect_insert, session_scope, shared_session, transaction
+from interloper_db.session import commit, dialect_insert, save, session_scope, shared_session, transaction
 
 _ORG = uuid4()
 
@@ -51,6 +51,26 @@ class TestSessionScope:
     def test_nested_scopes_share_one_session(self, component_db: Engine):
         with session_scope(component_db) as outer, session_scope(component_db) as inner:
             assert inner is outer
+
+
+class TestSave:
+    """A write is read back whole, its relationships loaded for a reader outside the session."""
+
+    def test_save_loads_a_dotted_path_and_stops_at_none(self, component_db: Engine):
+        with session_scope(component_db) as session:
+            parent = Component(org_id=_ORG, kind="source", key="shop")
+            session.add(parent)
+            session.flush()
+            child = Component(org_id=_ORG, kind="asset", key="orders", parent_id=parent.id)
+            orphan = Component(org_id=_ORG, kind="job", key="nightly")
+            save(session, child, "parent.parent")
+            save(session, orphan, "parent.parent")
+            session.expunge_all()
+
+        assert child.parent is not None
+        assert child.parent.key == "shop"
+        assert child.parent.parent is None
+        assert orphan.parent is None
 
 
 class TestTransaction:

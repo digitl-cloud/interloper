@@ -414,10 +414,17 @@ class TestJobCoverage:
 
         coverage = JobCoverage.from_results(uuid4(), keys, [orders, refunds], {}, results, now=_NOW)
 
-        assert [(a.asset_key, a.successful, a.failed, a.missing) for a in coverage.assets] == [
+        assert [(a.asset.key, a.successful, a.failed, a.missing) for a in coverage.assets] == [
             ("orders", {"2026-07-01"}, {"2026-07-02"}, frozenset()),
             ("r", frozenset(), frozenset(), set(keys)),
         ]
+
+    def test_a_key_coverage_holds_the_ref_it_was_read_for(self):
+        orders = _asset("orders")
+
+        coverage = JobCoverage.from_results(uuid4(), ["2026-07-01"], [orders], {}, [], now=_NOW)
+
+        assert coverage.assets[0].asset is orders
 
     def test_a_snapshot_counts_only_the_keys_it_observed_in_and_misses_the_past_ones(self):
         monthly, daily = _asset("m"), _asset("d")
@@ -434,7 +441,7 @@ class TestJobCoverage:
 
         coverage = JobCoverage.from_results(uuid4(), keys, [monthly, daily], partitionings, results, now=_NOW)
 
-        by_key = {asset.asset_key: asset for asset in coverage.assets}
+        by_key = {asset.asset.key: asset for asset in coverage.assets}
         assert (by_key["m"].successful, by_key["m"].missing) == ({"2026-07-30", "2026-07-31"}, frozenset())
         assert (by_key["d"].failed, by_key["d"].missing, by_key["d"].missed) == (
             {"2026-08-13"},

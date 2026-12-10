@@ -13,13 +13,15 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from pydantic import TypeAdapter
 from sqlalchemy import Engine, delete, update
 from sqlmodel import Session, col
 
 from interloper_db import engine as engine_module
-from interloper_db.models import Component, ComponentRelation, Event, Execution, Run
+from interloper_db.models import Backfill, Component, ComponentRelation, Event, Execution, Run
 from interloper_db.provision import bootstrap
 from interloper_db.sqlite import SQLiteListener, SQLiteNotifications
+from interloper_db.store import ComponentRef
 
 _ORG = uuid4()
 _T0 = datetime(2026, 11, 22, 10, tzinfo=UTC)
@@ -70,6 +72,12 @@ def _source(engine: Engine) -> UUID:
     return component_id
 
 
+def _asset(engine: Engine, source_id: UUID) -> UUID:
+    component_id = uuid4()
+    _add(engine, Component(id=component_id, org_id=_ORG, kind="asset", key="orders", parent_id=source_id))
+    return component_id
+
+
 def _run(engine: Engine, component_id: UUID | None = None) -> UUID:
     run_id = uuid4()
     _add(engine, Run(id=run_id, org_id=_ORG, component_id=component_id, root_run_id=run_id))
@@ -100,17 +108,79 @@ class TestTriggers:
 
 
 class TestNotifications:
-    """What each change notifies, as 0002 notifies it on Postgres."""
+    """What each change notifies, as Postgres notifies it."""
 
     def test_a_new_run_is_notified_with_its_component(self, database: Engine, notified: list[dict[str, Any]]) -> None:
-        run_id = _run(database, _source(database))
+        source_id = _source(database)
+        run_id = _run(database, source_id)
 
         (change,) = [change for change in notified if change["table"] == "runs"]
 
         assert (change["op"], UUID(hex=change["org_id"])) == ("INSERT", _ORG)
         assert UUID(hex=change["record"]["id"]) == run_id
-        assert (change["record"]["component_kind"], change["record"]["component_key"]) == ("source", "demo")
-        assert change["record"]["component_name"] == "Demo"
+        assert change["record"]["component"] == {
+            "id": str(source_id),
+            "kind": "source",
+            "key": "demo",
+            "source_key": None,
+            "parent_id": None,
+            "name": "Demo",
+        }
+        assert change["record"]["component_id"] == str(source_id)
+        assert not {"component_kind", "component_key", "component_name"} & set(change["record"])
+
+    def test_a_run_of_an_asset_names_its_source_key(self, database: Engine, notified: list[dict[str, Any]]) -> None:
+        source_id = _source(database)
+        asset_id = _asset(database, source_id)
+        _run(database, asset_id)
+
+        (change,) = [change for change in notified if change["table"] == "runs"]
+
+        assert change["record"]["component"] == {
+            "id": str(asset_id),
+            "kind": "asset",
+            "key": "orders",
+            "source_key": "demo",
+            "parent_id": str(source_id),
+            "name": None,
+        }
+
+    def test_a_run_without_a_target_nests_none(self, database: Engine, notified: list[dict[str, Any]]) -> None:
+        _run(database)
+
+        (change,) = [change for change in notified if change["table"] == "runs"]
+
+        assert change["record"]["component"] is None
+        assert change["record"]["component_id"] is None
+
+    def test_a_backfill_is_notified_with_its_component(self, database: Engine, notified: list[dict[str, Any]]) -> None:
+        job_id = uuid4()
+        _add(database, Component(id=job_id, org_id=_ORG, kind="job", key="daily", name="Daily"))
+        _add(
+            database,
+            Backfill(id=uuid4(), org_id=_ORG, component_id=job_id, start_key="2026-11-01", end_key="2026-11-02"),
+        )
+
+        (change,) = [change for change in notified if change["table"] == "backfills"]
+
+        assert change["record"]["component"] == {
+            "id": str(job_id),
+            "kind": "job",
+            "key": "daily",
+            "source_key": None,
+            "parent_id": None,
+            "name": "Daily",
+        }
+        assert change["record"]["component_id"] == str(job_id)
+
+    def test_the_nested_component_is_the_reference_wire_shape(
+        self, database: Engine, notified: list[dict[str, Any]]
+    ) -> None:
+        _run(database, _asset(database, _source(database)))
+
+        (change,) = [change for change in notified if change["table"] == "runs"]
+
+        assert set(change["record"]["component"]) == set(TypeAdapter(ComponentRef).json_schema()["properties"])
 
     def test_a_run_beat_alone_is_not_notified(self, database: Engine, notified: list[dict[str, Any]]) -> None:
         run_id = _run(database)

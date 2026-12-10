@@ -50,7 +50,7 @@ an existing member) says so in its own docstring.
 """
 
 from interloper_db.session import transaction
-from interloper_db.store.backfills import BackfillQuery, BackfillStore
+from interloper_db.store.backfills import BackfillQuery, BackfillResponse, BackfillStore
 from interloper_db.store.base import Store
 from interloper_db.store.collection import Collection, ComponentRef
 from interloper_db.store.components import ComponentQuery, ComponentReading, ComponentStore, DeleteImpact
@@ -66,11 +66,12 @@ from interloper_db.store.page import Page, PageQuery
 from interloper_db.store.profiles import ProfileQuery, ProfileStore
 from interloper_db.store.quotas import QuotaStore, UsageDrift, UsageQuery, UsageStore
 from interloper_db.store.relations import Edge, RelationQuery, RelationStore
-from interloper_db.store.runs import RunQuery, RunStore
+from interloper_db.store.runs import RunQuery, RunResponse, RunStore
 from interloper_db.store.tokens import TokenStore
 
 __all__ = [
     "BackfillQuery",
+    "BackfillResponse",
     "BackfillStore",
     "Collection",
     "ComponentQuery",
@@ -98,6 +99,7 @@ __all__ = [
     "RelationQuery",
     "RelationStore",
     "RunQuery",
+    "RunResponse",
     "RunStore",
     "Store",
     "TokenStore",

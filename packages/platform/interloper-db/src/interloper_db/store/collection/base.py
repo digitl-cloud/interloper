@@ -135,6 +135,27 @@ class Collection(il.Collection):
         refs = self._read_refs([component_id])
         return refs[0] if refs else None
 
+    def ref(self, row: Component) -> ComponentRef:
+        """Name a loaded row, building its ref once per collection.
+
+        A page of runs names a handful of targets many times over; each is
+        named once, and `refs` and `get` answer with that ref after. The row
+        must read as this collection reads the database: a row the caller has
+        just written is named afresh with `ComponentRef.from_row`.
+
+        Args:
+            row: The component row, its parent loaded when it has one.
+
+        Returns:
+            The ref this collection holds for the row's id, built from the row
+            when it holds none yet.
+        """
+        component_id = str(row.id)
+        ref = self._refs.get(component_id)
+        if ref is None:
+            ref = self._refs[component_id] = ComponentRef.from_row(row, self)
+        return ref
+
     def __iter__(self) -> Iterator[il.Component | ComponentRef]:
         """Iterate the members.
 

@@ -10,13 +10,14 @@ from __future__ import annotations
 
 import builtins
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from uuid import UUID
 
 import interloper as il
 from interloper.errors import ConfigError
 from interloper.partitioning import TimePartition, TimePartitionWindow
+from pydantic import BaseModel, Field
 from sqlalchemy import Engine
 from sqlalchemy.orm import joinedload
 from sqlmodel import Session, col, func, select
@@ -32,14 +33,17 @@ from interloper_db.models import (
     RunStatus,
 )
 from interloper_db.session import commit, save, session_scope
+from interloper_db.store.collection import Collection, ComponentRef
 from interloper_db.store.events import EventStore
 from interloper_db.store.page import Page, PageQuery
 from interloper_db.store.quotas import QUOTA_MAX_BACKFILL_PARTITIONS, QuotaStore
 from interloper_db.store.runs import RunStore, latest_attempt
 
-# Reader queries eagerly join the target so its identity survives the session;
-# not mapped on the relationship, since FOR UPDATE rejects outer joins.
-BACKFILL_LOAD_OPTIONS = (joinedload(Backfill.target),)  # ty: ignore[invalid-argument-type]
+# Reader queries eagerly join the target and its parent, so the reference a
+# response builds for the target survives the session. The relationship itself
+# is not mapped eagerly, because locking queries select these tables FOR
+# UPDATE, which rejects outer joins.
+BACKFILL_LOAD_OPTIONS = (joinedload(Backfill.target).joinedload(Component.parent),)  # ty: ignore[invalid-argument-type]
 
 _EVENT_NAMESPACE = uuid.UUID("1b2f8c6a-48bd-4f2d-8950-27b9f7ac678d")
 
@@ -53,6 +57,64 @@ class BackfillQuery(PageQuery):
     """
 
     status: list[BackfillStatus] | None = None
+
+
+class BackfillResponse(BaseModel):
+    """A backfill as the API and the app read it, its job named by a reference.
+
+    ``component`` is ``None`` exactly when the job was deleted
+    (``Backfill.component_id`` nulls on deletion).
+
+    Attributes:
+        component: The job's reference; ``None`` when it was deleted.
+        run_counts: The backfill's partitions per status, each read as its
+            stack's latest attempt; empty when the answer did not count them.
+    """
+
+    id: UUID
+    org_id: UUID
+    component: ComponentRef | None
+    status: str
+    start_key: str
+    end_key: str
+    concurrency: int
+    fail_fast: bool
+    partitions: int
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime | None = None
+    run_counts: dict[str, int] = Field(default_factory=dict)
+
+    @classmethod
+    def from_backfill(
+        cls, backfill: Backfill, collection: Collection, run_counts: Mapping[str, int] | None = None
+    ) -> BackfillResponse:
+        """Convert a backfill row to its response.
+
+        Args:
+            backfill: The backfill row, its ``target`` and the target's ``parent`` loaded.
+            collection: The collection the job's reference belongs to.
+            run_counts: The backfill's partition count per status; ``None``
+                reads as no runs yet.
+
+        Returns:
+            The response model.
+        """
+        return cls(
+            id=backfill.id,
+            org_id=backfill.org_id,
+            component=collection.ref(backfill.target) if backfill.target else None,
+            status=backfill.status,
+            start_key=backfill.start_key,
+            end_key=backfill.end_key,
+            concurrency=backfill.concurrency,
+            fail_fast=backfill.fail_fast,
+            partitions=backfill.partitions,
+            started_at=backfill.started_at,
+            completed_at=backfill.completed_at,
+            created_at=backfill.created_at,
+            run_counts=dict(run_counts or {}),
+        )
 
 
 class BackfillStore:
@@ -221,7 +283,7 @@ class BackfillStore:
             session.flush()
             self._create_runs(db_backfill, window, billable=billable)
             self._record(db_backfill, il.EventType.BACKFILL_STARTED, f"started ({span} partitions)")
-            save(session, db_backfill, "target")
+            save(session, db_backfill, "target.parent")
             return db_backfill
 
     def cancel(self, backfill_id: UUID, *, in_flight: bool = True) -> Backfill:
@@ -259,7 +321,7 @@ class BackfillStore:
                 )
                 for run_id in session.exec(executing).all():
                     self._runs().cancel(run_id)
-            save(session, db_backfill, "target")
+            save(session, db_backfill, "target.parent")
             return db_backfill
 
     def claim_hooks(self, backfill_id: UUID) -> bool:

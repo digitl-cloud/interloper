@@ -17,11 +17,12 @@ import interloper as il
 from fastapi import APIRouter, Depends, HTTPException, Query
 from interloper.errors import DAGError, EventError, PartitionError
 from interloper.runner.spec import RunSpec
-from interloper_db import EventQuery, ExecutionQuery, NotFoundError, Page, PageQuery, RunQuery
+from interloper_db import EventQuery, ExecutionQuery, NotFoundError, Page, PageQuery, RunQuery, RunResponse
 from interloper_db.models import Event, Run, RunStatus
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from interloper_api.dependencies import (
+    CollectionDep,
     OrgDep,
     StoreDep,
     ViewerDep,
@@ -34,80 +35,6 @@ org_router = APIRouter(prefix="/runs", tags=["runs"])
 router = APIRouter(prefix="/runs", tags=["runs"])
 
 # -- Request / response models -------------------------------------------------
-
-
-class RunResponse(BaseModel):
-    """Response body for a run.
-
-    The target component's identity is resolved server-side (the row is
-    eagerly joined), so clients never need a second lookup — including for
-    target kinds they do not know about. All three ``component_*`` identity
-    fields are ``None`` exactly when the target was deleted
-    (``component_id`` nulls on deletion).
-
-    A response is one attempt. In a stack-native listing it is the stack's
-    latest, so ``attempt`` is also how many attempts the stack took; fetching
-    an older attempt by id gives that attempt's own number. ``root_run_id``
-    is what groups them, and lists them through ``?root_run_id=``.
-
-    ``execution_counts`` is the attempt's own operation executions per status
-    (a failed-scope retry only re-executes what had not succeeded), so a
-    listing can draw each attempt's progress without fetching its executions.
-    """
-
-    id: UUID
-    org_id: UUID
-    component_id: UUID | None
-    component_kind: str | None = None
-    component_key: str | None = None
-    component_name: str | None = None
-    backfill_id: UUID | None
-    partition_key: str | None
-    status: str
-    retry_of: UUID | None = None
-    root_run_id: UUID | None = None
-    attempt: int = 1
-    retry_scope: str | None = None
-    scheduled_for: dt.datetime | None = None
-    error: str | None = None
-    started_at: dt.datetime | None = None
-    completed_at: dt.datetime | None = None
-    created_at: dt.datetime | None = None
-    execution_counts: dict[str, int] = Field(default_factory=dict)
-
-    @classmethod
-    def from_run(cls, run: Run, execution_counts: dict[str, int] | None = None) -> RunResponse:
-        """Convert a DB Run to a RunResponse.
-
-        Args:
-            run: The DB Run row, with its ``target`` relationship loaded.
-            execution_counts: The run's execution count per status; None (a
-                run just queued) reads as no executions yet.
-
-        Returns:
-            The response model.
-        """
-        return cls(
-            id=run.id,
-            org_id=run.org_id,
-            component_id=run.component_id,
-            component_kind=run.target.kind if run.target else None,
-            component_key=run.target.key if run.target else None,
-            component_name=run.target.name if run.target else None,
-            backfill_id=run.backfill_id,
-            partition_key=run.partition_key,
-            status=run.status,
-            retry_of=run.retry_of,
-            root_run_id=run.root_run_id,
-            attempt=run.attempt,
-            retry_scope=run.retry_scope,
-            scheduled_for=run.scheduled_for,
-            error=run.error,
-            started_at=run.started_at,
-            completed_at=run.completed_at,
-            created_at=run.created_at,
-            execution_counts=execution_counts or {},
-        )
 
 
 class RunCreateRequest(BaseModel):
@@ -174,6 +101,7 @@ class EventResponse(BaseModel):
 def list_runs(
     scope: ViewerDep,
     store: StoreDep,
+    collection: CollectionDep,
     query: Annotated[RunQuery, Query()],
 ) -> Page[RunResponse]:
     """List one row per run stack, one stack's attempts, or every attempt.
@@ -188,6 +116,7 @@ def list_runs(
     Args:
         scope: The organisation the path names, the caller at least a viewer there.
         store: The Store instance.
+        collection: The collection the response's target reference belongs to.
         query: The filters, the order and the window to read; see
             :class:`~interloper_db.RunQuery`.
 
@@ -196,7 +125,7 @@ def list_runs(
     """
     runs = store.runs.list(scope.organisation.id, query)
     counts = store.executions.counts([run.id for run in runs.items])
-    return runs.map(lambda run: RunResponse.from_run(run, counts.get(run.id)))
+    return runs.map(lambda run: RunResponse.from_run(run, collection, counts.get(run.id)))
 
 
 @org_router.post("", status_code=201)
@@ -204,6 +133,7 @@ def create_run(
     body: RunCreateRequest,
     scope: OrgDep,
     store: StoreDep,
+    collection: CollectionDep,
 ) -> RunResponse:
     """Queue a single run targeting a component whose kind declares an operation.
 
@@ -211,13 +141,14 @@ def create_run(
         body: The component to run and the partition key to run it for.
         scope: The organisation the path names and the caller's role there.
         store: The Store instance.
+        collection: The collection the response's target reference belongs to.
 
     Returns:
         The queued run.
     """
     target = load_authorized(store.components.get, body.component_id, scope, label="Component", minimum="editor")
     return RunResponse.from_run(
-        store.runs.create(target.org_id, component_id=body.component_id, partition_key=body.partition_key)
+        store.runs.create(target.org_id, component_id=body.component_id, partition_key=body.partition_key), collection
     )
 
 
@@ -226,6 +157,7 @@ def get_run(
     run_id: UUID,
     scope: OrgDep,
     store: StoreDep,
+    collection: CollectionDep,
 ) -> RunResponse:
     """Get a single run by ID. It must belong to the path's organisation.
 
@@ -233,12 +165,13 @@ def get_run(
         run_id: The run UUID.
         scope: The organisation the path names and the caller's role there.
         store: The Store instance.
+        collection: The collection the response's target reference belongs to.
 
     Returns:
         The run, with its executions counted per status.
     """
     run = load_authorized(store.runs.get, run_id, scope, label="Run")
-    return RunResponse.from_run(run, store.executions.counts([run_id]).get(run_id))
+    return RunResponse.from_run(run, collection, store.executions.counts([run_id]).get(run_id))
 
 
 @org_router.post("/{run_id}/retry", status_code=201)
@@ -246,6 +179,7 @@ def retry_run(
     run_id: UUID,
     scope: OrgDep,
     store: StoreDep,
+    collection: CollectionDep,
     body: RetryRequest | None = None,
 ) -> RunResponse:
     """Queue the next attempt of a failed run's stack.
@@ -259,13 +193,14 @@ def retry_run(
         run_id: The UUID of the run to retry, any attempt of its stack.
         scope: The organisation the path names and the caller's role there.
         store: The Store instance.
+        collection: The collection the response's target reference belongs to.
         body: The retry scope; None retries the whole DAG, as ``scope="all"`` does.
 
     Returns:
         The queued attempt.
     """
     load_authorized(store.runs.get, run_id, scope, label="Run", minimum="editor")
-    return RunResponse.from_run(store.runs.retry(run_id, scope=body.scope if body else "all"))
+    return RunResponse.from_run(store.runs.retry(run_id, scope=body.scope if body else "all"), collection)
 
 
 @org_router.post("/{run_id}/cancel")
@@ -273,6 +208,7 @@ def cancel_run(
     run_id: UUID,
     scope: OrgDep,
     store: StoreDep,
+    collection: CollectionDep,
 ) -> RunResponse:
     """Cancel a run that has not ended, wherever it stands.
 
@@ -283,13 +219,14 @@ def cancel_run(
         run_id: The run UUID.
         scope: The organisation the path names and the caller's role there.
         store: The Store instance.
+        collection: The collection the response's target reference belongs to.
 
     Returns:
         The canceled run.
     """
     load_authorized(store.runs.get, run_id, scope, label="Run", minimum="editor")
     store.runs.cancel(run_id)
-    return RunResponse.from_run(store.runs.get(run_id))
+    return RunResponse.from_run(store.runs.get(run_id), collection)
 
 
 @org_router.get("/{run_id}/executions")

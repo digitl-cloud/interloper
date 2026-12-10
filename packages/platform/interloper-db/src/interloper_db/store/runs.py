@@ -41,6 +41,7 @@ import interloper as il
 from interloper.errors import ConfigError
 from interloper.partitioning import TimeGranularity, TimePartition
 from interloper.runner.spec import RunSpec
+from pydantic import BaseModel, Field
 from sqlalchemy import Engine, and_, func, or_
 from sqlalchemy.orm import aliased, joinedload
 from sqlmodel import col, select
@@ -58,6 +59,7 @@ from interloper_db.models import (
     RunToken,
 )
 from interloper_db.session import commit, database_now, save, session_scope
+from interloper_db.store.collection import ComponentRef
 from interloper_db.store.page import Page, PageQuery
 from interloper_db.store.quotas import QuotaStore, UsageLedger
 
@@ -72,11 +74,11 @@ logger = logging.getLogger(__name__)
 
 _RUN_ENDINGS = frozenset({il.EventType.RUN_COMPLETED, il.EventType.RUN_FAILED})
 
-# Reader queries eagerly join the target so its identity survives the session.
-# Deliberately not mapped on the relationship itself: locking queries (the
-# queue claim, backfill cancelation) select these tables with FOR UPDATE,
-# which rejects outer joins.
-RUN_LOAD_OPTIONS = (joinedload(Run.target),)  # ty: ignore[invalid-argument-type]
+# Reader queries eagerly join the target and its parent, so the reference a
+# response builds for the target survives the session. The relationship itself
+# is not mapped eagerly, because locking queries (the queue claim, a backfill's
+# cancelation) select these tables FOR UPDATE, which rejects outer joins.
+RUN_LOAD_OPTIONS = (joinedload(Run.target).joinedload(Component.parent),)  # ty: ignore[invalid-argument-type]
 
 RUN_TOKEN_PREFIX = "ilr_"
 """Prefix of a run token, next to ``ilp_`` for a personal access token."""
@@ -188,6 +190,76 @@ class RunQuery(PageQuery):
     sort: RunSort | None = None
 
 
+class RunResponse(BaseModel):
+    """A run as the API and the app read it, its target named by a reference.
+
+    ``component`` is ``None`` exactly when the target was deleted
+    (``Run.component_id`` nulls on deletion).
+
+    A response is one attempt. In a stack-native listing it is the stack's
+    latest, so ``attempt`` is also how many attempts the stack took; fetching
+    an older attempt by id gives that attempt's own number. ``root_run_id``
+    is what groups them.
+
+    Attributes:
+        component: The target's reference; ``None`` when it was deleted.
+        execution_counts: The attempt's own operation executions per status
+            (a failed-scope retry only re-executes what had not succeeded);
+            empty when the answer did not count them.
+    """
+
+    id: UUID
+    org_id: UUID
+    component: ComponentRef | None
+    backfill_id: UUID | None
+    partition_key: str | None
+    status: str
+    retry_of: UUID | None = None
+    root_run_id: UUID | None = None
+    attempt: int = 1
+    retry_scope: str | None = None
+    scheduled_for: datetime | None = None
+    error: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime | None = None
+    execution_counts: dict[str, int] = Field(default_factory=dict)
+
+    @classmethod
+    def from_run(
+        cls, run: Run, collection: Collection, execution_counts: Mapping[str, int] | None = None
+    ) -> RunResponse:
+        """Convert a run row to its response.
+
+        Args:
+            run: The run row, its ``target`` and the target's ``parent`` loaded.
+            collection: The collection the target's reference belongs to.
+            execution_counts: The run's execution count per status; ``None``
+                (a run just queued) reads as no executions yet.
+
+        Returns:
+            The response model.
+        """
+        return cls(
+            id=run.id,
+            org_id=run.org_id,
+            component=collection.ref(run.target) if run.target else None,
+            backfill_id=run.backfill_id,
+            partition_key=run.partition_key,
+            status=run.status,
+            retry_of=run.retry_of,
+            root_run_id=run.root_run_id,
+            attempt=run.attempt,
+            retry_scope=run.retry_scope,
+            scheduled_for=run.scheduled_for,
+            error=run.error,
+            started_at=run.started_at,
+            completed_at=run.completed_at,
+            created_at=run.created_at,
+            execution_counts=dict(execution_counts or {}),
+        )
+
+
 def latest_attempt() -> Any:
     """Keep only each stack's latest attempt.
 
@@ -278,7 +350,7 @@ class RunStore:
                 status=RunStatus.QUEUED,
                 billable=billable,
             )
-            save(session, db_run, "target")
+            save(session, db_run, "target.parent")
             return db_run
 
     def get(self, run_id: UUID, *, org_id: UUID | None = None) -> Run:
@@ -904,7 +976,7 @@ class RunStore:
             )
             head.mark_retried()
             session.add(head)
-            save(session, db_run, "target")
+            save(session, db_run, "target.parent")
             return db_run
 
     # -- Internals -------------------------------------------------------------

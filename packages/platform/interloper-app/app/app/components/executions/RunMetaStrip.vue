@@ -10,7 +10,7 @@ const appConfig = useAppConfig()
 
 /** "Job", "Source", … after what the run targets; plain "Target" once it is gone. */
 const targetKindLabel = computed(() => {
-    const kind = props.run.component_kind
+    const kind = props.run.component?.kind
     return kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : 'Target'
 })
 

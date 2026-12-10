@@ -137,10 +137,10 @@ export function useCollectionRows(options: UseCollectionRowsOptions) {
     const lastRunByTargetId = computed(() => {
         const map = new Map<string, Run>()
         for (const run of options.runs.value) {
-            if (!run.component_id) continue
-            const existing = map.get(run.component_id)
+            if (!run.component) continue
+            const existing = map.get(run.component.id)
             if (!existing || (run.started_at && (!existing.started_at || run.started_at > existing.started_at))) {
-                map.set(run.component_id, run)
+                map.set(run.component.id, run)
             }
         }
         return map

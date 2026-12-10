@@ -83,7 +83,7 @@ const rowsByType = computed(() => {
                 const days = dates.value.map(date => sourceDay(source, date) ?? undefined)
                 return { source, days, ...tally(days) }
             })
-            .sort((a, b) => byTrouble(a, b) || a.source.name.localeCompare(b.source.name)))
+            .sort((a, b) => byTrouble(a, b) || refLabel(a.source.component).localeCompare(refLabel(b.source.component))))
     }
     return rows
 })
@@ -113,7 +113,7 @@ function selectedDay(row: SourceRow): CoverageDay | undefined {
 const runTarget = ref<ComponentRecord | null>(null)
 const runOpen = ref(false)
 function run(row: SourceRow) {
-    const target = componentsStore.byId(row.source.id)
+    const target = componentsStore.byId(row.source.component.id)
     if (!target) return
     runTarget.value = target
     runOpen.value = true
@@ -192,14 +192,14 @@ const COL = {
                 </template>
                 <template v-else-if="expandedTypes.has(group.key)">
                     <div v-for="row in rowsByType.get(group.key)"
-                         :key="row.source.id"
+                         :key="row.source.component.id"
                          :class="ROW">
                         <span :class="COL.toggle" />
                         <span class="flex items-center gap-1.5 pl-2"
                               :class="COL.name">
-                            <UIcon :name="row.source.kind === 'asset' ? icons.asset : icons.source"
+                            <UIcon :name="row.source.component.kind === 'asset' ? icons.asset : icons.source"
                                    class="size-4 shrink-0 text-dimmed" />
-                            <span class="truncate text-highlighted">{{ row.source.name }}</span>
+                            <span class="truncate text-highlighted">{{ refLabel(row.source.component) }}</span>
                         </span>
                         <OverviewCoverageCounts :counts="row"
                                                 :class="COL.counts" />

@@ -143,18 +143,30 @@ class TestDecode:
 
         assert change["record"]["data"] == {"attempt": 2, "tags": ["a"]}
 
-    def test_what_is_not_a_column_passes_through(self, database: Engine, received: list[dict[str, Any]]) -> None:
-        component_id = uuid4()
+    def test_a_nested_record_renders_its_ids_as_postgres_does(
+        self, database: Engine, received: list[dict[str, Any]]
+    ) -> None:
+        source_id = UUID("0d6f3c52-5b0e-4b8a-9d3e-2f1a7c9b4e10")
+        asset_id = UUID("a3e1b7c4-91d2-4f6e-8b05-6c2d9e8f7a31")
         with Session(database) as session:
-            session.add(Component(id=component_id, org_id=_ORG, kind="source", key="demo", name="Demo"))
+            session.add(Component(id=source_id, org_id=_ORG, kind="source", key="demo", name="Demo"))
+            session.commit()
+            session.add(Component(id=asset_id, org_id=_ORG, kind="asset", key="orders", parent_id=source_id))
             session.commit()
         received.clear()
         run_id = uuid4()
         with Session(database) as session:
-            session.add(Run(id=run_id, org_id=_ORG, component_id=component_id, root_run_id=run_id))
+            session.add(Run(id=run_id, org_id=_ORG, component_id=asset_id, root_run_id=run_id))
             session.commit()
 
         (change,) = received
 
-        assert change["record"]["component_id"] == str(component_id)
-        assert change["record"]["component_key"] == "demo"
+        assert change["record"]["component_id"] == "a3e1b7c4-91d2-4f6e-8b05-6c2d9e8f7a31"
+        assert change["record"]["component"] == {
+            "id": "a3e1b7c4-91d2-4f6e-8b05-6c2d9e8f7a31",
+            "kind": "asset",
+            "key": "orders",
+            "source_key": "demo",
+            "parent_id": "0d6f3c52-5b0e-4b8a-9d3e-2f1a7c9b4e10",
+            "name": None,
+        }

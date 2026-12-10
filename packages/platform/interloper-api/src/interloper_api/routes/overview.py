@@ -16,12 +16,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from interloper.utils import assume_utc
-from interloper_db import ComponentStatus
-from interloper_db.store import insights
+from interloper_db import ComponentStatus, RunResponse
+from interloper_db.store import ComponentRef, insights
 from pydantic import BaseModel
 
-from interloper_api.dependencies import StoreDep, ViewerDep
-from interloper_api.routes.runs import RunResponse
+from interloper_api.dependencies import CollectionDep, StoreDep, ViewerDep
 from interloper_api.utils import format_duration
 
 org_router = APIRouter(prefix="/overview", tags=["overview"])
@@ -65,8 +64,7 @@ class AttentionItem(BaseModel):
     title: str
     target: str | None = None
     since: dt.datetime | None = None
-    component_id: UUID | None = None
-    component_kind: str | None = None
+    component: ComponentRef | None = None
     run_id: UUID | None = None
 
     @classmethod
@@ -84,8 +82,7 @@ class AttentionItem(BaseModel):
         name = (component.name or component.key) if component else None
         identity = {
             "since": item.since,
-            "component_id": component.id if component else None,
-            "component_kind": component.kind if component else None,
+            "component": component,
             "run_id": item.run_id,
         }
         if item.kind == "error_group" and item.error_group is not None:
@@ -112,8 +109,7 @@ class AttentionItem(BaseModel):
 class UpcomingRun(BaseModel):
     """A job's next firing and the partition window it will cover."""
 
-    job_id: UUID
-    job_name: str
+    job: ComponentRef
     next_run_at: dt.datetime
     start_key: str | None = None
     end_key: str | None = None
@@ -130,8 +126,7 @@ class UpcomingRun(BaseModel):
         """
         upcoming = [
             cls(
-                job_id=job.job.id,
-                job_name=job.job.name or job.job.key,
+                job=job.job,
                 next_run_at=job.next_run_at,
                 start_key=job.window.granularity.format(job.window.start) if job.window else None,
                 end_key=job.window.granularity.format(job.window.end) if job.window else None,
@@ -166,10 +161,7 @@ class CoverageSource(BaseModel):
     snapshot periods that ended without a success, which are not among them.
     """
 
-    id: UUID
-    key: str
-    name: str
-    kind: Literal["source", "asset"]
+    component: ComponentRef
     start: dt.date
     successful: list[int]
     failed: list[int]
@@ -179,20 +171,17 @@ class CoverageSource(BaseModel):
 
     @classmethod
     def from_group(cls, group: insights.GroupCoverage) -> CoverageSource:
-        """Name a calendar group after its source or standalone asset, with its definition key, and attach its days.
+        """Attach a calendar group's days to its source or standalone asset.
 
         Args:
             group: The insight coverage group, holding its source's or standalone asset's ref.
 
         Returns:
-            The group, named by that component's name or else its key.
+            The group, naming its component by reference.
         """
         component, days = group.component, group.days
         return cls(
-            id=component.id,
-            key=component.key,
-            name=component.name or component.key,
-            kind="source" if component.kind == "source" else "asset",
+            component=component,
             start=days.start,
             successful=days.successful,
             failed=days.failed,
@@ -315,6 +304,7 @@ CoverageWindowDep = Annotated[CoverageWindow, Depends(CoverageWindow.from_query)
 def get_overview(
     scope: ViewerDep,
     store: StoreDep,
+    collection: CollectionDep,
     now: Annotated[
         dt.datetime | None,
         Query(description="Reference instant, a test seam for reproducible reads; defaults to the current time"),
@@ -325,6 +315,7 @@ def get_overview(
     Args:
         scope: The organisation the path names, the caller at least a viewer there.
         store: The Store instance.
+        collection: The collection the recent runs' target references belong to.
         now: Reference instant. A test seam: tests pin it so every window and
             "overdue" reading is deterministic; clients omit it.
 
@@ -346,7 +337,7 @@ def get_overview(
         jobs=JobsSummary.from_jobs(health.jobs),
         attention=attention,
         upcoming=UpcomingRun.from_jobs(health.jobs),
-        recent=[RunResponse.from_run(run) for run in recent],
+        recent=[RunResponse.from_run(run, collection) for run in recent],
         components=health.inventory,
     )
 

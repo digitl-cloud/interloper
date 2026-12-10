@@ -36,9 +36,9 @@ function openTarget(item: AttentionItem): { label: string, to: RouteLocationRaw 
         case 'connection':
             return { label: 'Open connection', to: organisationStore.path(kindPath('connection')) }
         case 'drift':
-            if (!item.component_kind || item.component_kind === 'asset')
+            if (!item.component || item.component.kind === 'asset')
                 return { label: 'Open assets', to: { path: organisationStore.path('/assets'), query: { view: 'table', q: item.target ?? undefined } } }
-            return { label: `Open ${item.component_kind}`, to: { path: organisationStore.path(kindPath(item.component_kind)), query: { type: item.target ?? undefined } } }
+            return { label: `Open ${item.component.kind}`, to: { path: organisationStore.path(kindPath(item.component.kind)), query: { type: item.target ?? undefined } } }
         case 'overdue':
             return { label: 'Open job', to: { path: organisationStore.path(kindPath('job')), query: { q: item.target ?? undefined } } }
     }
@@ -46,8 +46,8 @@ function openTarget(item: AttentionItem): { label: string, to: RouteLocationRaw 
 
 function fix(item: AttentionItem): { label: string, icon: string, to: string } | null {
     if (!editor.value) return null
-    if (item.kind === 'connection' && item.component_id) {
-        return { label: 'Reconnect', icon: icons.connection, to: `${organisationStore.path(kindPath('connection'))}?edit=${item.component_id}` }
+    if (item.kind === 'connection' && item.component) {
+        return { label: 'Reconnect', icon: icons.connection, to: `${organisationStore.path(kindPath('connection'))}?edit=${item.component.id}` }
     }
     return null
 }
@@ -95,7 +95,7 @@ function when(item: AttentionItem): string {
         <div v-else-if="items.length"
              class="animate-appear divide-y divide-default">
             <div v-for="item in items"
-                 :key="`${item.kind}:${item.run_id ?? item.component_id ?? ''}:${item.title}`"
+                 :key="`${item.kind}:${item.run_id ?? item.component?.id ?? ''}:${item.title}`"
                  class="flex items-center gap-3 py-3">
                 <UIcon :name="KIND_META[item.kind].icon"
                        class="size-5 shrink-0"
