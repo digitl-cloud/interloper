@@ -14,6 +14,8 @@ export interface RecipeColumn {
     unavailable_on: string[]
     /** The one currency of a money column; `null` when each row carries its own `currency`. */
     currency: string | null
+    /** The organisation's own definitions behind this column ("bing_ads: conversions counted as purchases"). */
+    organisation_definitions?: string[]
 }
 
 /** The rows a recipe returned, its columns, and the days and platforms it covered. */
@@ -26,8 +28,6 @@ export interface RecipeResult {
     platforms: string[]
     recipe: Recipe
     truncated: boolean
-    /** Campaigns the organisation's semantic layer left out of every number. */
-    excluded_campaigns?: number
 }
 
 /** A widget saved on a dashboard: a titled recipe and how to draw it. */

@@ -73,13 +73,14 @@ export function drawableChart(chart: WidgetChart, result: RecipeResult): WidgetC
     return chart
 }
 
-/** One line per note a result carries: metrics some platforms lack, campaigns the semantic layer excluded, rows cut off. */
+/** One line per note a result carries: metrics some platforms lack, the organisation's definitions behind a column, rows cut off. */
 export function resultNotes(result: RecipeResult): string[] {
-    const notes = visibleColumns(result)
+    const columns = visibleColumns(result)
+    const notes = columns
         .filter(column => column.unavailable_on.length)
         .map(column => `${column.label}: not published by ${column.unavailable_on.join(', ')}`)
-    const excluded = result.excluded_campaigns ?? 0
-    if (excluded > 0) notes.push(`${excluded} ${excluded === 1 ? 'campaign' : 'campaigns'} excluded by your organisation's rules`)
+    const definitions = new Set(columns.flatMap(column => column.organisation_definitions ?? []))
+    for (const definition of definitions) notes.push(`Per your organisation's definition: ${definition}`)
     if (result.truncated) notes.push(`Showing the first ${result.rows.length} rows`)
     return notes
 }
