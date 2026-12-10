@@ -231,14 +231,37 @@ function targetOptions(mapping: MappingDraft): Option[] {
         .map(([name]) => ({ label: words(name), value: name }))
 }
 
-/** What a KPI may divide: every published metric, and the targets of the mappings as they stand. */
-const operandOptions = computed<Option[]>(() => {
-    const names = new Set(publishedUnits.value.keys())
+/** Where each metric exists: the platforms publishing it, and those the mappings as they stand count it on. */
+const availability = computed(() => {
+    const where = new Map<string, { native: Set<string>, mapped: Set<string> }>()
+    const entry = (name: string) => where.get(name) ?? where.set(name, { native: new Set(), mapped: new Set() }).get(name)!
+    for (const { platform } of platforms.value) {
+        for (const metric of nativeMetrics.value[platform] ?? []) entry(metric.name).native.add(platform)
+    }
     mappings.value.forEach((mapping, index) => {
-        if (mapping.metric && !mappingErrors.value[index]) names.add(mapping.metric)
+        if (mapping.platform && mapping.metric && !mappingErrors.value[index]) entry(mapping.metric).mapped.add(mapping.platform)
     })
-    return [...names].sort().map(name => ({ label: words(name), value: name }))
+    return where
 })
+
+/** Where a set of metrics all exist, as a short phrase: "all platforms", "Bing ads only", "Facebook ads and Bing ads". */
+function availableOn(names: string[]): string {
+    const sets = names.map(name => availability.value.get(name))
+    if (!sets.length || sets.some(set => !set)) return ''
+    const covered = platforms.value
+        .map(({ platform }) => platform)
+        .filter(platform => sets.every(set => set!.native.has(platform) || set!.mapped.has(platform)))
+    const mapped = covered.filter(platform => sets.some(set => !set!.native.has(platform)))
+    const note = mapped.length ? ` (${mapped.map(platformName).join(', ')} through your mapping)` : ''
+    if (!covered.length) return 'no single platform'
+    if (covered.length === platforms.value.length && platforms.value.length > 1) return `all platforms${note}`
+    const labels = covered.map(platformName)
+    return `${labels.length === 1 ? `${labels[0]} only` : labels.join(' and ')}${note}`
+}
+
+/** What a KPI may divide: every published metric, and the targets of the mappings as they stand, each saying where it exists. */
+const operandOptions = computed<Option[]>(() =>
+    [...availability.value.keys()].sort().map(name => ({ label: `${words(name)} · ${availableOn([name])}`, value: name })))
 
 // -- Editing ---------------------------------------------------------------------
 
@@ -612,6 +635,8 @@ async function save() {
                     </div>
                     <div class="flex flex-wrap items-center gap-2 text-sm text-muted">
                         <span><span class="font-medium text-highlighted">{{ kpi.label.trim() || 'Your KPI' }}</span> = {{ formula(kpi) }}</span>
+                        <span v-if="kpi.numerator && kpi.denominator && availableOn([kpi.numerator, kpi.denominator])"
+                              class="text-dimmed">· works on {{ availableOn([kpi.numerator, kpi.denominator]) }}</span>
                         <UTooltip v-if="kpiSkipped(kpi)"
                                   :text="kpiSkipped(kpi)">
                             <UBadge color="warning"
