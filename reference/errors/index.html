@@ -4121,7 +4121,7 @@ did not fail); the API answers HTTP 409.</p>
 <a href="#interloper_db.errors.InUseError" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">InUseError</span><span class="p">(</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">message</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">referrers</span><span class="p">:</span> <span class="n"><span title="list">list</span></span><span class="p">[</span><span class="n"><span title="dict">dict</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span><span class="p">]]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">referrers</span><span class="p">:</span> <span class="n"><span title="list">list</span></span><span class="p">[</span><span class="n"><span title="interloper_db.store.collection.ComponentRef">ComponentRef</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="p">)</span>
 </span></code></pre></div>
 
@@ -4133,8 +4133,9 @@ did not fail); the API answers HTTP 409.</p>
 
         <p>A record cannot be deleted because other records still reference it.</p>
 <p>Raised by the store layer; the API answers HTTP 409 with the referrers.
-<code>referrers</code> carries the referencing records as <code>{id, kind, key, name}</code>
-mappings so callers can build structured error payloads.</p>
+<code>referrers</code> carries the referencing records as the
+:class:<code>~interloper_db.store.collection.ComponentRef</code> their collection
+names them with, so callers can build structured error payloads.</p>
 
         <p>Initialize with a user-facing message and the referencing records.</p>
 
@@ -4171,12 +4172,11 @@ mappings so callers can build structured error payloads.</p>
                 <code>referrers</code>
             </td>
             <td>
-                  <code><span title="list">list</span>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="str">str</span> | None]] | None</code>
+                  <code><span title="list">list</span>[<span title="interloper_db.store.collection.ComponentRef">ComponentRef</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The referencing records as <code>{id, kind, key, name}</code>
-mappings; <code>None</code> is stored as an empty list.</p>
+                <p>The referencing records as refs; <code>None</code> is stored as an empty list.</p>
               </div>
             </td>
             <td>
