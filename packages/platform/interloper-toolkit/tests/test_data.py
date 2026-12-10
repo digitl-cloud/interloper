@@ -25,9 +25,9 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import Engine
 
 from interloper_toolkit import ToolkitContext
-from interloper_toolkit.data import _StarSchemaInstance, describe_vocabulary, run_recipe
+from interloper_toolkit.data import _StarSchemaInstance, describe_vocabulary, explain_metric, run_recipe
 from interloper_toolkit.models import ToolError, VocabularyDescription
-from interloper_toolkit.recipe import Recipe, RecipeResult, today_in
+from interloper_toolkit.recipe import DateRange, Filter, LineageNode, MetricLineage, Recipe, RecipeResult, today_in
 
 duckdb = pytest.importorskip("duckdb")
 facebook = pytest.importorskip("interloper_assets.facebook_ads.star_schema.source")
@@ -515,3 +515,93 @@ class TestSemanticLayer:
         _seed_layer(elsewhere, self.MAPPINGS)
 
         assert "does not publish" in _error(run_recipe(ctx, _recipe(metrics=["roas"])))
+
+
+def _lineage(result: MetricLineage | ToolError) -> MetricLineage:
+    assert isinstance(result, MetricLineage), result
+    return result
+
+
+def _leaves(node: LineageNode) -> dict[str, tuple[Any, str | None]]:
+    return {child.name: (child.value, child.provenance) for child in node.children}
+
+
+class TestExplainMetric:
+    LAST_7_DAYS = DateRange(relative="last_7_days")
+
+    def test_a_built_in_derived_metric_shows_its_formula_inputs_and_platforms(
+        self, ctx: ToolkitContext, seeded: Warehouse
+    ):
+        lineage = _lineage(explain_metric(ctx, "roas", self.LAST_7_DAYS, platforms=["facebook_ads"]))
+
+        root = lineage.root
+        assert (root.label, root.unit, root.value, root.formula) == ("ROAS", "ratio", 2.0, "revenue / cost")
+        revenue, cost = root.children
+        assert (revenue.name, revenue.value, revenue.currency) == ("revenue", 400.0, "EUR")
+        assert (cost.name, cost.value) == ("cost", 200.0)
+        assert _leaves(cost) == {"facebook_ads": (200.0, "native")}
+        assert lineage.platforms == ["facebook_ads"]
+        assert lineage.recipe.metrics == ["roas"]
+        assert lineage.organisation_definitions == []
+        json.dumps(lineage.model_dump(mode="json"))
+
+    def test_an_organisation_kpi_follows_a_mapped_input_to_its_platform_column(
+        self, ctx: ToolkitContext, seeded: Warehouse
+    ):
+        seeded.add_star("campaign_semantic_layer")
+        _seed_layer(seeded, [*TestSemanticLayer.MAPPINGS, TestSemanticLayer.COST_PER_ORDER])
+
+        lineage = _lineage(explain_metric(ctx, "cost_per_order", self.LAST_7_DAYS))
+
+        root = lineage.root
+        assert (root.label, root.unit, root.currency, root.formula) == (
+            "Cost per order",
+            "money",
+            "EUR",
+            "cost / purchases",
+        )
+        cost, purchases = root.children
+        assert (root.value, cost.value, purchases.value) == (55.0, 220.0, 4)
+        assert _leaves(cost) == {"bing_ads": (20.0, "native"), "facebook_ads": (200.0, "native")}
+        assert _leaves(purchases) == {"bing_ads": (1, "mapped from conversions"), "facebook_ads": (3, "native")}
+        assert purchases.children[0].source_metric == "conversions"
+        assert lineage.organisation_definitions == [
+            "Cost per order = cost / purchases (organisation metric)",
+            "bing_ads: conversions counted as purchases",
+        ]
+
+    def test_a_base_metric_has_one_leaf_per_platform_and_says_where_it_is_not_published(
+        self, ctx: ToolkitContext, seeded: Warehouse
+    ):
+        lineage = _lineage(explain_metric(ctx, "cost", self.LAST_7_DAYS))
+
+        assert (lineage.root.value, lineage.root.formula) == (220.0, None)
+        assert _leaves(lineage.root) == {"bing_ads": (20.0, "native"), "facebook_ads": (200.0, "native")}
+
+        purchases = _lineage(explain_metric(ctx, "purchases", self.LAST_7_DAYS)).root
+        assert purchases.value == 3
+        assert _leaves(purchases) == {"bing_ads": (None, "not published"), "facebook_ads": (3, "native")}
+
+    def test_money_in_several_currencies_is_refused_unless_filtered(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("facebook_ads_star_schema", {"account_id": "222"})
+        seeded.seed(
+            "facebook_ads",
+            facebook.FacebookAdsStarSchema,
+            "fact_campaign_performance",
+            "fact_campaign_performance__222",
+            [_fact(YESTERDAY, "222", "fb-222", 10.0, 1, currency="CHF")],
+        )
+
+        assert "add 'currency' as a dimension" in _error(explain_metric(ctx, "cost", self.LAST_7_DAYS))
+        filtered = explain_metric(
+            ctx, "cost", self.LAST_7_DAYS, filters=[Filter(dimension="currency", op="eq", value="CHF")]
+        )
+        assert _lineage(filtered).root.value == 10.0
+
+    def test_a_platform_only_metric_across_platforms_is_refused(self, ctx: ToolkitContext, seeded: Warehouse):
+        assert "platform-only" in _error(explain_metric(ctx, "conversions", self.LAST_7_DAYS))
+
+    def test_an_unknown_metric_or_an_invalid_scope_is_a_tool_error(self, ctx: ToolkitContext, seeded: Warehouse):
+        assert "unknown metric 'cots'" in _error(explain_metric(ctx, "cots", self.LAST_7_DAYS))
+        invalid = explain_metric(ctx, "cost", cast(Any, {"relative": "forever"}))
+        assert _error(invalid).startswith("invalid recipe (date_range.relative")

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import date
 from functools import cached_property
 from typing import Any
 
@@ -32,6 +33,9 @@ from pydantic import ValidationError
 from interloper_toolkit.context import ToolkitContext, serialize
 from interloper_toolkit.models import ToolError, VocabularyDescription
 from interloper_toolkit.recipe import (
+    DateRange,
+    Filter,
+    MetricLineage,
     PlatformViews,
     Recipe,
     RecipeError,
@@ -368,6 +372,24 @@ class _StarSchemas:
                 f"{', '.join(missing)} not materialized yet: run the star schema source that publishes it first"
             )
 
+    def run(self, recipe: Recipe, vocabulary: Vocabulary, *, today: date, settings: RecipeSettings) -> RecipeResult:
+        """Validate, compile and run a recipe over the views.
+
+        Args:
+            recipe: The recipe.
+            vocabulary: What the platforms publish, under the organisation's semantic layer.
+            today: The organisation's current date; ranges end before it.
+            settings: The recipe limits: days, rows and bytes billed.
+
+        Returns:
+            The result. A recipe the rules refuse fails with a ``RecipeError`` saying what to change.
+        """
+        validated = ValidatedRecipe.from_recipe(recipe, vocabulary=vocabulary, max_days=settings.max_days, today=today)
+        query = RecipeQuery.from_views(validated, self.views, settings.max_rows, vocabulary.layer)
+        self.check_materialized(query)
+        rows = self.query(query.expression(), max_bytes_billed=settings.max_bytes_billed)
+        return RecipeResult.from_rows(query, rows)
+
     def query(self, expression: ibis.Table, *, max_bytes_billed: int) -> list[dict[str, Any]]:
         """Run a compiled recipe on the destination.
 
@@ -456,23 +478,56 @@ def run_recipe(ctx: ToolkitContext, recipe: Recipe) -> RecipeResult | ToolError:
     try:
         recipe = Recipe.model_validate(recipe)
     except ValidationError as error:
-        problems = "; ".join(
-            f"{'.'.join(str(loc) for loc in failure['loc']) or '(root)'}: {failure['msg']}"
-            for failure in error.errors()
-        )
-        fields = ", ".join(Recipe.model_fields)
-        return ToolError(error=f"invalid recipe ({problems}). A recipe takes: {fields}")
+        return ToolError.from_invalid_recipe(error)
     settings = RecipeSettings.get()
     try:
         schemas = _StarSchemas.from_context(ctx)
         today = today_in(ctx.store.organisations.get(ctx.org_id).timezone)
         layer = schemas.semantic_layer(max_bytes_billed=settings.max_bytes_billed)
-        validated = ValidatedRecipe.from_recipe(
-            recipe, vocabulary=schemas.vocabulary(layer), max_days=settings.max_days, today=today
-        )
-        query = RecipeQuery.from_views(validated, schemas.views, settings.max_rows, layer)
-        schemas.check_materialized(query)
-        rows = schemas.query(query.expression(), max_bytes_billed=settings.max_bytes_billed)
-        return RecipeResult.from_rows(query, rows)
+        return schemas.run(recipe, schemas.vocabulary(layer), today=today, settings=settings)
     except Exception as error:
         return ToolError.from_exception(error, tool="run_recipe")
+
+
+def explain_metric(
+    ctx: ToolkitContext,
+    metric: str,
+    date_range: DateRange,
+    platforms: list[str] | None = None,
+    filters: list[Filter] | None = None,
+) -> MetricLineage | ToolError:
+    """Explain how a metric is built: its formula, its inputs, and where each platform's part of them comes from.
+
+    Use it for "how is X built", "where does X come from", "explain X". metric is a base metric (cost, purchases), a
+    built-in derived one (roas, cpa, ...) or one of the organisation's KPIs; date_range, platforms (left out: every
+    platform) and filters scope it as in a recipe.
+
+    The tree's root is the metric with its value and, when derived, its formula; a derived metric's children are its
+    numerator and denominator with their values; each base metric has one child per platform with that platform's
+    part and its provenance: native, mapped from <source_metric> (the organisation's mapping) or not published.
+    organisation_definitions names the organisation's definitions the tree relies on.
+
+    The numbers follow run_recipe's rules and refusals: money in several currencies is refused (filter to one
+    currency's accounts), and a platform-only metric needs a single platform. Explain a refusal to the user instead of
+    computing the numbers yourself.
+    """
+    try:
+        scope = Recipe.model_validate(
+            {"metrics": [metric], "platforms": platforms, "filters": filters or [], "date_range": date_range}
+        )
+    except ValidationError as error:
+        return ToolError.from_invalid_recipe(error)
+    settings = RecipeSettings.get()
+    try:
+        schemas = _StarSchemas.from_context(ctx)
+        today = today_in(ctx.store.organisations.get(ctx.org_id).timezone)
+        vocabulary = schemas.vocabulary(schemas.semantic_layer(max_bytes_billed=settings.max_bytes_billed))
+        total, by_platform = MetricLineage.recipes(scope, vocabulary)
+        return MetricLineage.from_results(
+            scope,
+            vocabulary,
+            schemas.run(total, vocabulary, today=today, settings=settings),
+            schemas.run(by_platform, vocabulary, today=today, settings=settings),
+        )
+    except Exception as error:
+        return ToolError.from_exception(error, tool="explain_metric")

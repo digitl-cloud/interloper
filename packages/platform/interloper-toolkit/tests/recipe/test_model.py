@@ -57,3 +57,8 @@ def test_relative_recipe_round_trips_json():
 def test_unknown_keys_are_refused(payload):
     with pytest.raises(ValidationError):
         Recipe.model_validate(payload)
+
+
+def test_a_derived_metric_writes_its_formula_with_its_scale():
+    assert DERIVED["roas"].formula == "revenue / cost"
+    assert DERIVED["cpm"].formula == "cost / impressions × 1000"

@@ -42,10 +42,10 @@ from interloper_db.store.insights import (
     KindInventory,
     OrgHealth,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from interloper_toolkit.recipe.layer import MetricMapping, OrganisationMetric, SkippedDefinition
-from interloper_toolkit.recipe.model import RecipeError, RelativeRange
+from interloper_toolkit.recipe.model import Recipe, RecipeError, RelativeRange
 from interloper_toolkit.recipe.validate import Vocabulary
 
 logger = logging.getLogger(__name__)
@@ -86,6 +86,22 @@ class ToolError(BaseModel):
             return cls(error=str(error))
         logger.exception("Tool %s failed", tool, exc_info=error)
         return cls(error=f"{tool} failed unexpectedly ({type(error).__name__}); the error is logged")
+
+    @classmethod
+    def from_invalid_recipe(cls, error: ValidationError) -> ToolError:
+        """Turn a recipe that does not parse into the error the model reads, with the fields a recipe takes.
+
+        Args:
+            error: The validation error of the recipe.
+
+        Returns:
+            The tool error.
+        """
+        problems = "; ".join(
+            f"{'.'.join(str(loc) for loc in failure['loc']) or '(root)'}: {failure['msg']}"
+            for failure in error.errors()
+        )
+        return cls(error=f"invalid recipe ({problems}). A recipe takes: {', '.join(Recipe.model_fields)}")
 
 
 # -- Catalog --------------------------------------------------------------------
