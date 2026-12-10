@@ -210,5 +210,6 @@ TOOLS: tuple[Tool, ...] = (
     # Data
     Tool(data.describe_vocabulary, Effect.READ, "Describe the data"),
     Tool(data.run_recipe, Effect.READ, "Query the data"),
+    Tool(data.explain_metric, Effect.READ, "Explain a metric"),
 )
 """Every tool the surfaces expose."""

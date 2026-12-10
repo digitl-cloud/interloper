@@ -70,6 +70,8 @@ class TestTable:
         assert by_name["describe_vocabulary"].title == "Describe the data"
         assert by_name["run_recipe"].effect is Effect.READ
         assert by_name["run_recipe"].title == "Query the data"
+        assert by_name["explain_metric"].effect is Effect.READ
+        assert by_name["explain_metric"].title == "Explain a metric"
 
     def test_reads_are_the_tools_without_a_role_gate(self):
         reads = {tool.name for tool in TOOLS if tool.effect in (Effect.READ, Effect.READ_PROVIDER)}

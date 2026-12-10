@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
+from functools import cached_property
 
 from interloper.semantics import ColumnSemantics
 
-from interloper_toolkit.recipe.model import DERIVED, Filter, Recipe, RecipeError
+from interloper_toolkit.recipe.layer import SemanticLayer
+from interloper_toolkit.recipe.model import DerivedMetric, Filter, Recipe, RecipeError
 
 __all__ = ["RecipeError", "ValidatedRecipe", "Vocabulary"]
 
@@ -16,12 +18,35 @@ GRAINS = ("week", "month")
 
 @dataclass(frozen=True)
 class Vocabulary:
-    """What each platform publishes: its three views' column semantics merged, keyed by platform."""
+    """What each platform publishes: its views' column semantics merged, keyed by platform.
+
+    ``platforms`` is what the views declare. ``layer`` is the organisation's semantic layer, empty when it has none:
+    its mappings add their targets to ``columns``, its KPIs to ``derived``.
+    """
 
     platforms: dict[str, dict[str, ColumnSemantics]]
+    layer: SemanticLayer = field(default_factory=SemanticLayer)
+
+    @cached_property
+    def columns(self) -> dict[str, dict[str, ColumnSemantics]]:
+        """What each platform publishes once the organisation's mappings apply.
+
+        Returns:
+            Each platform to its columns' semantics, a mapped target with the target's semantics.
+        """
+        return self.layer.publish(self.platforms)
+
+    @property
+    def derived(self) -> dict[str, DerivedMetric]:
+        """Every derived metric a recipe may name: the built-in ones and the organisation's KPIs.
+
+        Returns:
+            Each derived metric's name to its definition.
+        """
+        return self.layer.derived
 
     def published(self, platforms: list[str], role: str) -> dict[str, list[ColumnSemantics]]:
-        """Collect the columns of one role that any of the platforms publishes.
+        """Collect the columns of one role that any of the platforms publishes, mappings included.
 
         Args:
             platforms: The platforms to read, each a key of ``platforms``.
@@ -32,7 +57,7 @@ class Vocabulary:
         """
         columns: dict[str, list[ColumnSemantics]] = {}
         for platform in platforms:
-            for name, semantics in self.platforms[platform].items():
+            for name, semantics in self.columns[platform].items():
                 if semantics.role == role:
                     columns.setdefault(name, []).append(semantics)
         return columns
@@ -97,7 +122,7 @@ class ValidatedRecipe:
         for name in dimension_names:
             cls._check_dimension(name, dimensions, platforms)
         for recipe_filter in recipe.filters:
-            cls._check_filter(recipe_filter, metrics, dimensions, platforms)
+            cls._check_filter(recipe_filter, {*metrics, *vocabulary.derived}, dimensions, platforms)
 
         selected = {*recipe.metrics, *recipe.dimensions, *dimension_names}
         for sort in recipe.sort:
@@ -191,17 +216,18 @@ class ValidatedRecipe:
         Raises:
             RecipeError: The metric is unknown, platform-only across platforms, or lacks inputs.
         """
-        if metric not in DERIVED:
+        derived = vocabulary.derived
+        if metric not in derived:
             if metric not in metrics:
-                raise RecipeError(f"unknown metric {metric!r}; available: {', '.join(sorted({*metrics, *DERIVED}))}")
+                raise RecipeError(f"unknown metric {metric!r}; available: {', '.join(sorted({*metrics, *derived}))}")
             cls._check_comparable("metric", metric, metrics[metric], platforms)
             return metrics[metric][0].unit == "money"
-        inputs = (DERIVED[metric].numerator, DERIVED[metric].denominator)
+        inputs = (derived[metric].numerator, derived[metric].denominator)
         for name in inputs:
             if name not in metrics:
                 raise RecipeError(f"metric {metric!r} needs {name!r}, which none of {', '.join(platforms)} publishes")
         publishers = [
-            platform for platform in platforms if all(name in vocabulary.platforms[platform] for name in inputs)
+            platform for platform in platforms if all(name in vocabulary.columns[platform] for name in inputs)
         ]
         if not publishers:
             raise RecipeError(
@@ -212,7 +238,7 @@ class ValidatedRecipe:
             for name in inputs:
                 cls._check_comparable("metric", metric, metrics[name], platforms)
             missing = [
-                platform for platform in platforms if any(name not in vocabulary.platforms[platform] for name in inputs)
+                platform for platform in platforms if any(name not in vocabulary.columns[platform] for name in inputs)
             ]
             if missing:
                 raise RecipeError(
@@ -244,7 +270,7 @@ class ValidatedRecipe:
     def _check_filter(
         cls,
         recipe_filter: Filter,
-        metrics: dict[str, list[ColumnSemantics]],
+        metrics: set[str],
         dimensions: dict[str, list[ColumnSemantics]],
         platforms: list[str],
     ) -> None:
@@ -252,14 +278,14 @@ class ValidatedRecipe:
 
         Args:
             recipe_filter: The filter.
-            metrics: Each base metric the selected platforms publish.
+            metrics: Each base metric the selected platforms publish, and every derived metric.
             dimensions: Each dimension the selected platforms publish, to its semantics on each.
             platforms: The selected platforms.
 
         Raises:
             RecipeError: The filter is on a metric or on ``date``, or its value does not suit its operator.
         """
-        if recipe_filter.dimension in metrics or recipe_filter.dimension in DERIVED:
+        if recipe_filter.dimension in metrics:
             raise RecipeError(
                 f"filter {recipe_filter.dimension!r} is not a dimension; filters apply to dimensions only"
             )

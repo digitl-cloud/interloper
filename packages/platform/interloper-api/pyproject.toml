@@ -11,6 +11,7 @@ requires-python = ">=3.11"
 dependencies = [
     "interloper-core",
     "interloper-db",
+    "interloper-toolkit",
     "authlib>=1.9,<2",
     "cryptography>=43.0.0",
     "fastapi>=0.137.2",
@@ -39,6 +40,7 @@ build-backend = "uv_build"
 [tool.uv.sources]
 interloper-core = { workspace = true }
 interloper-db = { workspace = true }
+interloper-toolkit = { workspace = true }
 interloper-agent = { workspace = true }
 
 # ###############

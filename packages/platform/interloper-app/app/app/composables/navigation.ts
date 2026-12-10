@@ -146,6 +146,7 @@ export function useNavSections() {
         {
             destinations: [
                 { label: 'Overview', icon: icons.overview, to: organisationStore.path('/'), exact: true, keywords: ['home', 'dashboard', 'health'] },
+                { label: 'Dashboards', icon: icons.dashboard, to: organisationStore.path('/dashboards'), keywords: ['charts', 'widgets', 'reports', 'kpi'] },
             ],
         },
         {

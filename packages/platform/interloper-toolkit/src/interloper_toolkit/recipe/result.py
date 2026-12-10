@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from interloper_toolkit.recipe.compile import (
     CURRENCY_MAX,
@@ -16,7 +16,7 @@ from interloper_toolkit.recipe.compile import (
     OVERLAP_MIN,
     RecipeQuery,
 )
-from interloper_toolkit.recipe.model import DERIVED, Recipe, RecipeError
+from interloper_toolkit.recipe.model import Recipe, RecipeError
 
 __all__ = ["ColumnMeta", "RecipeResult"]
 
@@ -25,7 +25,9 @@ class ColumnMeta(BaseModel):
     """One result column: its label, role, unit, and the selected platforms that do not publish it.
 
     ``currency`` is the one currency of a money column when ``currency`` is not a dimension; with it as a
-    dimension, each row carries its own and ``currency`` is ``None``.
+    dimension, each row carries its own and ``currency`` is ``None``. ``organisation_definitions`` names the
+    organisation's own definitions the column relies on, in words (``bing_ads: conversions counted as purchases``,
+    ``Cost per order = cost / purchases (organisation metric)``); empty when it relies on none.
     """
 
     name: str
@@ -34,6 +36,7 @@ class ColumnMeta(BaseModel):
     unit: str | None
     unavailable_on: list[str]
     currency: str | None = None
+    organisation_definitions: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_dimension(cls, query: RecipeQuery, dimension: str) -> ColumnMeta:
@@ -63,8 +66,8 @@ class ColumnMeta(BaseModel):
         Returns:
             The column; a derived metric is ``money`` when it divides money by a count, otherwise a ``ratio``.
         """
-        if metric in DERIVED:
-            derived = DERIVED[metric]
+        derived = query.derived.get(metric)
+        if derived is not None:
             numerator, denominator = (query.semantics(name) for name in (derived.numerator, derived.denominator))
             is_money = numerator is not None and numerator.unit == "money"
             is_money = is_money and (denominator is None or denominator.unit != "money")
@@ -76,6 +79,9 @@ class ColumnMeta(BaseModel):
                 unit="money" if is_money else "ratio",
                 unavailable_on=unavailable,
                 currency=currency if is_money else None,
+                organisation_definitions=query.layer.provenance(
+                    (metric, derived.numerator, derived.denominator), query.validated.platforms
+                ),
             )
         semantics = query.semantics(metric)
         unit = semantics.unit if semantics is not None else None
@@ -86,6 +92,7 @@ class ColumnMeta(BaseModel):
             unit=unit,
             unavailable_on=cls._missing(query, (metric,)),
             currency=currency if unit == "money" else None,
+            organisation_definitions=query.layer.provenance((metric,), query.validated.platforms),
         )
 
     @classmethod

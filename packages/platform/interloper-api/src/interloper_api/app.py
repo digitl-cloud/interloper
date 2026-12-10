@@ -36,6 +36,7 @@ from interloper_api.routes import (
     backfills,
     collection,
     components,
+    dashboards,
     executions,
     extensions,
     health,
@@ -43,6 +44,7 @@ from interloper_api.routes import (
     organisations,
     overview,
     providers,
+    recipes,
     relations,
     runs,
     tokens,
@@ -83,6 +85,8 @@ _ORG_ROUTERS: tuple[APIRouter, ...] = (
     executions.org_router,
     backfills.org_router,
     overview.org_router,
+    dashboards.org_router,
+    recipes.org_router,
     websocket.org_router,
 )
 

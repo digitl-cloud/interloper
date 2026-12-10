@@ -14,6 +14,7 @@ from interloper_assets.bing_ads.connector.source import BingAds, BingAdsConnecti
 from interloper_assets.bing_ads.star_schema.source import BingAdsStarSchema
 from interloper_assets.brandwatch.connector.source import Brandwatch, BrandwatchConnection
 from interloper_assets.campaign.performance_analysis.source import CampaignPerformanceAnalysis
+from interloper_assets.campaign.semantic_layer.source import CampaignSemanticLayer
 from interloper_assets.campaign_manager_360.connector.source import CampaignManager360, CampaignManager360Connection
 from interloper_assets.criteo.connector.source import Criteo, CriteoConnection
 from interloper_assets.criteo.star_schema.source import CriteoStarSchema
@@ -64,6 +65,7 @@ __all__ = [
     "CampaignManager360",
     "CampaignManager360Connection",
     "CampaignPerformanceAnalysis",
+    "CampaignSemanticLayer",
     "Criteo",
     "CriteoConnection",
     "CriteoStarSchema",

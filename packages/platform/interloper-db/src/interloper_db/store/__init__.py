@@ -23,6 +23,7 @@ part it uses rather than on all of it:
 - ``store.tokens`` — the secrets proving it, login sessions, personal and OAuth access tokens
 - ``store.oauth`` — the OAuth clients and the codes and refresh tokens they are granted
 - ``store.conversations`` — a member's conversations with the agent
+- ``store.dashboards`` — an organisation's dashboards and their widgets
 - ``store.components`` — component CRUD, hydration and catalog status, for every kind
 - ``store.relations`` — the vocabulary-checked edges between components
 - ``store.runs`` — runs, their attempts and their completion
@@ -54,6 +55,7 @@ from interloper_db.store.backfills import BackfillQuery, BackfillStore
 from interloper_db.store.base import Store
 from interloper_db.store.components import ComponentQuery, ComponentReading, ComponentStore, DeleteImpact
 from interloper_db.store.conversations import ConversationStore
+from interloper_db.store.dashboards import DashboardStore
 from interloper_db.store.events import EventQuery, EventStore
 from interloper_db.store.executions import ExecutionQuery, ExecutionStore
 from interloper_db.store.insights import InsightStore
@@ -75,6 +77,7 @@ __all__ = [
     "ComponentReading",
     "ComponentStore",
     "ConversationStore",
+    "DashboardStore",
     "DeleteImpact",
     "Edge",
     "EventQuery",

@@ -159,6 +159,16 @@ class DerivedMetric(BaseModel):
     denominator: str
     scale: float = 1.0
 
+    @property
+    def formula(self) -> str:
+        """Write the metric's formula.
+
+        Returns:
+            Such as ``cost / purchases``, with ``× <scale>`` when it is scaled.
+        """
+        ratio = f"{self.numerator} / {self.denominator}"
+        return ratio if self.scale == 1 else f"{ratio} × {self.scale:g}"
+
 
 DERIVED: dict[str, DerivedMetric] = {
     "ctr": DerivedMetric(label="CTR", numerator="clicks", denominator="impressions"),

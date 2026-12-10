@@ -4,7 +4,8 @@
  *
  * What the user acts on or reads stands on its own: the answer, the
  * selection and connect cards on their tool parts (answered through
- * `output`), and a tool row waiting for Approve/Deny. Everything between,
+ * `output`), a widget the agent showed (refusals included), and a tool row
+ * waiting for Approve/Deny. Everything between,
  * the reasoning and the tool calls, folds into an `AgentSteps` trail, which
  * names the step in progress while the turn is still running (`live`).
  * A `leading` slot (the message's avatar) opens the first row: the trail's
@@ -14,6 +15,7 @@ import type { UIMessage } from 'ai'
 import { getToolName, isReasoningUIPart, isTextUIPart, isToolUIPart } from 'ai'
 import { isPartStreaming, isToolApprovalPending } from '@nuxt/ui/utils/ai'
 import type { ConnectionSetupRequest, ConnectionSetupResult, SelectionRequest } from '~/types/agent'
+import type { ShowWidgetOutput } from '~/types/dashboard'
 
 const props = defineProps<{ message: UIMessage, live?: boolean }>()
 
@@ -32,10 +34,16 @@ function card(part: Part) {
     return isToolUIPart(part) && !isFailedToolCall(part) ? CARDS[getToolName(part) as keyof typeof CARDS] : undefined
 }
 
+/** A widget the agent showed: drawn from its output, a refusal included; a call the SDK failed stays a step. */
+function isWidget(part: Part) {
+    return isToolUIPart(part) && getToolName(part) === 'show_widget'
+        && (part.state === 'input-available' || part.state === 'output-available')
+}
+
 /** A step is work the user only watches: reasoning, or a tool call that is neither a card nor awaiting approval. */
 function isStep(part: Part) {
     if (isReasoningUIPart(part)) return true
-    return isToolUIPart(part) && !card(part) && !isToolApprovalPending(part)
+    return isToolUIPart(part) && !card(part) && !isWidget(part) && !isToolApprovalPending(part)
 }
 
 const segments = computed<Segment[]>(() => {
@@ -48,7 +56,7 @@ const segments = computed<Segment[]>(() => {
             if (last?.kind === 'steps') last.parts.push(part)
             else result.push({ kind: 'steps', parts: [part] })
         }
-        else if (isTextUIPart(part) || card(part) || isToolUIPart(part)) {
+        else if (isTextUIPart(part) || card(part) || isWidget(part) || isToolUIPart(part)) {
             result.push({ kind: 'part', part })
         }
     }
@@ -92,6 +100,10 @@ function onCreated(part: Part, result: ConnectionSetupResult) {
                           :request="segment.part.input as ConnectionSetupRequest"
                           :answer="answer<ConnectionSetupResult>(segment.part)"
                           @created="onCreated(segment.part, $event)" />
+
+        <AgentWidgetCard v-else-if="isToolUIPart(segment.part) && isWidget(segment.part)"
+                         :input="segment.part.input as any"
+                         :output="answer<ShowWidgetOutput>(segment.part)" />
 
         <AgentTool v-else-if="isToolUIPart(segment.part)"
                    :part="segment.part"

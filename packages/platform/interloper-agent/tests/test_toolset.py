@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from interloper_db.store import ComponentQuery, Store
 from interloper_toolkit import TOOLS as TOOLKIT_TOOLS
-from interloper_toolkit import ToolkitContext
+from interloper_toolkit import Effect, ToolkitContext
 from pydantic_ai import Agent, DeferredToolRequests, RunContext
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
@@ -35,7 +35,8 @@ class TestRegistry:
     def test_the_agent_registers_the_toolkit_table_plus_the_cards(self):
         assert TOOLS[: len(TOOLKIT_TOOLS)] == TOOLKIT_TOOLS
         cards = [tool.name for tool in TOOLS[len(TOOLKIT_TOOLS) :]]
-        assert cards == ["request_user_selection", "request_connection_setup"]
+        assert cards == ["request_user_selection", "request_connection_setup", "show_widget"]
+        assert next(tool for tool in TOOLS if tool.name == "show_widget").effect == Effect.READ
 
     async def test_the_toolset_exposes_every_tool_with_its_schema(self, ctx: ToolkitContext):
         run_context = RunContext(deps=ctx, model=TestModel(), usage=RunUsage())

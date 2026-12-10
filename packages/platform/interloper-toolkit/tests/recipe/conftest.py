@@ -23,6 +23,7 @@ from interloper_toolkit.recipe import (
     Recipe,
     RecipeQuery,
     RecipeResult,
+    SemanticLayer,
     ValidatedRecipe,
     Vocabulary,
 )
@@ -159,27 +160,33 @@ class Warehouse:
             )
         return _reference(schema, "dim_accounts", DimAccounts)
 
-    def vocabulary(self) -> Vocabulary:
+    def native(self) -> dict:
         platforms: dict = {}
         for views in self.views:
             merged = platforms.setdefault(views.platform, {})
             for reference in (views.fact, views.campaigns, views.accounts):
                 if reference is not None and reference.schema is not None:
                     merged.update(semantics_of(reference.schema))
-        return Vocabulary(platforms=platforms)
+        return platforms
 
-    def query(self, max_rows: int = 100, **recipe: Any) -> RecipeQuery:
+    def layer(self, *rows: dict[str, Any]) -> SemanticLayer:
+        return SemanticLayer.from_rows(list(rows), self.native())
+
+    def vocabulary(self, layer: SemanticLayer | None = None) -> Vocabulary:
+        return Vocabulary(platforms=self.native(), layer=layer or SemanticLayer())
+
+    def query(self, max_rows: int = 100, layer: SemanticLayer | None = None, **recipe: Any) -> RecipeQuery:
         recipe.setdefault("date_range", RANGE)
         validated = ValidatedRecipe.from_recipe(
-            Recipe(**recipe), vocabulary=self.vocabulary(), max_days=400, today=TODAY
+            Recipe(**recipe), vocabulary=self.vocabulary(layer), max_days=400, today=TODAY
         )
-        return RecipeQuery.from_views(validated, self.views, max_rows)
+        return RecipeQuery.from_views(validated, self.views, max_rows, layer)
 
-    def expression(self, max_rows: int = 100, **recipe: Any) -> ibis.Table:
-        return self.query(max_rows, **recipe).expression()
+    def expression(self, max_rows: int = 100, layer: SemanticLayer | None = None, **recipe: Any) -> ibis.Table:
+        return self.query(max_rows, layer, **recipe).expression()
 
-    def run(self, max_rows: int = 100, **recipe: Any) -> RecipeResult:
-        query = self.query(max_rows, **recipe)
+    def run(self, max_rows: int = 100, layer: SemanticLayer | None = None, **recipe: Any) -> RecipeResult:
+        query = self.query(max_rows, layer, **recipe)
         expression = query.expression()
         # every recipe must also compile for BigQuery
         ibis.to_sql(expression, dialect="bigquery")

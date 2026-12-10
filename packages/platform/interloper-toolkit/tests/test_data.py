@@ -9,10 +9,11 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import json
+from collections.abc import Sequence
 from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from uuid import UUID
 
 import interloper as il
@@ -24,19 +25,26 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import Engine
 
 from interloper_toolkit import ToolkitContext
-from interloper_toolkit.data import _StarSchemaInstance, describe_vocabulary, run_recipe
+from interloper_toolkit.data import _StarSchemaInstance, describe_vocabulary, explain_metric, run_recipe
 from interloper_toolkit.models import ToolError, VocabularyDescription
-from interloper_toolkit.recipe import Recipe, RecipeResult, today_in
+from interloper_toolkit.recipe import DateRange, Filter, LineageNode, MetricLineage, Recipe, RecipeResult, today_in
 
 duckdb = pytest.importorskip("duckdb")
 facebook = pytest.importorskip("interloper_assets.facebook_ads.star_schema.source")
 bing = pytest.importorskip("interloper_assets.bing_ads.star_schema.source")
+semantic_layer = pytest.importorskip("interloper_assets.campaign.semantic_layer.source")
 duckdb_extension = pytest.importorskip("interloper_duckdb")
 
 TODAY = today_in("Europe/Berlin")
 YESTERDAY = TODAY - dt.timedelta(days=1)
 BEFORE = TODAY - dt.timedelta(days=2)
-DUCKDB_TYPES = {str: "VARCHAR", int: "BIGINT", float: "DOUBLE", dt.date: "DATE", dt.datetime: "TIMESTAMP"}
+DUCKDB_TYPES = {
+    str: "VARCHAR",
+    int: "BIGINT",
+    float: "DOUBLE",
+    dt.date: "DATE",
+    dt.datetime: "TIMESTAMP",
+}
 
 
 class Warehouse:
@@ -74,7 +82,7 @@ class Warehouse:
 
     def seed(self, dataset: str, source: type[il.Source], view: str, table: str, rows: list[dict[str, Any]]) -> None:
         schema = getattr(source, view).schema
-        columns = {spec.name: DUCKDB_TYPES[spec.type] for spec in schema.field_specs()}
+        columns = {spec.name: DUCKDB_TYPES.get(spec.type, "VARCHAR") for spec in schema.field_specs()}
         with duckdb.connect(str(self.path)) as connection:
             connection.execute(f'CREATE SCHEMA IF NOT EXISTS "{dataset}"')
             definition = ", ".join(f'"{name}" {kind}' for name, kind in columns.items())
@@ -151,6 +159,7 @@ def store(toolkit_db: Engine) -> Store:
         [
             facebook.FacebookAdsStarSchema,
             bing.BingAdsStarSchema,
+            semantic_layer.CampaignSemanticLayer,
             duckdb_extension.DuckDBDestination,
             duckdb_extension.DuckDBConnection,
         ]
@@ -176,6 +185,11 @@ def seeded(warehouse: Warehouse) -> Warehouse:
     _seed_facebook(warehouse, "111", 100.0)
     _seed_bing(warehouse)
     return warehouse
+
+
+def _seed_layer(warehouse: Warehouse, rows: Sequence[dict[str, Any]]) -> None:
+    source = semantic_layer.CampaignSemanticLayer
+    warehouse.seed("campaign", source, "metric_definitions", "metric_definitions", list(rows))
 
 
 def _recipe(**fields: Any) -> Recipe:
@@ -426,3 +440,168 @@ class TestRunRecipe:
 
         assert "s3cr3t" not in error
         assert "invalid fields: metrics" in error
+
+
+class TestSemanticLayer:
+    MAPPINGS = (
+        {"kind": "mapping", "platform": "bing_ads", "source_metric": "conversions", "metric": "purchases"},
+        {"kind": "mapping", "platform": "bing_ads", "source_metric": "conversion_value", "metric": "revenue"},
+    )
+    COST_PER_ORDER: ClassVar[dict[str, str]] = {
+        "kind": "metric",
+        "metric": "cost_per_order",
+        "label": "Cost per order",
+        "numerator": "cost",
+        "denominator": "purchases",
+        "description": "What one online order costs us",
+    }
+
+    def test_definitions_apply_to_every_recipe(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("campaign_semantic_layer")
+        _seed_layer(seeded, [*self.MAPPINGS, self.COST_PER_ORDER, {}])
+
+        result = _ok(run_recipe(ctx, _recipe(metrics=["roas", "cost_per_order"])))
+
+        assert result.rows == [{"roas": 2.0, "cost_per_order": 55.0}]
+        roas, cost_per_order = result.columns
+        assert roas.organisation_definitions == ["bing_ads: conversion_value counted as revenue"]
+        assert cost_per_order.organisation_definitions == [
+            "Cost per order = cost / purchases (organisation metric)",
+            "bing_ads: conversions counted as purchases",
+        ]
+
+    def test_describe_lists_the_definitions_and_the_skipped_rows(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("campaign_semantic_layer")
+        invalid = {**self.MAPPINGS[0], "metric": "revenue", "description": "Orders are revenue"}
+        _seed_layer(seeded, [self.MAPPINGS[0], self.COST_PER_ORDER, invalid])
+
+        result = describe_vocabulary(ctx)
+
+        assert isinstance(result, VocabularyDescription)
+        [metric] = result.organisation_metrics
+        assert (metric.name, metric.label, metric.formula, metric.unit, metric.description) == (
+            "cost_per_order",
+            "Cost per order",
+            "cost / purchases",
+            "money",
+            "What one online order costs us",
+        )
+        assert [(mapping.platform, mapping.source_metric, mapping.metric) for mapping in result.metric_mappings] == [
+            ("bing_ads", "conversions", "purchases")
+        ]
+        [skipped] = result.skipped_definitions
+        assert skipped.description == "Orders are revenue" and "a mapping keeps the unit" in skipped.reason
+        bing = next(platform for platform in result.platforms if platform.platform == "bing_ads")
+        purchases = next(entry for entry in bing.metrics if entry.name == "purchases")
+        assert purchases.mapped_from == "conversions" and purchases.comparable
+        assert "cost_per_order" in bing.derived_metrics and "cpa" in bing.derived_metrics
+
+    def test_an_unmaterialized_layer_changes_nothing(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("campaign_semantic_layer")
+
+        result = _ok(run_recipe(ctx, _recipe(metrics=["cost"])))
+        description = describe_vocabulary(ctx)
+
+        assert result.rows == [{"cost": 220.0}] and result.columns[0].organisation_definitions == []
+        assert isinstance(description, VocabularyDescription)
+        assert description.organisation_metrics == description.metric_mappings == description.skipped_definitions == []
+        assert "does not publish" in _error(run_recipe(ctx, _recipe(metrics=["roas"])))
+
+    def test_a_layer_on_an_unreachable_destination_is_left_out(
+        self, ctx: ToolkitContext, seeded: Warehouse, tmp_path: Path
+    ):
+        elsewhere = Warehouse(seeded.store, seeded.org_id, tmp_path / "elsewhere.duckdb")
+        elsewhere.add_star("campaign_semantic_layer")
+        _seed_layer(elsewhere, self.MAPPINGS)
+
+        assert "does not publish" in _error(run_recipe(ctx, _recipe(metrics=["roas"])))
+
+
+def _lineage(result: MetricLineage | ToolError) -> MetricLineage:
+    assert isinstance(result, MetricLineage), result
+    return result
+
+
+def _leaves(node: LineageNode) -> dict[str, tuple[Any, str | None]]:
+    return {child.name: (child.value, child.provenance) for child in node.children}
+
+
+class TestExplainMetric:
+    LAST_7_DAYS = DateRange(relative="last_7_days")
+
+    def test_a_built_in_derived_metric_shows_its_formula_inputs_and_platforms(
+        self, ctx: ToolkitContext, seeded: Warehouse
+    ):
+        lineage = _lineage(explain_metric(ctx, "roas", self.LAST_7_DAYS, platforms=["facebook_ads"]))
+
+        root = lineage.root
+        assert (root.label, root.unit, root.value, root.formula) == ("ROAS", "ratio", 2.0, "revenue / cost")
+        revenue, cost = root.children
+        assert (revenue.name, revenue.value, revenue.currency) == ("revenue", 400.0, "EUR")
+        assert (cost.name, cost.value) == ("cost", 200.0)
+        assert _leaves(cost) == {"facebook_ads": (200.0, "native")}
+        assert lineage.platforms == ["facebook_ads"]
+        assert lineage.recipe.metrics == ["roas"]
+        assert lineage.organisation_definitions == []
+        json.dumps(lineage.model_dump(mode="json"))
+
+    def test_an_organisation_kpi_follows_a_mapped_input_to_its_platform_column(
+        self, ctx: ToolkitContext, seeded: Warehouse
+    ):
+        seeded.add_star("campaign_semantic_layer")
+        _seed_layer(seeded, [*TestSemanticLayer.MAPPINGS, TestSemanticLayer.COST_PER_ORDER])
+
+        lineage = _lineage(explain_metric(ctx, "cost_per_order", self.LAST_7_DAYS))
+
+        root = lineage.root
+        assert (root.label, root.unit, root.currency, root.formula) == (
+            "Cost per order",
+            "money",
+            "EUR",
+            "cost / purchases",
+        )
+        cost, purchases = root.children
+        assert (root.value, cost.value, purchases.value) == (55.0, 220.0, 4)
+        assert _leaves(cost) == {"bing_ads": (20.0, "native"), "facebook_ads": (200.0, "native")}
+        assert _leaves(purchases) == {"bing_ads": (1, "mapped from conversions"), "facebook_ads": (3, "native")}
+        assert purchases.children[0].source_metric == "conversions"
+        assert lineage.organisation_definitions == [
+            "Cost per order = cost / purchases (organisation metric)",
+            "bing_ads: conversions counted as purchases",
+        ]
+
+    def test_a_base_metric_has_one_leaf_per_platform_and_says_where_it_is_not_published(
+        self, ctx: ToolkitContext, seeded: Warehouse
+    ):
+        lineage = _lineage(explain_metric(ctx, "cost", self.LAST_7_DAYS))
+
+        assert (lineage.root.value, lineage.root.formula) == (220.0, None)
+        assert _leaves(lineage.root) == {"bing_ads": (20.0, "native"), "facebook_ads": (200.0, "native")}
+
+        purchases = _lineage(explain_metric(ctx, "purchases", self.LAST_7_DAYS)).root
+        assert purchases.value == 3
+        assert _leaves(purchases) == {"bing_ads": (None, "not published"), "facebook_ads": (3, "native")}
+
+    def test_money_in_several_currencies_is_refused_unless_filtered(self, ctx: ToolkitContext, seeded: Warehouse):
+        seeded.add_star("facebook_ads_star_schema", {"account_id": "222"})
+        seeded.seed(
+            "facebook_ads",
+            facebook.FacebookAdsStarSchema,
+            "fact_campaign_performance",
+            "fact_campaign_performance__222",
+            [_fact(YESTERDAY, "222", "fb-222", 10.0, 1, currency="CHF")],
+        )
+
+        assert "add 'currency' as a dimension" in _error(explain_metric(ctx, "cost", self.LAST_7_DAYS))
+        filtered = explain_metric(
+            ctx, "cost", self.LAST_7_DAYS, filters=[Filter(dimension="currency", op="eq", value="CHF")]
+        )
+        assert _lineage(filtered).root.value == 10.0
+
+    def test_a_platform_only_metric_across_platforms_is_refused(self, ctx: ToolkitContext, seeded: Warehouse):
+        assert "platform-only" in _error(explain_metric(ctx, "conversions", self.LAST_7_DAYS))
+
+    def test_an_unknown_metric_or_an_invalid_scope_is_a_tool_error(self, ctx: ToolkitContext, seeded: Warehouse):
+        assert "unknown metric 'cots'" in _error(explain_metric(ctx, "cots", self.LAST_7_DAYS))
+        invalid = explain_metric(ctx, "cost", cast(Any, {"relative": "forever"}))
+        assert _error(invalid).startswith("invalid recipe (date_range.relative")

@@ -1,0 +1,26 @@
+# The live dashboards demo: `interloper dev -f collection.yaml` from this folder (see README.md).
+#
+# No postgres section: dev keeps its state in SQLite under the project root's .interloper/, unless the
+# environment configures a Postgres (the Makefile's DEV_ENV does). The environment beats this file field by
+# field, so INTERLOPER_AGENT_MODEL picks another model.
+
+# A throwaway key, as the Makefile's DEV_ENV sets one: the store refuses to keep the collection's resources without
+# one. Never reuse it.
+encryption:
+  key: live-demo-encryption-key-not-for-production
+
+agent:
+  enabled: true
+  # Gemini on Vertex AI with the machine's Google credentials (gcloud auth application-default login): set
+  # GOOGLE_CLOUD_PROJECT to a project with Vertex AI enabled and GOOGLE_CLOUD_LOCATION=global.
+  model: google-cloud:gemini-3-flash-preview
+
+catalog:
+  include:
+    - interloper_duckdb.DuckDBConnection
+    - interloper_duckdb.DuckDBDestination
+    - interloper_assets.facebook_ads.star_schema.source.FacebookAdsStarSchema
+    - interloper_assets.bing_ads.star_schema.source.BingAdsStarSchema
+    - interloper_assets.campaign.semantic_layer.source.CampaignSemanticLayer
+    - interloper.job.cron.CronJob
+    - demo_feed.DemoAdsFeed
