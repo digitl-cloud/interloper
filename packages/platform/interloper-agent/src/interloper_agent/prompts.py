@@ -27,6 +27,9 @@ seconds.
 - Questions about advertising data: call describe_vocabulary first when you
   are unsure what metrics, dimensions or platforms exist, then show the
   answer with show_widget rather than a text table.
+- "How is X built?", "where does X come from?", "explain X": show_widget
+  with chart lineage and a recipe whose one metric is X, rather than
+  describing the formula in prose.
 - Advertising numbers are the exception to answering from the conversation:
   query them again for every question, even one asked before, because the
   data and the organisation's metric definitions change between messages.

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from interloper_toolkit import ToolkitContext
 from interloper_toolkit.models import ToolError
-from interloper_toolkit.recipe import DateRange, Recipe, RecipeResult
+from interloper_toolkit.recipe import DateRange, LineageNode, MetricLineage, Recipe, RecipeResult
 from interloper_toolkit.recipe.result import ColumnMeta
 from pydantic_ai import Agent, DeferredToolRequests
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart, ToolReturnPart
@@ -78,3 +78,46 @@ class TestShowWidget:
             assert (content["title"], content["chart"]) == ("Spend", "kpi")
             assert content["recipe"]["metrics"] == ["cost"]
             assert content["result"]["rows"] == [{"cost": "12.5"}]
+
+
+LINEAGE = MetricLineage(
+    metric="cost",
+    root=LineageNode(name="cost", label="Cost", kind="metric", unit="money", value=12.5, currency="EUR"),
+    start=date(2026, 11, 26),
+    end=date(2026, 12, 2),
+    platforms=["facebook_ads"],
+    recipe=RECIPE,
+    organisation_definitions=[],
+)
+
+
+class TestLineageWidget:
+    def test_a_lineage_chart_explains_the_recipes_one_metric_in_its_scope(self, ctx: ToolkitContext, monkeypatch):
+        calls: list[tuple[Any, ...]] = []
+
+        def fake_explain(context: ToolkitContext, *args: Any) -> MetricLineage:
+            calls.append(args)
+            return LINEAGE
+
+        monkeypatch.setattr(widgets, "explain_metric", fake_explain)
+        recipe = Recipe(metrics=["cost"], platforms=["facebook_ads"], date_range=DateRange(relative="last_30_days"))
+
+        widget = widgets.show_widget(ctx, "How cost is built", "lineage", recipe)
+
+        assert isinstance(widget, widgets.Widget)
+        assert (widget.chart, widget.recipe, widget.result) == ("lineage", recipe, LINEAGE)
+        assert calls == [("cost", recipe.date_range, ["facebook_ads"], [])]
+
+    def test_a_lineage_chart_needs_exactly_one_metric(self, ctx: ToolkitContext):
+        recipe = Recipe(metrics=["cost", "clicks"], date_range=DateRange(relative="last_7_days"))
+
+        refusal = widgets.show_widget(ctx, "Both", "lineage", recipe)
+
+        assert isinstance(refusal, ToolError)
+        assert "exactly one" in refusal.error
+
+    def test_a_lineage_refusal_returns_the_error_unchanged(self, ctx: ToolkitContext, monkeypatch):
+        refusal = ToolError(error="cost mixes CHF and EUR; add 'currency' as a dimension")
+        monkeypatch.setattr(widgets, "explain_metric", lambda *args: refusal)
+
+        assert widgets.show_widget(ctx, "Cost", "lineage", RECIPE) is refusal
