@@ -5,6 +5,7 @@ from typing import Any
 
 import pandas as pd
 import pyarrow as pa
+import pytest
 from interloper.representation import TableData
 from interloper.schema import Schema
 from interloper_pandas import DataFrameRepresentation
@@ -53,6 +54,27 @@ def test_a_filter_keeps_the_tables_types():
 def test_concat_joins_batches_and_tables():
     joined = ARROW_REPRESENTATION.concat([pa.record_batch({"a": [1]}), pa.table({"a": [2]})])
     assert joined.column("a").to_pylist() == [1, 2]
+
+
+def test_concat_types_a_column_one_table_left_null_from_the_others():
+    joined = ARROW_REPRESENTATION.concat([pa.table({"note": pa.array([None])}), pa.table({"note": ["x"]})])
+    assert joined.schema.field("note").type == pa.string()
+    assert joined.column("note").to_pylist() == [None, "x"]
+
+
+def test_concat_fills_a_column_an_earlier_table_lacks():
+    joined = ARROW_REPRESENTATION.concat([pa.table({"day": [1]}), pa.table({"day": [2], "note": ["x"]})])
+    assert joined.column("note").to_pylist() == [None, "x"]
+
+
+def test_concat_widens_integers_joined_with_floats():
+    joined = ARROW_REPRESENTATION.concat([pa.table({"total": [1]}), pa.table({"total": [1.5]})])
+    assert joined.column("total").to_pylist() == [1.0, 1.5]
+
+
+def test_concat_refuses_columns_of_unrelated_types():
+    with pytest.raises(pa.ArrowTypeError, match="total"):
+        ARROW_REPRESENTATION.concat([pa.table({"total": [1]}), pa.table({"total": ["x"]})])
 
 
 def test_columns_read_the_schema():
