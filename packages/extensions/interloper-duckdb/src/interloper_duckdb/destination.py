@@ -21,7 +21,7 @@ from interloper.schema import FieldSpec
 from pydantic import PrivateAttr
 
 from interloper_duckdb.connection import DuckDBConnection
-from interloper_duckdb.types import column_type, quote, read_value
+from interloper_duckdb.types import column_type, quote, read_value, rounds
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -408,7 +408,8 @@ class DuckDBDestination(DatabaseDestination):
             The rows, one Arrow record batch at a time.
 
         Raises:
-            SchemaError: If a column to read is not in the table.
+            SchemaError: If a column to read is not in the table, or holds
+                fractions its declared field would round (see `rounds`).
         """
         table, dataset = self._target(context)
         where = self._where(context)
@@ -421,6 +422,13 @@ class DuckDBDestination(DatabaseDestination):
             if missing:
                 names = ", ".join(repr(name) for name in missing)
                 raise SchemaError(f"Table '{self._schema(dataset)}.{table}' has no column {names}.")
+            rounded = [column for column in wanted if column in declared and rounds(declared[column], stored[column])]
+            if rounded:
+                names = ", ".join(f"{name!r} ({stored[name]})" for name in rounded)
+                raise SchemaError(
+                    f"Table '{self._schema(dataset)}.{table}' stores {names} "
+                    "as a fractional type an int field would round."
+                )
             selected = ", ".join(self._scanned(column, stored[column], declared.get(column)) for column in wanted)
             query = f"SELECT {selected} FROM {self.qualified_name(table, dataset)}"
             parameters: list[Any] = []

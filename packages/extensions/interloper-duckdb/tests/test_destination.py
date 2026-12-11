@@ -83,6 +83,10 @@ class WiderPlace(Schema):
     point: WiderPoint | None = None
 
 
+class Total(Schema):
+    total: int | None
+
+
 class Visit(Schema):
     at: datetime.datetime | None
 
@@ -277,6 +281,13 @@ class TestScan:
         _noted_days(destination, schema=DayRow)
         batches = destination.scan(_ctx(daily(), TimePartition(datetime.date(2024, 1, 1)), NotedDayRow), ["note"], None)
         with pytest.raises(SchemaError, match="note"):
+            next(batches)
+
+    def test_a_fractional_column_declared_int_fails_naming_it(self, destination):
+        _query(destination, 'CREATE TABLE "main"."plain" ("total" DOUBLE)')
+        _query(destination, 'INSERT INTO "main"."plain" VALUES (1.5)')
+        batches = destination.scan(_ctx(plain(), schema=Total), None, None)
+        with pytest.raises(SchemaError, match=r"'total' \(DOUBLE\)"):
             next(batches)
 
     def test_batches_are_read_on_another_thread(self, destination):
