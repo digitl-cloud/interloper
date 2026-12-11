@@ -1139,3 +1139,10 @@ class TestIncrementalQueryWrite:
         assert dest.changed_days(("p", "d", "fact_events__1"), since) == [datetime.date(2026, 3, 2)]
         assert "`p.d.INFORMATION_SCHEMA.PARTITIONS`" in mock_client.query.call_args.args[0]
 
+
+class TestAmbientCredentials:
+    def test_no_connection_falls_back_to_application_default_credentials(self, monkeypatch):
+        dest = BigQueryDestination(id="bq", project="p", location="EU")  # ty: ignore[missing-argument]
+        monkeypatch.setattr("google.auth.default", lambda: (MagicMock(), "p"))
+        monkeypatch.setattr("interloper_google_cloud.bigquery.destination.bigquery.Client", MagicMock())
+        assert dest.client is not None

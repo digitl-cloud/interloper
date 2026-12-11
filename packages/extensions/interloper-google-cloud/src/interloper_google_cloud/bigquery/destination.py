@@ -29,6 +29,7 @@ from interloper.partitioning import (
 from interloper.representation import TableData
 from interloper.resource import FetchField, InputField, SelectField
 from interloper.utils.data import is_empty
+from pydantic import ValidationError
 
 from interloper_google_cloud.bigquery.types import TIME_PARTITIONABLE, column_type, parameter_type, to_fields
 from interloper_google_cloud.connection import GoogleCloudConnection
@@ -86,13 +87,20 @@ class BigQueryDestination(DatabaseDestination):
         """The BigQuery client every write goes through.
 
         Built from the connection's service-account key when there is one,
-        else from ambient credentials (workload identity in-cluster).
+        else from ambient credentials (workload identity in-cluster, gcloud's
+        application default credentials on a laptop), also when no
+        connection is bound and none can be built from the environment.
 
         Returns:
             The client, cached per destination instance.
         """
-        if self.connection and self.connection.service_account_key:
-            key_info = json.loads(self.connection.service_account_key)
+        try:
+            connection = self.connection
+        except ValidationError:
+            # no connection bound and none in the environment: the ambient credentials stand in
+            connection = None
+        if connection and connection.service_account_key:
+            key_info = json.loads(connection.service_account_key)
             credentials = service_account.Credentials.from_service_account_info(key_info)
         else:
             credentials, _ = google.auth.default()
