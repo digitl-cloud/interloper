@@ -296,6 +296,8 @@
       
         
       
+        
+      
     
     
     
@@ -605,6 +607,8 @@
       
         
       
+        
+      
     
     
     
@@ -775,6 +779,33 @@
     
   
   Views & references
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../polars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Polars assets
 
     
   </span>
@@ -2448,6 +2479,8 @@
       
         
       
+        
+      
     
     
     
@@ -2508,8 +2541,13 @@ extensions).</p>
 </tr>
 <tr>
 <td><code>interloper-arrow</code></td>
-<td><code>ParquetFormat</code>: object-store destinations write and read Parquet through pyarrow.</td>
-<td><code>formats</code>: <code>parquet</code></td>
+<td><code>ArrowRepresentation</code>: assets and destinations may hand over pyarrow tables and record batches. <code>ParquetFormat</code>: object-store destinations write and read Parquet through pyarrow.</td>
+<td><code>formats</code>: <code>parquet</code>; <code>representations</code>: <code>arrow</code></td>
+</tr>
+<tr>
+<td><code>interloper-polars</code></td>
+<td><code>PolarsRepresentation</code>: eager and lazy Polars frames. <code>Polars</code>, <code>polars_asset</code>: assets computed by a lazy Polars plan over their upstreams, read when the plan runs (see <a href="../polars/">Polars assets</a>).</td>
+<td><code>representations</code>: <code>polars</code></td>
 </tr>
 <tr>
 <td><code>interloper-google-cloud</code></td>

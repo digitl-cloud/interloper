@@ -296,6 +296,8 @@
       
         
       
+        
+      
     
     
     
@@ -605,6 +607,8 @@
       
         
       
+        
+      
     
     
     
@@ -775,6 +779,33 @@
     
   
   Views & references
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../polars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Polars assets
 
     
   </span>
@@ -2548,6 +2579,8 @@
       
         
       
+        
+      
     
     
     
@@ -2705,6 +2738,13 @@ itself, <code>context.partitions</code> and <code>context.slices(data)</code>, f
 <a href="../decorators/">decorators reference</a>. A destination's own connection is a relation,
 declared as an annotation or through <code>relations=</code>; see
 <a href="../resources/#relations-on-sources-and-destinations">Resources</a>.</p>
+<p><code>scan(context, columns, limit)</code> yields what a context covers, in batches, for a
+<a href="../polars/">Polars asset</a>, which reads its upstreams when its plan runs. The default yields what
+<code>read()</code> returns, whole, so every destination can be scanned. A backend that can stream overrides it
+to read only the columns and window asked for, and at most <code>limit</code> rows, yielding Arrow record
+batches or tables in any registered representation, each column carrying its declared field's
+values, never JSON text; <code>DuckDBDestination</code> does. Like <code>read()</code>, it raises <code>DataNotFoundError</code>
+when nothing is stored, once the first batch is pulled.</p>
 <p>A backend whose storage is not per partition may override <code>write()</code> or <code>read()</code>
 wholesale. <code>DatabaseDestination</code> below does that for writes: rows carry the partition column, so
 a window clears every partition it covers and inserts the whole batch once.</p>
