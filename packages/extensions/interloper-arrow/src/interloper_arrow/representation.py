@@ -148,15 +148,19 @@ class ArrowRepresentation(Representation):
     def concat(self, tables: list[pa.Table | pa.RecordBatch]) -> pa.Table:
         """Return the rows of every table, in order, as one table.
 
+        A window's partitions need not share one schema, as Polars and pandas
+        join them: a column one table lacks or left all null takes its type
+        from the others, and integers joined with floats become floats.
+
         Args:
-            tables: The tables or record batches to join, sharing one schema.
+            tables: The tables or record batches to join.
 
         Returns:
             One Arrow table.
         """
         import pyarrow as pa
 
-        return pa.concat_tables([pa.table(table) for table in tables])
+        return pa.concat_tables([pa.table(table) for table in tables], promote_options="permissive")
 
     @staticmethod
     def _typed(rows: list[dict[str, Any]], like: pa.Table | pa.RecordBatch) -> pa.Table:
