@@ -176,7 +176,8 @@ class TestOverMemory:
         memory = il.MemoryDestination()
         asset = probe(destinations=[memory])
         error = _error(_run(Shop(destinations=[memory]), asset), asset)
-        assert "missing ['total']" in error and "extra ['note']" in error and "retyped ['date']" in error
+        assert "missing ['total']" in error and "extra ['note']" in error
+        assert "retyped ['date: String (declared Date)']" in error
 
     def test_a_result_that_is_not_a_frame_is_refused(self):
         @polars_asset(schema=DayTotal, relations=ORDERS_RELATION)

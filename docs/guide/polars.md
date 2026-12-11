@@ -40,7 +40,11 @@ reads its upstreams each time.
 
 - **Schemas.** The asset declares one, and so does every upstream: an upstream's schema types its
   frame, and the plan's columns (`collect_schema()`, which reads nothing) must match the asset's in
-  name and type, or the run fails naming the missing, extra and retyped columns.
+  name and type, or the run fails naming the missing, extra and retyped columns, each retyped one
+  with the type the plan produces and the declared one. Types match exactly, with no widening (see
+  [Types](#types)): a count from `pl.len()` is `UInt32` and a declared `int` is `Int64`, so the
+  plan casts it, `pl.len().cast(pl.Int64)`; a declared `datetime` is microseconds in UTC, so a
+  plan producing nanoseconds or naive timestamps casts too.
 - **No normalizer.** A normalizer works on rows; a Polars asset reshapes in its plan, and declaring
   one is refused when the graph is built.
 - **Stored upstreams.** Nothing is read before the plan runs, so an upstream with no destination
