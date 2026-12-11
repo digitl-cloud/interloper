@@ -75,9 +75,7 @@ class Upstream:
         Args:
             upstream: The asset whose data is read.
             reader: The asset reading it, whose identity the events carry.
-            window: The window the reader consumes. A partitioned upstream is read for it as is,
-                since the DAG only joins partitionings that accept the same windows (a snapshot
-                reads its upstream snapshot's observation); an unpartitioned one is read whole.
+            window: The window the reader consumes (see `IOContext.from_upstream`).
             metadata: Run-level metadata carried onto the emitted events.
             parameter: The reader's ``data()`` parameter the upstream is bound
                 to, which the missing-data warning names.
@@ -93,8 +91,8 @@ class Upstream:
                 upstream, reader, window, metadata, message=cls._no_data(upstream, reader, window, parameter)
             )
         destination = upstream.default_destination
-        window = window if upstream.partitioning is not None else None
-        context = IOContext(asset=upstream, window=window, metadata=metadata, schema=upstream.schema)
+        context = IOContext.from_upstream(upstream, window, metadata)
+        window = context.window
         step = Step(
             StepKind.DEST_READ,
             reader.event_metadata(metadata, window, destination_key=destination.key),

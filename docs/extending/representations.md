@@ -3,8 +3,9 @@
 The core never names a concrete table library. A **representation** is everything core needs to
 know about one table type: what it is, how to view it generically, how to slice it by partition,
 and how to check it against a schema. The core ships the `rows` representation (`list[dict]`);
-`interloper-pandas` ships `dataframe`. Adding a third (polars, Arrow) is one class and one entry
-point.
+`interloper-pandas` ships `dataframe`, `interloper-arrow` ships `arrow` (pyarrow tables and record
+batches) and `interloper-polars` ships `polars` (eager and lazy frames). Adding another is one class
+and one entry point.
 
 ## What a representation provides
 
@@ -23,6 +24,8 @@ class ArrowRepresentation(Representation):
     def reconcile(self, data, schema, *, strict=False): ...    # the data in the schema's types; strict refuses mismatches
     def infer(self, data) -> type[il.Schema]: ...              # a Schema from the data
     def concat(self, tables) -> pa.Table: ...                  # optional: several tables as one, natively
+    def collect(self, data): ...                               # optional: the data with any deferred work done
+    def from_table(self, table) -> pa.Table: ...               # optional: build from another representation's table
 ```
 
 `filter_eq` and `filter_range` are how partitions slice data on write; `filter_range` compares
@@ -34,6 +37,17 @@ its library's own join. `reconcile` and `infer`
 are what the [conform step](../guide/schema.md#the-conform-step) calls: `reconcile(strict=True)`
 under `STRICT`, `reconcile` under `RECONCILE`, `infer` when no schema is declared; `il.Schema.field_specs()` gives the type contract to map onto the
 library's dtypes, and the pandas implementation vectorizes them over columns.
+
+`collect` and `from_table` have defaults. `collect` returns the data as it is; a lazy
+representation (Polars' `LazyFrame`) runs its plan there, and a table storage collects each output
+inside each write step, so a destination only ever receives data with nothing left to run, and
+every other operation on lazy data stays lazy. `from_table` builds from the other table's rows; a
+representation that imports another table type natively overrides it: Arrow and Polars import any
+table exporting the Arrow C stream (Arrow batches, pandas frames) without going through rows.
+
+A representation is imported whenever any data is converted, so one whose library is costly to
+import (pyarrow, polars) imports it inside its methods and matches through `sys.modules`: no
+value can be one of its tables before its library is loaded.
 
 Representations are stateless, never serialized and not user-configurable.
 
@@ -53,11 +67,12 @@ table.filter_eq("id", 3)       # the partition filters, in the data's own type
 table.reconcile(schema)        # the schema operations, on the data's own type
 table.reconcile(schema, strict=True)
 table.infer()
+table.collect()                # the data with any deferred work done
 table.to("dataframe")          # the data in any registered representation
 ```
 
 `to(key)` returns the data itself when it is already in the target representation, and otherwise
-rebuilds it from rows (`target.from_rows(table.rows)`). A representation that is
+builds it with the target's `from_table`, from rows unless the target imports it natively. A representation that is
 registered converts to and from every other one with no pairwise code, and an unknown key fails
 with the registry's error naming the registered keys. A destination that loads one type natively
 converts everything to it in one line: BigQuery does `TableData.from_data(data).to("dataframe")`

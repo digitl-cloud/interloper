@@ -99,12 +99,7 @@ class Python(Compute):
         window: PartitionWindow | None,
         metadata: dict[str, Any],
     ) -> list[Upstream]:
-        """Read every upstream bound to one relation, in order, from the DAG's own nodes.
-
-        DAG membership is by id, so each upstream is read through the DAG's
-        node: for a mini-DAG that node is a read-only copy of the binding. One
-        absent from the DAG is skipped with a warning, since there is no run
-        to read it for.
+        """Read every upstream bound to one relation, in order, through the DAG's own nodes (see `_nodes`).
 
         Args:
             reader: The asset whose ``data()`` receives the upstreams.
@@ -117,6 +112,36 @@ class Python(Compute):
 
         Returns:
             One `Upstream` per upstream in the DAG, in binding order.
+        """
+        nodes = self._nodes(reader, name, targets, dag, window, metadata)
+        return [await Upstream.read(node, reader, window, metadata, parameter=name) for node in nodes]
+
+    def _nodes(
+        self,
+        reader: Asset,
+        name: str,
+        targets: list[Asset],
+        dag: DAG | None,
+        window: PartitionWindow | None,
+        metadata: dict[str, Any],
+    ) -> list[Asset]:
+        """Look up every upstream bound to one relation among the DAG's own nodes, in binding order.
+
+        DAG membership is by id: for a mini-DAG the node is a read-only copy
+        of the binding. One absent from the DAG is left out with a warning,
+        since there is no run to read it for.
+
+        Args:
+            reader: The asset whose ``data()`` receives the upstreams.
+            name: The ``data()`` parameter the upstreams are for.
+            targets: The bound upstream assets.
+            dag: The DAG the upstreams are looked up in, ``None`` when the run
+                was given none (each target is then its own node).
+            window: The run's window, carried onto the warning.
+            metadata: Run-level metadata carried onto the warning.
+
+        Returns:
+            The upstreams' nodes in the DAG.
         """
         nodes: list[Asset] = []
         for target in targets:
@@ -136,7 +161,7 @@ class Python(Compute):
                 )
                 continue
             nodes.append(cast("Asset", node))
-        return [await Upstream.read(node, reader, window, metadata, parameter=name) for node in nodes]
+        return nodes
 
     def output(self, asset: Asset, result: Any) -> Output:
         """Shape the rows ``data()`` returned (see `Output.from_result`).

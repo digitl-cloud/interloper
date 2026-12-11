@@ -4,7 +4,7 @@
 [project]
 name = "interloper-arrow"
 version = "0.153.0"
-description = "Interloper Arrow integration: the Parquet file format"
+description = "Interloper Arrow integration: the Arrow representation and the Parquet file format"
 readme = "README.md"
 authors = [{ name = "Guillaume Onfroy", email = "guillaume@digitlcloud.com" }]
 requires-python = ">=3.11"

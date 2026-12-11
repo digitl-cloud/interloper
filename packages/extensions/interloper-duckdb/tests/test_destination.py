@@ -8,9 +8,10 @@ from typing import Any
 import duckdb
 import interloper as il
 import pandas as pd
+import pyarrow as pa
 import pytest
 from interloper.destination import IOContext, TableReference
-from interloper.errors import DataNotFoundError
+from interloper.errors import DataNotFoundError, SchemaError
 from interloper.partitioning import (
     ListPartition,
     ListPartitionConfig,
@@ -58,6 +59,34 @@ class RegionRow(Schema):
     value: int | None
 
 
+class Placed(Schema):
+    name: str | None
+    point: Point | None = None
+    tags: list[str] | None = None
+
+
+class LegacyPoint(BaseModel):
+    x: int | None = None
+    old: int | None = None
+
+
+class WiderPoint(BaseModel):
+    x: int | None = None
+    y: int | None = None
+
+
+class LegacyPlace(Schema):
+    point: LegacyPoint | None = None
+
+
+class WiderPlace(Schema):
+    point: WiderPoint | None = None
+
+
+class Visit(Schema):
+    at: datetime.datetime | None
+
+
 @il.asset
 def plain() -> list:
     return []
@@ -102,6 +131,19 @@ def _column_types(destination: DuckDBDestination, schema: str, table: str) -> di
 
 def _days(start: int, end: int) -> list[dict[str, Any]]:
     return [{"day": datetime.date(2024, 1, d), "value": d} for d in range(start, end + 1)]
+
+
+def _noted_days(destination: DuckDBDestination, schema: type[Schema] = NotedDayRow) -> None:
+    rows = [{"day": datetime.date(2024, 1, d), "value": d, "note": str(d)} for d in range(1, 4)]
+    names = set(schema.model_fields)
+    destination.write(
+        _ctx(daily(), TimePartitionWindow(datetime.date(2024, 1, 1), datetime.date(2024, 1, 3)), schema),
+        [{name: value for name, value in row.items() if name in names} for row in rows],
+    )
+
+
+def _scanned_rows(batches: Any) -> list[dict[str, Any]]:
+    return [row for batch in batches for row in batch.to_pylist()]
 
 
 class TestPlacement:
@@ -194,6 +236,67 @@ class TestDDL:
             destination.write(_ctx(plain(), schema=DayRow), rows)
         assert _column_types(destination, "main", "plain") == {"day": "DATE", "value": "BIGINT"}
         assert _query(destination, 'SELECT "value" FROM "main"."plain"') == [(2,)]
+
+
+class TestScan:
+    def test_a_missing_table_fails_when_the_first_batch_is_pulled(self, destination):
+        batches = destination.scan(_ctx(plain()), None, None)
+        with pytest.raises(DataNotFoundError):
+            next(batches)
+
+    def test_only_the_asked_columns_are_read(self, destination):
+        _noted_days(destination)
+        window = TimePartitionWindow(datetime.date(2024, 1, 1), datetime.date(2024, 1, 3))
+        batches = destination.scan(_ctx(daily(), window, NotedDayRow), ["day", "value"], None)
+        assert [batch.schema.names for batch in batches] == [["day", "value"]]
+
+    def test_only_the_window_is_read(self, destination):
+        _noted_days(destination)
+        batches = destination.scan(_ctx(daily(), TimePartition(datetime.date(2024, 1, 2)), NotedDayRow), None, None)
+        assert [row["day"] for row in _scanned_rows(batches)] == [datetime.date(2024, 1, 2)]
+
+    def test_without_columns_the_declared_ones_are_read(self, destination):
+        _noted_days(destination)
+        batches = destination.scan(_ctx(daily(), TimePartition(datetime.date(2024, 1, 1)), DayRow), None, None)
+        assert [batch.schema.names for batch in batches] == [["day", "value"]]
+
+    def test_a_limit_bounds_the_rows(self, destination):
+        _noted_days(destination)
+        window = TimePartitionWindow(datetime.date(2024, 1, 1), datetime.date(2024, 1, 3))
+        batches = destination.scan(_ctx(daily(), window, NotedDayRow), ["value"], 1)
+        assert sum(batch.num_rows for batch in batches) == 1
+
+    def test_nested_and_repeated_columns_come_back_as_structs_and_lists(self, destination):
+        destination.write(_ctx(plain(), schema=Placed), [{"name": "Ada", "point": {"x": 1}, "tags": ["a", "b"]}])
+        batches = list(destination.scan(_ctx(plain(), schema=Placed), None, None))
+        assert pa.types.is_struct(batches[0].schema.field("point").type)
+        assert pa.types.is_list(batches[0].schema.field("tags").type)
+        assert _scanned_rows(batches) == [{"name": "Ada", "point": {"x": 1}, "tags": ["a", "b"]}]
+
+    def test_a_column_the_table_lacks_fails_naming_it(self, destination):
+        _noted_days(destination, schema=DayRow)
+        batches = destination.scan(_ctx(daily(), TimePartition(datetime.date(2024, 1, 1)), NotedDayRow), ["note"], None)
+        with pytest.raises(SchemaError, match="note"):
+            next(batches)
+
+    def test_batches_are_read_on_another_thread(self, destination):
+        _noted_days(destination)
+        window = TimePartitionWindow(datetime.date(2024, 1, 1), datetime.date(2024, 1, 3))
+        batches = destination.scan(_ctx(daily(), window, NotedDayRow), None, None)
+        with ThreadPoolExecutor(1) as pool:
+            assert pool.submit(lambda: len(_scanned_rows(batches))).result() == 3
+
+    def test_a_nested_field_gaining_or_losing_a_key_still_reads(self, destination):
+        destination.write(_ctx(plain(), schema=LegacyPlace), [{"point": {"x": 1, "old": 2}}])
+        batches = destination.scan(_ctx(plain(), schema=WiderPlace), None, None)
+        assert _scanned_rows(batches) == [{"point": {"x": 1, "y": None}}]
+
+    def test_a_naive_timestamp_is_read_as_utc(self, destination):
+        _query(destination, "SET GLOBAL TimeZone = 'Europe/Berlin'")
+        _query(destination, 'CREATE TABLE "main"."plain" ("at" TIMESTAMP)')
+        _query(destination, """INSERT INTO "main"."plain" VALUES (TIMESTAMP '2026-10-01 22:30:00')""")
+        [row] = _scanned_rows(destination.scan(_ctx(plain(), schema=Visit), None, None))
+        assert row["at"] == datetime.datetime(2026, 10, 1, 22, 30, tzinfo=datetime.UTC)
 
 
 class TestWrite:

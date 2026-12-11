@@ -27,6 +27,7 @@ nav = [
         { "Decorator options" = "guide/decorators.md" },
         { "Dependencies" = "guide/dependencies.md" },
         { "Views & references" = "guide/views.md" },
+        { "Polars assets" = "guide/polars.md" },
         { "Resources & configs" = "guide/resources.md" },
         { "Connections" = "guide/connections.md" },
         { "OAuth providers" = "guide/oauth.md" },

@@ -104,7 +104,10 @@ class Table(Storage):
         the run's partitions and creates the table (see
         `DatabaseDestination.write`). A query compute's output goes to
         `Destination.write_query` instead, which runs it into the table: it
-        is never empty and counts no rows.
+        is never empty and counts no rows. Any other output is collected
+        inside each write step (see `Output.collect`), so a lazy one runs
+        there, once per destination as a query does, and a destination only
+        ever receives data with nothing left to run.
 
         Args:
             asset: The asset that ran.
@@ -127,7 +130,6 @@ class Table(Storage):
                 ),
             )
         context = IOContext(asset=asset, window=window, metadata=metadata, schema=output.schema or asset.schema)
-        rows = len(output.data) if not query and isinstance(output.data, Sized) else None
         for destination in destinations:
             step = Step(
                 StepKind.DEST_WRITE,
@@ -135,8 +137,13 @@ class Table(Storage):
                 subject=f"'{asset.key}'",
             )
             with step:
-                await invoke(destination.write_query if query else destination.write, context, output.data)
-                step.record(rows=rows)
+                if query:
+                    await invoke(destination.write_query, context, output.data)
+                    step.record(rows=None)
+                    continue
+                data = await invoke(output.collect)
+                await invoke(destination.write, context, data)
+                step.record(rows=len(data) if isinstance(data, Sized) else None)
 
 
 @dataclass(frozen=True)

@@ -5,15 +5,15 @@ from __future__ import annotations
 import datetime
 import threading
 import warnings
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import duckdb
 import pandas as pd
 from interloper.destination import DatabaseDestination, Destination, IOContext, destination
-from interloper.errors import DataNotFoundError
+from interloper.errors import DataNotFoundError, SchemaError
 from interloper.partitioning import PartitionFilter
 from interloper.representation import TableData
 from interloper.resource import InputField
@@ -21,7 +21,10 @@ from interloper.schema import FieldSpec
 from pydantic import PrivateAttr
 
 from interloper_duckdb.connection import DuckDBConnection
-from interloper_duckdb.types import column_type
+from interloper_duckdb.types import column_type, quote, read_value
+
+if TYPE_CHECKING:
+    import pyarrow as pa
 
 DEFAULT_SCHEMA = "main"
 
@@ -134,6 +137,27 @@ class DuckDBDestination(DatabaseDestination):
         ).fetchall()
         return dict(rows)
 
+    def _stored_columns(self, cursor: duckdb.DuckDBPyConnection, table: str, dataset: str | None) -> dict[str, str]:
+        """Read the columns of a table that must exist, as a read does.
+
+        Args:
+            cursor: The cursor to query through.
+            table: Table name.
+            dataset: The schema, or ``None`` for the destination's default.
+
+        Returns:
+            Column name to DuckDB type in table order.
+
+        Raises:
+            DataNotFoundError: If the table does not exist yet.
+        """
+        types = self._columns(cursor, table, dataset)
+        if not types:
+            raise DataNotFoundError(
+                f"Table '{self._schema(dataset)}.{table}' does not exist. Has the asset been materialized?"
+            )
+        return types
+
     def _table_type(self, cursor: duckdb.DuckDBPyConnection, table: str, dataset: str | None) -> str | None:
         """Read whether a name holds a table or a view.
 
@@ -166,15 +190,9 @@ class DuckDBDestination(DatabaseDestination):
         Returns:
             The selected rows.
 
-        Raises:
-            DataNotFoundError: If the table does not exist yet.
         """
         with self._cursor() as cursor:
-            types = self._columns(cursor, table, dataset)
-            if not types:
-                raise DataNotFoundError(
-                    f"Table '{self._schema(dataset)}.{table}' does not exist. Has the asset been materialized?"
-                )
+            types = self._stored_columns(cursor, table, dataset)
             query = f"SELECT * FROM {self.qualified_name(table, dataset)}"
             parameters: list[Any] = []
             if where is not None:
@@ -202,10 +220,10 @@ class DuckDBDestination(DatabaseDestination):
             specs: The table's field specs.
         """
         columns = ", ".join(
-            f"{_quote(spec.name)} {column_type(spec)}{'' if spec.nullable else ' NOT NULL'}" for spec in specs
+            f"{quote(spec.name)} {column_type(spec)}{'' if spec.nullable else ' NOT NULL'}" for spec in specs
         )
         statements = (
-            f"CREATE SCHEMA IF NOT EXISTS {_quote(self._schema(dataset))}",
+            f"CREATE SCHEMA IF NOT EXISTS {quote(self._schema(dataset))}",
             f"CREATE TABLE IF NOT EXISTS {self.qualified_name(table, dataset)} ({columns})",
         )
         with _DDL_LOCK:
@@ -228,7 +246,7 @@ class DuckDBDestination(DatabaseDestination):
         Returns:
             The predicate text and its parameters.
         """
-        column = _quote(where.column)
+        column = quote(where.column)
         column_type = types.get(where.column)
         placeholder = f"CAST(? AS {column_type})" if column_type is not None else "?"
         if where.values is not None:
@@ -278,7 +296,7 @@ class DuckDBDestination(DatabaseDestination):
                     UserWarning,
                     stacklevel=2,
                 )
-            present = ", ".join(_quote(c) for c in columns if c in frame.columns)
+            present = ", ".join(quote(c) for c in columns if c in frame.columns)
             if not present:
                 return
             self._begin()
@@ -341,8 +359,8 @@ class DuckDBDestination(DatabaseDestination):
                 with _DDL_LOCK:
                     for spec in specs:
                         if spec.name not in present:
-                            cursor.execute(f"ALTER TABLE {ref} ADD COLUMN {_quote(spec.name)} {column_type(spec)}")
-            columns = ", ".join(_quote(spec.name) for spec in specs)
+                            cursor.execute(f"ALTER TABLE {ref} ADD COLUMN {quote(spec.name)} {column_type(spec)}")
+            columns = ", ".join(quote(spec.name) for spec in specs)
             self._begin()
             cursor.execute(f"INSERT INTO {ref} ({columns}) SELECT {columns} FROM ({sql})")
 
@@ -371,6 +389,65 @@ class DuckDBDestination(DatabaseDestination):
         """
         table, dataset = self._target(context)
         return self._select(table, dataset, self._where(context), limit)
+
+    def scan(self, context: IOContext, columns: list[str] | None, limit: int | None) -> Iterator[pa.RecordBatch]:
+        """Stream what the context covers in a table or a view, only the columns, window and rows asked for.
+
+        Each declared column is read as its field's values (see `read_value`),
+        so a nested or repeated field stored as JSON comes back as a struct or a
+        list. The rows are read on a cursor of their own, outside any write
+        transaction, so a plan may pull them on any thread.
+
+        Args:
+            context: IO context carrying the target asset, the window and the effective schema.
+            columns: The columns to read; ``None`` for the declared ones, or every
+                stored one when the context carries no schema.
+            limit: The most rows to read; ``None`` for all.
+
+        Yields:
+            The rows, one Arrow record batch at a time.
+
+        Raises:
+            SchemaError: If a column to read is not in the table.
+        """
+        table, dataset = self._target(context)
+        where = self._where(context)
+        declared = {spec.name: spec for spec in context.schema.field_specs()} if context.schema is not None else {}
+        cursor = self.connection.client.cursor()
+        try:
+            stored = self._stored_columns(cursor, table, dataset)
+            wanted = columns if columns is not None else list(declared) or list(stored)
+            missing = [column for column in wanted if column not in stored]
+            if missing:
+                names = ", ".join(repr(name) for name in missing)
+                raise SchemaError(f"Table '{self._schema(dataset)}.{table}' has no column {names}.")
+            selected = ", ".join(self._scanned(column, stored[column], declared.get(column)) for column in wanted)
+            query = f"SELECT {selected} FROM {self.qualified_name(table, dataset)}"
+            parameters: list[Any] = []
+            if where is not None:
+                predicate, parameters = self._predicate(where, stored)
+                query += f" WHERE {predicate}"
+            if limit is not None:
+                query += " LIMIT ?"
+                parameters.append(limit)
+            yield from cursor.sql(query, params=parameters).to_arrow_reader()
+        finally:
+            cursor.close()
+
+    @staticmethod
+    def _scanned(column: str, stored: str, spec: FieldSpec | None) -> str:
+        """Render one column of a scan's select list, read as its declared field's values when declared.
+
+        Args:
+            column: The column's name.
+            stored: The column's stored type.
+            spec: The column's declared field, ``None`` when the context does not declare it.
+
+        Returns:
+            The quoted column, or the expression reading it aliased back to its name.
+        """
+        name = quote(column)
+        return name if spec is None else f"{read_value(spec, name, stored)} AS {name}"
 
     def has_table(self, table: str, dataset: str | None) -> bool:
         """Whether the table exists, read from the information schema.
@@ -405,7 +482,7 @@ class DuckDBDestination(DatabaseDestination):
                     f"Table '{self._schema(dataset)}.{table}' does not exist. Has the asset been materialized?"
                 )
             rows = cursor.execute(
-                f"SELECT CAST({_quote(column)} AS VARCHAR) AS partition_value, COUNT(*) AS cnt "
+                f"SELECT CAST({quote(column)} AS VARCHAR) AS partition_value, COUNT(*) AS cnt "
                 f"FROM {self.qualified_name(table, dataset)} GROUP BY 1"
             ).fetchall()
         return dict(rows)
@@ -463,7 +540,7 @@ class DuckDBDestination(DatabaseDestination):
             sql: The view's query.
         """
         with self._cursor() as cursor, _DDL_LOCK:
-            cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {_quote(self._schema(dataset))}")
+            cursor.execute(f"CREATE SCHEMA IF NOT EXISTS {quote(self._schema(dataset))}")
             cursor.execute(f"CREATE OR REPLACE VIEW {self.qualified_name(table, dataset)} AS {sql}")
 
     def reaches(self, other: Destination) -> bool:
@@ -496,16 +573,3 @@ def _iso(value: Any) -> Any:
         The ISO string for a date or datetime, else *value*.
     """
     return value.isoformat() if isinstance(value, datetime.date) else value
-
-
-def _quote(identifier: str) -> str:
-    """Quote an identifier for DuckDB, escaping embedded double quotes.
-
-    Args:
-        identifier: A schema, table or column name.
-
-    Returns:
-        The double-quoted identifier.
-    """
-    escaped = identifier.replace('"', '""')
-    return f'"{escaped}"'

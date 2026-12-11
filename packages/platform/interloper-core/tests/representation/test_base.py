@@ -6,6 +6,7 @@ from pydantic import Field
 from interloper.errors import RepresentationError, SchemaError
 from interloper.representation import REPRESENTATIONS, Representation, RowsRepresentation, TableData
 from interloper.schema import Schema
+from tests.conftest import ColumnarRepresentation
 
 
 class UserSchema(Schema):
@@ -25,8 +26,8 @@ class TestRegistry:
         assert isinstance(REPRESENTATIONS["rows"], RowsRepresentation)
 
     def test_unknown_key_raises_actionable_error(self):
-        with pytest.raises(KeyError, match="'polars' is not registered"):
-            REPRESENTATIONS["polars"]
+        with pytest.raises(KeyError, match="'spreadsheet' is not registered"):
+            REPRESENTATIONS["spreadsheet"]
 
 
 class TestResolution:
@@ -94,8 +95,8 @@ class TestTableData:
         assert TableData.from_data(columnar({"a": [1.0, None]})).to("rows") == [{"a": 1.0}, {"a": None}]
 
     def test_unknown_target_names_the_registry(self):
-        with pytest.raises(KeyError, match="'polars' is not registered"):
-            TableData.from_data([{"a": 1}]).to("polars")
+        with pytest.raises(KeyError, match="'spreadsheet' is not registered"):
+            TableData.from_data([{"a": 1}]).to("spreadsheet")
 
 
 class TestRowsRepresentation:
@@ -180,6 +181,35 @@ class TestRowsRepresentation:
         specs = {s.name: s for s in inferred.field_specs()}
         assert specs["a"].type is int
         assert specs["b"].type is str
+
+
+class TestCollectAndFromTable:
+    """Deferred work runs on collect, and a conversion builds its target from the table."""
+
+    def test_eager_data_collects_to_itself(self):
+        rows = [{"a": 1}]
+        assert TableData.from_data(rows).collect() is rows
+
+    def test_a_lazy_representation_collects_by_running(self, deferred):
+        table = deferred(rows=[{"a": 1}])
+        assert TableData.from_data(table).collect() == [{"a": 1}]
+        assert table.runs == 1
+
+    def test_to_builds_the_target_through_from_table(self, columnar, monkeypatch):
+        received: list[TableData] = []
+
+        def from_table(representation: Representation, table: TableData) -> str:
+            received.append(table)
+            return "built"
+
+        monkeypatch.setattr(ColumnarRepresentation, "from_table", from_table)
+        table = TableData.from_data([{"a": 1}])
+        assert table.to("columnar") == "built"
+        assert received == [table]
+
+    def test_from_table_goes_through_the_rows_by_default(self, columnar):
+        converted = TableData.from_data([{"a": 1}]).to("columnar")
+        assert TableData.from_data(converted).rows == [{"a": 1}]
 
 
 class TestConcat:

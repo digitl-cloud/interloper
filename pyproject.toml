@@ -26,6 +26,7 @@ dependencies = [
     "interloper-k8s",
     "interloper-mcp",
     "interloper-pandas",
+    "interloper-polars",
     "interloper-scheduler",
     "interloper-slack",
     "interloper-sql",
@@ -56,6 +57,7 @@ interloper-core = { workspace = true }
 interloper-assets = { workspace = true }
 interloper-pandas = { workspace = true }
 interloper-arrow = { workspace = true }
+interloper-polars = { workspace = true }
 interloper-docker = { workspace = true }
 interloper-k8s = { workspace = true }
 interloper-db = { workspace = true }
@@ -224,6 +226,7 @@ version_toml = [
     "packages/extensions/interloper-assets/pyproject.toml:project.version",
     "packages/extensions/interloper-pandas/pyproject.toml:project.version",
     "packages/extensions/interloper-arrow/pyproject.toml:project.version",
+    "packages/extensions/interloper-polars/pyproject.toml:project.version",
     "packages/extensions/interloper-google-cloud/pyproject.toml:project.version",
     "packages/extensions/interloper-aws/pyproject.toml:project.version",
     "packages/extensions/interloper-azure/pyproject.toml:project.version",

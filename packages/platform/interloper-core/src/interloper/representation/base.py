@@ -179,6 +179,35 @@ class Representation(ABC):
         """
         return self.from_rows([row for table in tables for row in self.to_rows(table)])
 
+    def collect(self, data: Any) -> Any:
+        """Return *data* with any deferred work done; as it is unless the representation is lazy.
+
+        A lazy representation (a query plan) runs it here, so whoever stores
+        the data decides when the work happens.
+
+        Args:
+            data: The table, in this representation's own type.
+
+        Returns:
+            The table with nothing left to run, in any registered representation.
+        """
+        return data
+
+    def from_table(self, table: TableData) -> Any:
+        """Build this representation from a table in another; through its rows unless imported natively.
+
+        A representation that imports another's tables directly (through the
+        Arrow C stream, say) overrides this for the tables it can import and
+        defers to the default for the rest.
+
+        Args:
+            table: The table to convert, bound to its own representation.
+
+        Returns:
+            The table in this representation's own type.
+        """
+        return self.from_rows(table.rows)
+
 
 @dataclass(frozen=True)
 class TableData:
@@ -295,10 +324,12 @@ class TableData:
         """Convert the data to the representation registered under *key*.
 
         Data already in the target representation is returned as is. Anything
-        else is rebuilt from its rows, the one conversion every
-        representation implements, so a new representation converts to and
-        from every existing one the moment it is registered. An unknown key
-        fails with the registry's error naming the registered keys.
+        else is built by the target's `Representation.from_table`, from its
+        rows unless the target imports it natively: rows are the one
+        conversion every representation implements, so a new representation
+        converts to and from every existing one the moment it is registered.
+        An unknown key fails with the registry's error naming the registered
+        keys.
 
         Args:
             key: The target representation's key, e.g. ``"dataframe"``.
@@ -309,7 +340,15 @@ class TableData:
         target = REPRESENTATIONS[key]
         if target is self.representation:
             return self.data
-        return target.from_rows(self.rows)
+        return target.from_table(self)
+
+    def collect(self) -> Any:
+        """Return the data with any deferred work done (see `Representation.collect`).
+
+        Returns:
+            The data with nothing left to run.
+        """
+        return self.representation.collect(self.data)
 
     def concat(self, others: list[Any]) -> Any:
         """Return the data followed by *others*, as one table.

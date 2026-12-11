@@ -262,6 +262,25 @@ class PartitionReadingMemory(il.MemoryDestination):
         return super().read_partition(context, partition)
 
 
+class TestScan:
+    """``scan`` yields the data a context covers when pulled; by default the read, whole."""
+
+    def test_the_default_scan_yields_the_read_whole(self):
+        destination = il.MemoryDestination()
+        context = io_context(plain_asset())
+        destination.write(context, [{"a": 1}, {"a": 2}])
+        assert list(destination.scan(context, ["a"], 1)) == [destination.read(context)]
+
+    def test_the_default_scan_reads_only_when_pulled(self):
+        @il.asset
+        def never_written() -> list:
+            return []
+
+        batches = il.MemoryDestination().scan(io_context(never_written()), None, None)
+        with pytest.raises(DataNotFoundError):
+            next(batches)
+
+
 class TestHead:
     """``head`` reads the first rows through ``read`` unless a backend stops early."""
 

@@ -60,6 +60,21 @@ class Output:
         with tracer().start_as_current_span("interloper.asset.conform", attributes=attributes):
             return cls._conform(data, asset)
 
+    def collect(self) -> Any:
+        """Return the data with any deferred work done (see `Representation.collect`).
+
+        Data no representation recognises (an object a file destination
+        pickles), ``None`` included, has nothing to run and comes back as it is.
+
+        Returns:
+            The data with nothing left to run.
+        """
+        try:
+            table = TableData.from_data(self.data)
+        except RepresentationError:
+            return self.data
+        return table.collect()
+
     @staticmethod
     def _rows(result: Any) -> Any:
         """Turn the Python shapes ``data()`` may return besides a table into rows.
