@@ -51,7 +51,7 @@ def load_authorized(
     return entity
 
 
-def require_viewer(scope: OrgDep) -> OrgScope:
+async def require_viewer(scope: OrgDep) -> OrgScope:
     """Require at least the ``viewer`` role in the path's organisation.
 
     Args:
@@ -63,7 +63,7 @@ def require_viewer(scope: OrgDep) -> OrgScope:
     return scope.require("viewer")
 
 
-def require_editor(scope: OrgDep) -> OrgScope:
+async def require_editor(scope: OrgDep) -> OrgScope:
     """Require at least the ``editor`` role in the path's organisation.
 
     Args:
@@ -75,7 +75,7 @@ def require_editor(scope: OrgDep) -> OrgScope:
     return scope.require("editor")
 
 
-def require_admin(scope: OrgDep) -> OrgScope:
+async def require_admin(scope: OrgDep) -> OrgScope:
     """Require the ``admin`` role in the path's organisation.
 
     Args:
@@ -87,7 +87,7 @@ def require_admin(scope: OrgDep) -> OrgScope:
     return scope.require("admin")
 
 
-def require_super_admin(user: SessionUserDep) -> Profile:
+async def require_super_admin(user: SessionUserDep) -> Profile:
     """Require platform-wide super-admin privileges, from the login session alone.
 
     No token acts across organisations: a super-admin's personal or access

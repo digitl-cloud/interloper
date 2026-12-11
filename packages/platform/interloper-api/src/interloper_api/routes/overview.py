@@ -267,7 +267,7 @@ class CoverageWindow:
     now: dt.datetime
 
     @classmethod
-    def from_query(
+    async def from_query(
         cls,
         since: dt.date,
         until: dt.date,

@@ -11,7 +11,7 @@ from interloper_api.dependencies.auth import OrgDep
 from interloper_api.dependencies.state import StoreDep
 
 
-def get_collection(scope: OrgDep, store: StoreDep) -> Collection:
+async def get_collection(scope: OrgDep, store: StoreDep) -> Collection:
     """Take a new collection over the organisation the request acts in.
 
     FastAPI resolves a dependency once per request, so every read of the

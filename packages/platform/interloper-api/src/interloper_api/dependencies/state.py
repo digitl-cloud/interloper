@@ -51,7 +51,7 @@ class State:
     login: Login | None = None
 
 
-def get_state(connection: HTTPConnection) -> State:
+async def get_state(connection: HTTPConnection) -> State:
     """The state of the application serving the connection.
 
     Args:
@@ -66,7 +66,7 @@ def get_state(connection: HTTPConnection) -> State:
 StateDep = Annotated[State, Depends(get_state)]
 
 
-def get_store(state: StateDep) -> Store:
+async def get_store(state: StateDep) -> Store:
     """The store.
 
     Args:
@@ -78,7 +78,7 @@ def get_store(state: StateDep) -> Store:
     return state.store
 
 
-def get_catalog(state: StateDep) -> Catalog:
+async def get_catalog(state: StateDep) -> Catalog:
     """The catalog; routes that need the serialized form call ``.dump()`` themselves.
 
     Args:
@@ -90,7 +90,7 @@ def get_catalog(state: StateDep) -> Catalog:
     return state.catalog
 
 
-def get_settings(state: StateDep) -> ApiSettings:
+async def get_settings(state: StateDep) -> ApiSettings:
     """Every section the API reads, as the command serving it read them.
 
     Args:
@@ -102,7 +102,7 @@ def get_settings(state: StateDep) -> ApiSettings:
     return state.settings
 
 
-def get_features(state: StateDep) -> dict[str, bool]:
+async def get_features(state: StateDep) -> dict[str, bool]:
     """Optional-feature availability, by feature name.
 
     Args:
@@ -114,7 +114,7 @@ def get_features(state: StateDep) -> dict[str, bool]:
     return state.features
 
 
-def get_agent(state: StateDep) -> Any:
+async def get_agent(state: StateDep) -> Any:
     """The assistant the chat route runs.
 
     Args:
@@ -131,7 +131,7 @@ def get_agent(state: StateDep) -> Any:
     return state.agent
 
 
-def get_authorization_server(state: StateDep) -> AuthorizationServer:
+async def get_authorization_server(state: StateDep) -> AuthorizationServer:
     """The OAuth authorization server.
 
     Args:
@@ -149,7 +149,7 @@ def get_authorization_server(state: StateDep) -> AuthorizationServer:
     return state.authorization_server
 
 
-def get_login(state: StateDep) -> Login | None:
+async def get_login(state: StateDep) -> Login | None:
     """The sign-in providers the deployment offers.
 
     Args:
@@ -161,7 +161,7 @@ def get_login(state: StateDep) -> Login | None:
     return state.login
 
 
-def get_offered_login(login: Annotated[Login | None, Depends(get_login)]) -> Login:
+async def get_offered_login(login: Annotated[Login | None, Depends(get_login)]) -> Login:
     """The sign-in providers the deployment offers, for routes that need a login session.
 
     Args:
@@ -178,7 +178,7 @@ def get_offered_login(login: Annotated[Login | None, Depends(get_login)]) -> Log
     return login
 
 
-def get_login_provider(provider: str, state: StateDep) -> LoginProvider:
+async def get_login_provider(provider: str, state: StateDep) -> LoginProvider:
     """The sign-in provider the path names.
 
     Args:
