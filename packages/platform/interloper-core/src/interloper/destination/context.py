@@ -31,6 +31,26 @@ class IOContext:
     metadata: dict[str, Any] = field(default_factory=dict)
     schema: type[Schema] | None = None
 
+    @classmethod
+    def from_upstream(cls, upstream: Asset, window: PartitionWindow | None, metadata: dict[str, Any]) -> IOContext:
+        """Build the context an upstream is read with, for the window its reader consumes.
+
+        A partitioned upstream is read for the window as is, since the DAG only
+        joins partitionings that accept the same windows (a snapshot reads its
+        upstream snapshot's observation); an unpartitioned one is read whole.
+        The upstream's declared schema types the read.
+
+        Args:
+            upstream: The asset whose data is read.
+            window: The window the reader consumes.
+            metadata: Run-level metadata.
+
+        Returns:
+            The context.
+        """
+        window = window if upstream.partitioning is not None else None
+        return cls(asset=upstream, window=window, metadata=metadata, schema=upstream.schema)
+
     @property
     def partitions(self) -> list[Partition | None]:
         """The partitions this context covers, first to last.

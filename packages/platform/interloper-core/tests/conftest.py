@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
@@ -67,6 +68,69 @@ def columnar(monkeypatch: pytest.MonkeyPatch) -> type[Columnar]:
     """
     monkeypatch.setitem(REPRESENTATIONS._entries, ColumnarRepresentation.key, ColumnarRepresentation())
     return Columnar
+
+
+@dataclass
+class Deferred:
+    """A table whose rows exist only once it runs, the lazy table core's tests give a representation of their own."""
+
+    rows: list[dict[str, Any]]
+    runs: int = 0
+    collected_at: dt.datetime | None = None
+
+
+class DeferredRepresentation(Representation):
+    """The representation of `Deferred` tables: collecting runs one, reconciling leaves it lazy."""
+
+    key = "deferred"
+    _rows = RowsRepresentation()
+
+    def matches(self, data: Any) -> bool:
+        return isinstance(data, Deferred)
+
+    def collect(self, data: Deferred) -> list[dict[str, Any]]:
+        data.runs += 1
+        data.collected_at = dt.datetime.now(dt.UTC)
+        return data.rows
+
+    def to_rows(self, data: Deferred) -> list[dict[str, Any]]:
+        return self.collect(data)
+
+    def from_rows(self, rows: list[dict[str, Any]]) -> Deferred:
+        return Deferred(rows)
+
+    def columns(self, data: Deferred) -> list[str]:
+        return self._rows.columns(data.rows)
+
+    def filter_eq(self, data: Deferred, column: str, value: Any) -> Deferred:
+        return Deferred(self._rows.filter_eq(data.rows, column, value))
+
+    def filter_range(self, data: Deferred, column: str, start: Any, end: Any) -> Deferred:
+        return Deferred(self._rows.filter_range(data.rows, column, start, end))
+
+    def reconcile(self, data: Deferred, schema: type[Schema], *, strict: bool = False) -> Deferred:
+        return data
+
+    def infer(self, data: Deferred) -> type[Schema]:
+        return self._rows.infer(data.rows)
+
+
+@pytest.fixture
+def deferred(monkeypatch: pytest.MonkeyPatch) -> type[Deferred]:
+    """Register the deferred representation for one test.
+
+    It stands in for a lazy table type an installed package registers (a
+    Polars plan, say), so the machinery that collects one is tested without
+    any of them installed.
+
+    Args:
+        monkeypatch: Removes the registration once the test finishes.
+
+    Returns:
+        The table type the representation recognises.
+    """
+    monkeypatch.setitem(REPRESENTATIONS._entries, DeferredRepresentation.key, DeferredRepresentation())
+    return Deferred
 
 
 class LazyCollection(il.Collection):

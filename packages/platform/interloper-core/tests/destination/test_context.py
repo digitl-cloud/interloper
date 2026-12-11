@@ -45,6 +45,28 @@ class TestPartitions:
         assert [p.key if p else None for p in context.partitions] == ["2026-09-07", "2026-09-08", "2026-09-09"]
 
 
+class TestFromUpstream:
+    def test_a_partitioned_upstream_is_read_for_the_window(self):
+        window = TimePartition(datetime.date(2026, 9, 7)).window
+        upstream = daily()
+        context = IOContext.from_upstream(upstream, window, {"run": "r"})
+        assert (context.asset, context.window, context.metadata) == (upstream, window, {"run": "r"})
+
+    def test_an_unpartitioned_upstream_is_read_whole(self):
+        window = TimePartition(datetime.date(2026, 9, 7)).window
+        assert IOContext.from_upstream(whole(), window, {}).window is None
+
+    def test_the_upstreams_declared_schema_types_the_read(self):
+        class Row(il.Schema):
+            a: int | None
+
+        @il.asset(schema=Row)
+        def typed() -> list:
+            return []
+
+        assert IOContext.from_upstream(typed(), None, {}).schema is Row
+
+
 class TestSlices:
     def test_a_single_partition_receives_the_data_whole(self):
         rows = [{"date": "2026-09-07"}, {"date": "2026-09-08"}]

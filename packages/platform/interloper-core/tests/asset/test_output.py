@@ -98,3 +98,9 @@ class TestConform:
 
         Output.from_result({"a": 1}, untyped()(normalizer=Recording()))
         assert received == [[{"a": 1}]]
+
+
+def test_collect_returns_what_no_representation_recognises_as_it_is():
+    value = object()
+    assert Output(value).collect() is value
+    assert Output(None).collect() is None

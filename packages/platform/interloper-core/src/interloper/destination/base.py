@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from interloper.component import Component
@@ -115,6 +116,29 @@ class Destination(Component):
         except RepresentationError:
             return parts
         return table.concat(parts[1:])
+
+    def scan(self, context: IOContext, columns: list[str] | None, limit: int | None) -> Iterator[Any]:
+        """Yield the data the context covers in batches, read when they are pulled.
+
+        For a compute that reads its upstreams when its plan runs. The default
+        yields what `read` returns, whole: every destination can be scanned. A
+        destination that streams overrides it to read only the columns and rows
+        asked for, a batch at a time. Each batch is a table in a registered
+        representation whose columns carry their declared fields' values (a
+        struct, a list, a timestamp), never an encoding such as JSON text.
+
+        Args:
+            context: IO context carrying the target asset, the window and the effective schema.
+            columns: The columns the consumer reads; ``None`` for all. A scan may
+                yield more, never fewer.
+            limit: The most rows the consumer reads from the start; ``None`` for all.
+                A scan may yield more.
+
+        Yields:
+            The data, one table per batch. Nothing stored raises `DataNotFoundError`
+            when the first batch is pulled, as `read` does.
+        """
+        yield self.read(context)
 
     def head(self, context: IOContext, limit: int) -> Any:
         """Read at most *limit* rows of the data the context covers.

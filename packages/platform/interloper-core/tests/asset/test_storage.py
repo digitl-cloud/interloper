@@ -104,6 +104,43 @@ class TestTable:
         ]
         assert collection.loads == [(shop_a.orders.id, shop_b.orders.id)]
 
+    def test_a_lazy_output_reaches_each_destination_collected(self, deferred):
+        plan = deferred(rows=[{"total": 1}, {"total": 2}])
+
+        @il.asset(schema=Total)
+        def totals():
+            return plan
+
+        first, second = il.MemoryDestination(), il.MemoryDestination()
+        instance = totals(destinations=[first, second])
+        instance.materialize()
+
+        context = il.IOContext(asset=instance)
+        assert plan.runs == 2
+        assert first.read(context) == second.read(context) == [{"total": 1}, {"total": 2}]
+
+    def test_the_write_step_runs_the_plan_and_records_its_rows(self, deferred):
+        plan = deferred(rows=[{"total": 1}, {"total": 2}])
+
+        @il.asset(schema=Total)
+        def totals():
+            return plan
+
+        captured: list[Event] = []
+        EventBus.subscribe(captured.append)
+        try:
+            totals(destinations=[il.MemoryDestination()]).materialize()
+            EventBus.flush(timeout=5.0)
+        finally:
+            EventBus.unsubscribe(captured.append)
+
+        started = [event for event in captured if event.type is EventType.DEST_WRITE_STARTED]
+        completed = [event for event in captured if event.type is EventType.DEST_WRITE_COMPLETED]
+        assert plan.collected_at is not None
+        assert started[0].timestamp <= plan.collected_at <= completed[0].timestamp
+        assert [event.metadata.get("rows") for event in completed] == [2]
+        assert not [event for event in captured if "produced no data" in (event.metadata.get("message") or "")]
+
 
 class TestView:
     def test_a_run_hands_data_references_and_creates_the_view(self):

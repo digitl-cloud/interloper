@@ -1,0 +1,27 @@
+# ###############
+# PROJECT / UV
+# ###############
+[project]
+name = "interloper-polars"
+version = "0.153.0"
+description = "Interloper Polars integration: the Polars representation and the lazy Polars compute"
+readme = "README.md"
+authors = [{ name = "Guillaume Onfroy", email = "guillaume@digitlcloud.com" }]
+requires-python = ">=3.11"
+dependencies = ["interloper-core", "polars>=2.2"]
+
+[project.entry-points."interloper.extensions"]
+polars = "interloper_polars"
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.14"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+interloper-core = { workspace = true }
+
+# ###############
+# RUFF
+# ###############
+[tool.ruff]
+extend = "../../../pyproject.toml"

@@ -18,7 +18,8 @@ packages/
   extensions/                  reached only through their manifests; each installs on its own
     interloper-assets/         pre-built source definitions (bing, facebook, google, …)
     interloper-pandas/         pandas DataFrame representation and normalizer
-    interloper-arrow/          the Parquet file format (pyarrow)
+    interloper-arrow/          the Arrow representation and the Parquet file format (pyarrow)
+    interloper-polars/         the Polars representation and the lazy Polars compute
     interloper-google-cloud/   Google Cloud connection; BigQuery, GCS and Sheets destinations
     interloper-aws/            AWS connection and S3 destination
     interloper-azure/          Azure connection and Fabric Warehouse destination

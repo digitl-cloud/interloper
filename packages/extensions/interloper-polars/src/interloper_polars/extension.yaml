@@ -1,0 +1,6 @@
+manifest_version: 1
+key: polars
+name: Polars
+description: "The Polars representation and the lazy Polars compute."
+representations:
+  - interloper_polars.representation:POLARS_REPRESENTATION

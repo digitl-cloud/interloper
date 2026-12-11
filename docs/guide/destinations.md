@@ -147,6 +147,14 @@ The decorator accepts the class's public ClassVars and field defaults, plus `rel
 declared as an annotation or through `relations=`; see
 [Resources](resources.md#relations-on-sources-and-destinations).
 
+`scan(context, columns, limit)` yields what a context covers, in batches, for a
+[Polars asset](polars.md), which reads its upstreams when its plan runs. The default yields what
+`read()` returns, whole, so every destination can be scanned. A backend that can stream overrides it
+to read only the columns and window asked for, and at most `limit` rows, yielding Arrow record
+batches or tables in any registered representation, each column carrying its declared field's
+values, never JSON text; `DuckDBDestination` does. Like `read()`, it raises `DataNotFoundError`
+when nothing is stored, once the first batch is pulled.
+
 A backend whose storage is not per partition may override `write()` or `read()`
 wholesale. `DatabaseDestination` below does that for writes: rows carry the partition column, so
 a window clears every partition it covers and inserts the whole batch once.
