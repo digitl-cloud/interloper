@@ -572,9 +572,20 @@ class Asset(Operation, metaclass=AssetMeta):
             return None
         metadata = metadata or {}
         window = self.effective_window(PartitionWindow.of(window), metadata)
-        output = await self._produce(window, dag, metadata)
-        await self.storage.write(self, output, window, metadata)
-        return output.data
+        return await self.storage.materialize(self, window, dag, metadata)
+
+    def effective_schema(self) -> type[Schema] | None:
+        """The schema this instance publishes, which may follow its source's configuration.
+
+        A source that defines ``asset_schema(asset)`` decides it, so columns a
+        source's settings add (a parameter promoted to a column) are written
+        and described like the declared ones.
+
+        Returns:
+            The source's answer, else the declared schema.
+        """
+        hook = getattr(self.source, "asset_schema", None)
+        return hook(self) if callable(hook) else type(self).schema
 
     def data(self, **kwargs: Any) -> Any:
         """Return this asset's data.
@@ -714,10 +725,43 @@ class Asset(Operation, metaclass=AssetMeta):
         compute = self.compute
         if compute is None:
             return Output(None)
+        kwargs = await self._inputs(window, dag, metadata)
+        return await self._call(kwargs, window, metadata)
+
+    async def _inputs(
+        self, window: PartitionWindow | None, dag: DAG | None, metadata: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Check the run and resolve ``data()``'s keyword arguments, without calling it.
+
+        Split from `_produce` so a storage can look at the upstreams a run
+        would read (a query's table references) before deciding to run it.
+
+        Args:
+            window: The window this asset consumes, already narrowed.
+            dag: DAG the upstream assets are looked up in.
+            metadata: Run-level metadata carried onto the emitted events.
+
+        Returns:
+            The keyword arguments ``data()`` is called with.
+        """
+        compute = cast("Compute", self.compute)
         compute.check(self)
         self._check_window(window)
         context = ExecutionContext(self, window, metadata)
-        kwargs = await self._build_kwargs(context, window, dag, compute)
+        return await self._build_kwargs(context, window, dag, compute)
+
+    async def _call(self, kwargs: dict[str, Any], window: PartitionWindow | None, metadata: dict[str, Any]) -> Output:
+        """Call ``data()`` with resolved arguments and shape what it returned, through the asset's compute.
+
+        Args:
+            kwargs: The keyword arguments `_inputs` resolved.
+            window: The window this asset consumes, already narrowed.
+            metadata: Run-level metadata carried onto the emitted events.
+
+        Returns:
+            The run's output.
+        """
+        compute = cast("Compute", self.compute)
         with Step(StepKind.ASSET_DATA, self.event_metadata(metadata, window), subject=f"'{self.key}'"):
             result = await invoke(self.data, **kwargs)
             if isinstance(result, Iterator):

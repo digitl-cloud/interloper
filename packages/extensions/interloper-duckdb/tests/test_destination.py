@@ -622,3 +622,34 @@ class TestHasTable:
         assert destination.has_table("plain", None) is False
         destination.write(_ctx(plain()), [{"a": 1}])
         assert destination.has_table("plain", None) is True
+
+
+class TestIncrementalTable:
+    def test_builds_each_partition_with_its_own_query(self, destination):
+        @il.source(dataset="shop")
+        class Shop(il.Source):
+            @il.asset(partitioning=il.TimePartitionConfig(column="day"))
+            def orders(self, context: il.ExecutionContext) -> list[dict[str, Any]]:
+                return [{"day": context.partition_date, "value": 1}, {"day": context.partition_date, "value": 2}]
+
+        @il.source(dataset="reporting")
+        class Reporting(il.Source):
+            @il.sql_asset(
+                storage=il.Table(incremental=True),
+                schema=DayRow,
+                partitioning=il.TimePartitionConfig(column="day", allow_window=True),
+                relations={"orders": il.Relation("asset", "shop.orders")},
+            )
+            def daily_totals(self, context: il.ExecutionContext, orders: il.Upstream) -> str:
+                day = context.partition_date.isoformat()
+                return f"SELECT day, SUM(value) AS value FROM {orders.data.name} WHERE day = DATE '{day}' GROUP BY day"
+
+        shop, reporting = Shop(destinations=[destination]), Reporting(destinations=[destination])
+        reporting.daily_totals.bind("orders", shop.orders)
+        window = TimePartitionWindow(datetime.date(2024, 1, 1), datetime.date(2024, 1, 2))
+        for day in window.partitions:
+            il.DAG(shop).materialize(day)
+        built = il.run(reporting.daily_totals.materialize_async(window, il.DAG(reporting), {}))
+
+        assert built == ["2024-01-01", "2024-01-02"]
+        assert destination.select("daily_totals", "reporting", None)["value"].tolist() == [3, 3]

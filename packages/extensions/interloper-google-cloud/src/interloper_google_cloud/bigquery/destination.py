@@ -18,7 +18,14 @@ from google.cloud.exceptions import Conflict, NotFound
 from google.oauth2 import service_account
 from interloper.destination import DatabaseDestination, Destination, IOContext, destination
 from interloper.errors import ConfigError, DataNotFoundError
-from interloper.partitioning import PartitionConfig, PartitionFilter, TimeGranularity, TimePartitionConfig
+from interloper.partitioning import (
+    Partition,
+    PartitionConfig,
+    PartitionFilter,
+    TimeGranularity,
+    TimePartition,
+    TimePartitionConfig,
+)
 from interloper.representation import TableData
 from interloper.resource import FetchField, InputField, SelectField
 from interloper.utils.data import is_empty
@@ -193,6 +200,7 @@ class BigQueryDestination(DatabaseDestination):
         bq_schema: list[bigquery.SchemaField],
         time_partitioning: bigquery.TimePartitioning | None = None,
         description: str | None = None,
+        clustering: list[str] | None = None,
     ) -> None:
         """Create a BigQuery table with an explicit schema, unless one just appeared.
 
@@ -207,9 +215,11 @@ class BigQueryDestination(DatabaseDestination):
             bq_schema: BigQuery field definitions.
             time_partitioning: Time partitioning spec, if the asset is partitioned.
             description: Table description (the asset's description).
+            clustering: Clustering columns, if the asset's storage declares any.
         """
         bq_table = bigquery.Table(self._table_ref(table, dataset), schema=bq_schema)
         bq_table.time_partitioning = time_partitioning
+        bq_table.clustering_fields = clustering
         bq_table.description = description
         with suppress(Conflict):  # Created by a concurrent run of the same asset
             self.client.create_table(bq_table)
@@ -343,20 +353,109 @@ class BigQueryDestination(DatabaseDestination):
         table, dataset = self._target(context)
         self._load_rows(table, dataset, data, context, replace=True)
 
+    # -- Incremental tables ----------------------------------------------------
+
+    tracks_modification: ClassVar[bool] = True
+
+    def partition_modified(self, parts: tuple[str, ...], partition: Partition | None) -> datetime.datetime | None:
+        """When a table, one of its day partitions or one shard of a ``*`` table last changed.
+
+        Metadata calls only, never a query: a shard is a table of its own, and
+        a partition is read through its decorator (``table$YYYYMMDD``), which
+        BigQuery answers with that partition's own modification time.
+
+        Args:
+            parts: ``(project, dataset, table)``.
+            partition: The day (the shard's day for a ``*`` table), ``None`` for the whole table.
+
+        Returns:
+            The instant, ``None`` when the table, shard or partition does not exist or holds no rows.
+        """
+        project, dataset, table = parts
+        day = f"{partition.value:%Y%m%d}" if isinstance(partition, TimePartition) else None
+        if table.endswith("*"):
+            if day is None:
+                return None
+            name = f"{table.removesuffix('*')}{day}"
+        else:
+            name = table
+            try:
+                partitioned = self.client.get_table(f"{project}.{dataset}.{table}").time_partitioning is not None
+            except NotFound:
+                return None
+            if partitioned and day is not None:
+                name = f"{table}${day}"
+        try:
+            found = self.client.get_table(f"{project}.{dataset}.{name}")
+        except NotFound:
+            return None
+        return found.modified if found.num_rows else None
+
+    def changed_days(self, parts: tuple[str, ...], since: datetime.datetime) -> list[datetime.date] | None:
+        """The day partitions of a table modified after an instant, from ``INFORMATION_SCHEMA.PARTITIONS``.
+
+        One metadata query on the table's own dataset, which BigQuery bills at
+        its 10 MB minimum and never as a scan of the table.
+
+        Args:
+            parts: ``(project, dataset, table)`` of a day-partitioned table.
+            since: The instant.
+
+        Returns:
+            The days, oldest first; empty when none changed.
+        """
+        project, dataset, table = parts
+        job = self.client.query(
+            "SELECT PARSE_DATE('%Y%m%d', partition_id) AS day "
+            f"FROM `{project}.{dataset}.INFORMATION_SCHEMA.PARTITIONS` "
+            "WHERE table_name = @table AND REGEXP_CONTAINS(partition_id, r'^[0-9]{8}$') "
+            "AND last_modified_time > @since ORDER BY day",
+            job_config=bigquery.QueryJobConfig(
+                query_parameters=[
+                    bigquery.ScalarQueryParameter("table", "STRING", table),
+                    bigquery.ScalarQueryParameter("since", "TIMESTAMP", since),
+                ]
+            ),
+        )
+        return [row.day for row in job.result()]
+
+    def stored_otherwise(self, asset: Any) -> bool:
+        """Whether a table rebuilt whole is partitioned or clustered other than its storage declares.
+
+        Its next write replaces it, so the query writing it must not read it.
+
+        Args:
+            asset: An asset stored as a table.
+
+        Returns:
+            True when the unpartitioned incremental table exists with another layout.
+        """
+        if asset.partitioning is not None or not _incremental(asset):
+            return False
+        existing = self._get_table(asset.table, asset.dataset or None)
+        if existing is None or existing.table_type == "VIEW":
+            return False
+        return _layout(existing) != _wanted_layout(asset)
+
     def write_query(self, context: IOContext, query: Any) -> None:
         """Write a query's result: a window as `DatabaseDestination.write_query` does, the whole table in one statement.
 
         The whole table is replaced by one statement that BigQuery applies
-        whole or not at all, as a load job replaces it (see `_query_rows`).
+        whole or not at all, as a load job replaces it (see `_query_rows`);
+        so is one day partition, by a query job writing to ``table$YYYYMMDD``.
 
         Args:
             context: IO context carrying the target asset, the window and the declared schema.
             query: SQL text in BigQuery's dialect, or a `Compilable` rendered for it.
         """
+        table, dataset = self._target(context)
+        partition = _single_day(context)
+        if partition is not None:
+            self._query_rows(table, dataset, self._sql(query), context, replace=True, partition=partition)
+            return
         if context.window is not None:
             super().write_query(context, query)
             return
-        table, dataset = self._target(context)
         self._query_rows(table, dataset, self._sql(query), context, replace=True)
 
     def insert(self, table: str, dataset: str | None, data: Any, context: IOContext) -> None:
@@ -381,7 +480,16 @@ class BigQueryDestination(DatabaseDestination):
         """
         self._query_rows(table, dataset, sql, context, replace=False)
 
-    def _query_rows(self, table: str, dataset: str | None, sql: str, context: IOContext, *, replace: bool) -> None:
+    def _query_rows(
+        self,
+        table: str,
+        dataset: str | None,
+        sql: str,
+        context: IOContext,
+        *,
+        replace: bool,
+        partition: TimePartition | None = None,
+    ) -> None:
         """Run a query into the declared table as one statement, inserting its result or replacing every row.
 
         A view of the same name is dropped once the query compiles (a dry
@@ -400,6 +508,9 @@ class BigQueryDestination(DatabaseDestination):
             context: IO context carrying the asset and its declared schema.
             replace: Whether the statement replaces every row rather than
                 inserting next to them.
+            partition: The one day partition to replace, written by a query job
+                to ``table$YYYYMMDD`` with ``WRITE_TRUNCATE``, atomic and in one
+                job; ``None`` for the whole table.
         """
         assert context.schema is not None
         specs = context.schema.field_specs()
@@ -413,13 +524,48 @@ class BigQueryDestination(DatabaseDestination):
             self.client.query(select, job_config=bigquery.QueryJobConfig(dry_run=True))
             self.client.delete_table(bq_table, not_found_ok=True)
             bq_table = None
+        rebuilt_whole = context.asset.partitioning is None and _incremental(context.asset)
+        if bq_table is not None and rebuilt_whole and _layout(bq_table) != _wanted_layout(context.asset):
+            # rebuilt whole anyway, so a table stored another way is replaced rather than refused
+            self.client.delete_table(bq_table, not_found_ok=True)
+            bq_table = None
         if bq_table is None:
             self._ensure_dataset(dataset)
-            time_partitioning = _time_partitioning(context.asset.partitioning, bq_schema)
-            self._create_table(table, dataset, bq_schema, time_partitioning=time_partitioning, description=description)
+            created_schema = bq_schema
+            if _incremental(context.asset):
+                # nested records a schema declares loosely (a dict, a list) take the query's own types
+                dry = self.client.query(select, job_config=bigquery.QueryJobConfig(dry_run=True))
+                created_schema = list(dry.schema or bq_schema)
+            stored = _storage_partition(context.asset)
+            time_partitioning = (
+                bigquery.TimePartitioning(field=stored)
+                if stored is not None
+                else _time_partitioning(context.asset.partitioning, bq_schema)
+            )
+            self._create_table(
+                table,
+                dataset,
+                created_schema,
+                time_partitioning=time_partitioning,
+                description=description,
+                clustering=_clustering(context.asset),
+            )
+            if created_schema is not bq_schema:
+                created = self._get_table(table, dataset)
+                if created is not None:
+                    self._sync_table_metadata(created, bq_schema, description)
         else:
             self._sync_table_metadata(self._add_columns(bq_table, bq_schema), bq_schema, description)
 
+        labels = {"interloper_asset": context.asset.key[:63]}
+        if partition is not None:
+            config = bigquery.QueryJobConfig(
+                destination=f"{self._table_ref(table, dataset)}${partition.value:%Y%m%d}",
+                write_disposition=bigquery.WriteDisposition.WRITE_TRUNCATE,
+                labels=labels,
+            )
+            self.client.query(select, job_config=config).result()
+            return
         target = self.qualified_name(table, dataset)
         if replace:
             statement = (
@@ -428,7 +574,7 @@ class BigQueryDestination(DatabaseDestination):
             )
         else:
             statement = f"INSERT INTO {target} ({columns}) {select}"
-        self.client.query(statement).result()
+        self.client.query(statement, job_config=bigquery.QueryJobConfig(labels=labels)).result()
 
     def _add_columns(self, bq_table: bigquery.Table, bq_schema: list[bigquery.SchemaField]) -> bigquery.Table:
         """Add the declared columns a table lacks, each as ``NULLABLE``.
@@ -720,6 +866,90 @@ _GRANULARITY_TO_BQ_TYPE = {
     TimeGranularity.MONTH: bigquery.TimePartitioningType.MONTH,
     TimeGranularity.YEAR: bigquery.TimePartitioningType.YEAR,
 }
+
+
+def _single_day(context: IOContext) -> TimePartition | None:
+    """The one day partition an incremental table's write covers, when it is partitioned by day.
+
+    Args:
+        context: The write's IO context.
+
+    Returns:
+        The partition, or ``None`` for any other write.
+    """
+    config = context.asset.partitioning
+    if not _incremental(context.asset):
+        return None
+    if not isinstance(config, TimePartitionConfig) or config.granularity is not TimeGranularity.DAY:
+        return None
+    window = context.window
+    if window is None or len(window.partitions) != 1:
+        return None
+    partition = window.partitions[0]
+    return partition if isinstance(partition, TimePartition) else None
+
+
+def _incremental(asset: Any) -> bool:
+    """Whether the asset is an incremental table, which opts into per-day writes and layout replacement.
+
+    Args:
+        asset: An asset.
+
+    Returns:
+        True for ``il.Table(incremental=True)``.
+    """
+    return bool(getattr(asset.storage, "incremental", False))
+
+
+def _layout(table: bigquery.Table) -> tuple[str | None, list[str] | None]:
+    """How a table is stored: its time partition column and its clustering columns.
+
+    Args:
+        table: An existing table.
+
+    Returns:
+        ``(partition column, clustering columns)``, each ``None`` when absent.
+    """
+    partitioning = table.time_partitioning
+    return (partitioning.field if partitioning is not None else None, table.clustering_fields or None)
+
+
+def _wanted_layout(asset: Any) -> tuple[str | None, list[str] | None]:
+    """How an incremental table should be stored: its partition column and its clustering columns.
+
+    Args:
+        asset: An asset stored as a table.
+
+    Returns:
+        ``(partition column, clustering columns)``, each ``None`` when absent.
+    """
+    config = asset.partitioning
+    column = config.column if config is not None else _storage_partition(asset)
+    return (column, _clustering(asset))
+
+
+def _clustering(asset: Any) -> list[str] | None:
+    """The clustering columns the asset's storage declares.
+
+    Args:
+        asset: An asset.
+
+    Returns:
+        The columns, or ``None`` for none.
+    """
+    return list(getattr(asset.storage, "cluster_by", ())) or None
+
+
+def _storage_partition(asset: Any) -> str | None:
+    """The date column an unpartitioned asset's table is still partitioned on, as its storage declares.
+
+    Args:
+        asset: An asset.
+
+    Returns:
+        The column, or ``None``.
+    """
+    return getattr(asset.storage, "partition_by", None) if asset.partitioning is None else None
 
 
 def _time_partitioning(
