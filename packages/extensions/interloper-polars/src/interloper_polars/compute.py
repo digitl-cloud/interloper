@@ -83,6 +83,9 @@ class Polars(Python):
     def output(self, asset: Asset, result: Any) -> Output:
         """Check the plan's columns against the declared schema, without running it.
 
+        Types must match exactly, with no widening: a count from ``pl.len()``
+        is ``UInt32`` and a declared ``int`` is ``Int64``, so the plan casts it.
+
         Args:
             asset: The asset that ran.
             result: The value ``data()`` returned.
@@ -107,7 +110,11 @@ class Polars(Python):
         if declared != produced:
             missing = sorted(set(declared) - set(produced))
             extra = sorted(set(produced) - set(declared))
-            retyped = sorted(name for name in declared.keys() & produced.keys() if declared[name] != produced[name])
+            retyped = [
+                f"{name}: {produced[name]} (declared {declared[name]})"
+                for name in sorted(declared.keys() & produced.keys())
+                if declared[name] != produced[name]
+            ]
             raise ConfigError(
                 f"Asset '{asset.qualified_key}' declares columns its plan does not produce: "
                 f"missing {missing}, extra {extra}, retyped {retyped}"

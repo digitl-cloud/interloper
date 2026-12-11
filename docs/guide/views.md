@@ -17,7 +17,9 @@ and what its result is, and `storage`, what a run keeps it as. An asset is `comp
 with `storage=il.Table()`, the defaults; a view `compute=il.Sql()` with `storage=il.View()`, which
 `@il.sql_view` declares; a reference `compute=None` with `storage=il.External(table, editable)`, which
 `@il.reference` declares. A preset is named for its compute, then its storage, `asset` standing for
-the default table.
+the default table. Extensions add computes: `interloper-polars` adds `Polars()`, which hands
+`data()` each upstream as a lazy frame and stores the plan's result as a table, declared by
+`@polars_asset` (see [Polars assets](polars.md)).
 
 ## Views
 
