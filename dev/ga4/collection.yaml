@@ -1,0 +1,144 @@
+# The GA4 prototype as interloper dev serves it: prototype.yaml plus two jobs, the per-day tables and the whole ones.
+#   GA4_* variables in the shell or a .env, then from the repository root:
+#     uv run interloper dev -f dev/ga4/collection.yaml [--run]
+# (interloper run -f takes prototype.yaml: a job and its targets cannot be roots of one run.)
+# Where each key of the Dataform template's ga4_config.js lives here (one property per pair of sources):
+#   raw_project              -> the export source's destination project (GA4_RAW_PROJECT)
+#   properties[].id          -> property_id, on both sources (tables are <table>__<property_id>)
+#   properties[].label       -> none yet: the app labels each source by its property_id
+#   properties[].start_date  -> start, on the star schema
+#   output_dataset           -> dataset, on the star schema; its project is the star's destination (GA4_PROJECT)
+#   timezone                 -> timezone, on the star schema (event_at_local)
+#   custom_event_params      -> event_parameters (ep_<name> columns)
+#   user_properties          -> user_properties (up_<name> columns)
+#   max_rebuild_days         -> lookback of the job
+#   layout                   -> always single_dataset: the discriminator suffixes every table
+#   not here yet: key_events, page_path.keep_query_params, properties[].dataset, freshness and quality checks;
+#   dropped as client rules: bot_rules, internal_rules (traffic_type is a column instead)
+
+key: google_analytics4_export
+id: export
+init:
+  property_id: ${GA4_PROPERTY}
+  destinations:
+    - key: bigquery_destination
+      id: bq-raw
+      init:
+        project: ${GA4_RAW_PROJECT}
+        location: EU
+  assets:
+    events: {id: export-events}
+---
+key: google_analytics4_star_schema
+id: star
+init:
+  property_id: ${GA4_PROPERTY}
+  start: "2026-11-01"
+  timezone: Europe/Berlin
+  dataset: ${GA4_DATASET}
+  destinations:
+    - key: bigquery_destination
+      id: bq-out
+      init:
+        project: ${GA4_PROJECT}
+        location: EU
+  upstream: [{ref: export}]
+  event_parameters:
+    - {name: page_type, type: string}
+    - {name: engaged_session_event, type: int}
+    - {name: content_group, type: string}
+  user_properties:
+    - {name: customer_type, type: string}
+  assets:
+    fact_events: {id: ga4-fact-events}
+    fact_sessions: {id: ga4-fact-sessions}
+    fact_page_views: {id: ga4-fact-page-views}
+    fact_items: {id: ga4-fact-items}
+    fact_transactions: {id: ga4-fact-transactions}
+    fact_refunds: {id: ga4-fact-refunds}
+    quality_daily: {id: ga4-quality-daily}
+    dim_users: {id: ga4-dim-users}
+    dim_properties: {id: ga4-dim-properties}
+---
+# A second property in the same dataset: its tables are <table>__366877931 next to the first one's.
+key: google_analytics4_export
+id: export-2
+init:
+  property_id: "366877931"
+  destinations:
+    - key: bigquery_destination
+      id: bq-raw-2
+      init:
+        project: ${GA4_RAW_PROJECT}
+        location: EU
+  assets:
+    events: {id: export-2-events}
+---
+key: google_analytics4_star_schema
+id: star-2
+init:
+  property_id: "366877931"
+  start: "2026-11-01"
+  timezone: Europe/Berlin
+  dataset: ${GA4_DATASET}
+  destinations:
+    - key: bigquery_destination
+      id: bq-out-2
+      init:
+        project: ${GA4_PROJECT}
+        location: EU
+  upstream: [{ref: export-2}]
+  event_parameters:
+    - {name: page_type, type: string}
+  assets:
+    fact_events: {id: ga4-2-fact-events}
+    fact_sessions: {id: ga4-2-fact-sessions}
+    fact_page_views: {id: ga4-2-fact-page-views}
+    fact_items: {id: ga4-2-fact-items}
+    fact_transactions: {id: ga4-2-fact-transactions}
+    fact_refunds: {id: ga4-2-fact-refunds}
+    quality_daily: {id: ga4-2-quality-daily}
+    dim_users: {id: ga4-2-dim-users}
+    dim_properties: {id: ga4-2-dim-properties}
+---
+# Daily at 07:00 Berlin over the last 7 days (max_rebuild_days): every table built per day.
+# Unchanged days are skipped. Backfill these assets for history.
+key: cron_job
+id: ga4-daily
+init:
+  cron: "0 7 * * *"
+  timezone: Europe/Berlin
+  lookback: 7
+  offset: 1
+  enabled: true
+  targets:
+    - ref: ga4-fact-events
+    - ref: ga4-fact-sessions
+    - ref: ga4-fact-page-views
+    - ref: ga4-fact-items
+    - ref: ga4-fact-transactions
+    - ref: ga4-fact-refunds
+    - ref: ga4-quality-daily
+    - ref: ga4-2-fact-events
+    - ref: ga4-2-fact-sessions
+    - ref: ga4-2-fact-page-views
+    - ref: ga4-2-fact-items
+    - ref: ga4-2-fact-transactions
+    - ref: ga4-2-fact-refunds
+    - ref: ga4-2-quality-daily
+---
+# Daily at 08:00 Berlin, once: the tables built whole (dim_users reads the fact_events days changed since its
+# last build, of any age, so after a backfill it runs once, not once per backfilled day).
+key: cron_job
+id: ga4-whole
+init:
+  cron: "0 8 * * *"
+  timezone: Europe/Berlin
+  lookback: 1
+  offset: 1
+  enabled: true
+  targets:
+    - ref: ga4-dim-users
+    - ref: ga4-dim-properties
+    - ref: ga4-2-dim-users
+    - ref: ga4-2-dim-properties

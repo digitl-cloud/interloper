@@ -48,6 +48,10 @@ EXCEPTIONS: dict[str, str] = {
     "FacebookAds.campaigns.stop_time": _LOCAL_SCHEDULE,
     "GoogleAnalytics4Export.events.event_date": _GA4_EXPORT,
     "GoogleAnalytics4Export.events.event_timestamp": _GA4_EXPORT,
+    "GoogleAnalytics4StarSchema.fact_events.ga_session_id": _GA4_EXPORT,
+    "GoogleAnalytics4StarSchema.fact_events.batch_page_id": _GA4_EXPORT,
+    "GoogleAnalytics4StarSchema.fact_events.batch_ordering_id": _GA4_EXPORT,
+    "GoogleAnalytics4StarSchema.fact_events.event_bundle_sequence_id": _GA4_EXPORT,
 }
 
 _SECTION = re.compile(r"^\s*(Args|Returns|Yields|Raises):\s*$", re.MULTILINE)
@@ -263,7 +267,7 @@ def test_star_schema_views_use_the_shared_vocabulary():
 def test_every_star_schema_is_discriminated_like_the_platform_it_reads():
     sources = {source.key: source for source in _catalog_sources()}
     stars = [source for source in sources.values() if source.__name__.endswith("StarSchema")]
-    assert len(stars) == 7
+    assert len(stars) == 8
     for star in stars:
         (platform,) = star.relations[il.UPSTREAM].keys
         field = sources[platform].discriminator_field()
@@ -273,7 +277,7 @@ def test_every_star_schema_is_discriminated_like_the_platform_it_reads():
 
 def test_every_star_schema_is_grouped_under_the_platform_it_reads():
     stars = [source for source in _catalog_sources() if source.__name__.endswith("StarSchema")]
-    assert len(stars) == 7
+    assert len(stars) == 8
     for star in stars:
         (platform,) = star.relations[il.UPSTREAM].keys
         assert star.definition().group == platform, star.__name__
