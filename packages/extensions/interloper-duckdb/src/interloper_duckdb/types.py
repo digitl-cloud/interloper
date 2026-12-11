@@ -24,6 +24,13 @@ _PYTHON_TO_DUCKDB: dict[type, str] = {
     str: "VARCHAR",
 }
 
+# Stored types a declared value type refuses to read, by declared type: the
+# cast would round every stored value rather than fail. Matched on the stored
+# type's name, without its parameters (``DECIMAL(18,3)``).
+ROUNDING_READS: dict[str, frozenset[str]] = {
+    "BIGINT": frozenset({"DOUBLE", "FLOAT", "DECIMAL"}),
+}
+
 
 def column_type(spec: FieldSpec) -> str:
     """Return the DuckDB column type a field is stored as.
@@ -88,6 +95,19 @@ def read_value(spec: FieldSpec, column: str, stored: str) -> str:
     if stored == "TIMESTAMP" and declared == "TIMESTAMPTZ":
         return f"timezone('UTC', {column})"
     return f"CAST({column} AS {declared})"
+
+
+def rounds(spec: FieldSpec, stored: str) -> bool:
+    """Return whether reading a stored column as a field's values would round them (see `ROUNDING_READS`).
+
+    Args:
+        spec: The declared field.
+        stored: The column's stored type, as the information schema names it.
+
+    Returns:
+        ``True`` when the stored type is fractional and the field's is not.
+    """
+    return stored.split("(", maxsplit=1)[0] in ROUNDING_READS.get(value_type(spec), frozenset())
 
 
 def _json_structure(spec: FieldSpec) -> Any:

@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from interloper.schema import FieldSpec
 
-from interloper_duckdb.types import column_type, value_type
+from interloper_duckdb.types import column_type, rounds, value_type
 
 
 @pytest.mark.parametrize(
@@ -55,3 +55,15 @@ def test_a_repeated_nested_field_is_a_list_of_structs():
 def test_a_scalar_is_stored_as_its_value_type():
     spec = FieldSpec("c", int, nullable=True)
     assert column_type(spec) == value_type(spec) == "BIGINT"
+
+
+@pytest.mark.parametrize("stored", ["DOUBLE", "FLOAT", "DECIMAL(18,3)"])
+def test_a_fractional_column_read_as_int_rounds(stored):
+    assert rounds(FieldSpec("c", int, nullable=True), stored)
+
+
+@pytest.mark.parametrize(
+    ("python_type", "stored"), [(int, "BIGINT"), (int, "INTEGER"), (float, "DOUBLE"), (float, "BIGINT")]
+)
+def test_a_whole_or_float_read_does_not_round(python_type, stored):
+    assert not rounds(FieldSpec("c", python_type, nullable=True), stored)

@@ -55,8 +55,9 @@ the columns it uses, and at most the rows a `head(n)` asks for. Filters are not 
 destination, and a plan that filters reads every declared column, since Polars asks its source for
 all of them along with the filter. DuckDB streams. A column the plan reads that the upstream's
 DuckDB table lacks (a table created before its schema gained it) fails the write, naming the
-column; a nested field whose model gained or lost a field since the table was written still reads,
-the new field `null`.
+column, and so does a fractional column (`DOUBLE`, `DECIMAL`) its schema now declares `int`, which
+reading would round; a nested field whose model gained or lost a field since the table was written
+still reads, the new field `null`.
 
 Every other destination is read whole when the plan runs, through `read()`, and the plan runs over
 what was read. One whose reads return nested fields as JSON text (ClickHouse, Snowflake) cannot
