@@ -19,10 +19,9 @@ class GoogleAnalytics4Export(il.Source):
     Google writes the export itself, one ``events_YYYYMMDD`` table per day in
     the ``analytics_<property id>`` dataset of the project the property
     exports to. ``events`` references those tables, which are read and never
-    written. The daily fact is a view over them; it is created in the
-    source's own dataset, not in Google's export dataset, one per property.
-    The source binds BigQuery destinations only, since the sharded export
-    exists nowhere else.
+    written; the GA4 star schema builds its stored facts from them, so no
+    query reads the export directly. The source binds BigQuery destinations
+    only, since the sharded export exists nowhere else.
     """
 
     property_id: str = il.InputField(
@@ -33,13 +32,3 @@ class GoogleAnalytics4Export(il.Source):
     @il.reference(table="events_*", dataset="analytics_{property_id}", schema=schemas.Events, tags=["Event"])  # noqa: RUF027
     def events(self) -> None:
         """The property's raw export: one events_YYYYMMDD table per day, read and never written."""
-
-    @il.sql_view(schema=schemas.FactDailyEvents, tags=["Fact"], compute=il.Sql("bigquery"))
-    def fact_daily_events(self, events: il.Upstream) -> str:
-        """Events and distinct users per day and event name, intraday tables left out."""
-        return (
-            "SELECT PARSE_DATE('%Y%m%d', event_date) AS date, event_name, "
-            "COUNT(*) AS events, COUNT(DISTINCT user_pseudo_id) AS users "
-            f"FROM {events.data.name} WHERE _TABLE_SUFFIX NOT LIKE 'intraday_%' "
-            "GROUP BY 1, 2"
-        )
