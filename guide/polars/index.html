@@ -2598,7 +2598,11 @@ reads its upstreams each time.</p>
 <ul>
 <li><strong>Schemas.</strong> The asset declares one, and so does every upstream: an upstream's schema types its
   frame, and the plan's columns (<code>collect_schema()</code>, which reads nothing) must match the asset's in
-  name and type, or the run fails naming the missing, extra and retyped columns.</li>
+  name and type, or the run fails naming the missing, extra and retyped columns, each retyped one
+  with the type the plan produces and the declared one. Types match exactly, with no widening (see
+  <a href="#types">Types</a>): a count from <code>pl.len()</code> is <code>UInt32</code> and a declared <code>int</code> is <code>Int64</code>, so the
+  plan casts it, <code>pl.len().cast(pl.Int64)</code>; a declared <code>datetime</code> is microseconds in UTC, so a
+  plan producing nanoseconds or naive timestamps casts too.</li>
 <li><strong>No normalizer.</strong> A normalizer works on rows; a Polars asset reshapes in its plan, and declaring
   one is refused when the graph is built.</li>
 <li><strong>Stored upstreams.</strong> Nothing is read before the plan runs, so an upstream with no destination
@@ -2612,8 +2616,9 @@ the columns it uses, and at most the rows a <code>head(n)</code> asks for. Filte
 destination, and a plan that filters reads every declared column, since Polars asks its source for
 all of them along with the filter. DuckDB streams. A column the plan reads that the upstream's
 DuckDB table lacks (a table created before its schema gained it) fails the write, naming the
-column; a nested field whose model gained or lost a field since the table was written still reads,
-the new field <code>null</code>.</p>
+column, and so does a fractional column (<code>DOUBLE</code>, <code>DECIMAL</code>) its schema now declares <code>int</code>, which
+reading would round; a nested field whose model gained or lost a field since the table was written
+still reads, the new field <code>null</code>.</p>
 <p>Every other destination is read whole when the plan runs, through <code>read()</code>, and the plan runs over
 what was read. One whose reads return nested fields as JSON text (ClickHouse, Snowflake) cannot
 hand those fields to a plan: a plan reading one fails, naming the column.</p>
