@@ -377,7 +377,7 @@ class LinkProposalResponse(BaseModel):
         )
 
 
-def get_link_proposal(request: Request, login: OfferedLoginDep) -> LinkProposal:
+async def get_link_proposal(request: Request, login: OfferedLoginDep) -> LinkProposal:
     """The link the caller's login proposed, from its login session.
 
     Args:

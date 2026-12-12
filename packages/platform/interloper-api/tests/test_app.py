@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import sys
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
@@ -9,6 +10,7 @@ from contextlib import asynccontextmanager
 import interloper as il
 import pytest
 from fastapi import FastAPI
+from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from interloper.catalog import Catalog
 from interloper.errors import CatalogKeyError, ConfigError
@@ -27,10 +29,14 @@ from interloper_db import (
 from interloper_db.store import ComponentRef
 
 from interloper_api.app import create_app, install_error_handlers
+from interloper_api.dependencies import get_caller_credential, get_org_scope, get_session_caller, require_run
 from interloper_api.routes import websocket as websocket_module
 from interloper_api.settings import ApiSettings
 
 _ORG = "00000000-0000-0000-0000-000000000000"
+
+# The dependencies that read the database, the only ones FastAPI hands to its threadpool.
+READ_THE_DATABASE = {get_caller_credential, get_org_scope, get_session_caller, require_run}
 
 
 def test_a_plain_http_external_url_mounts_no_authorization_server(
@@ -315,6 +321,21 @@ class TestCreateApp:
         app = create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings)
 
         assert not any("CORSMiddleware" in getattr(m.cls, "__name__", "") for m in app.user_middleware)
+
+    def test_a_dependency_runs_on_the_event_loop_unless_it_reads_the_database(
+        self, fake_settings: ApiSettings, oauth_store: Store
+    ) -> None:
+        app = create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings)
+        routes = [context.original_route for context in iter_route_contexts(app.routes)]
+        pending = [route.dependant for route in routes if isinstance(route, APIRoute | APIWebSocketRoute)]
+        threaded = set()
+        while pending:
+            for dependency in pending.pop().dependencies:
+                pending.append(dependency)
+                if not (inspect.iscoroutinefunction(dependency.call) or inspect.isasyncgenfunction(dependency.call)):
+                    threaded.add(dependency.call)
+
+        assert threaded == READ_THE_DATABASE
 
     def test_the_schema_names_one_component_ref(self, fake_settings: ApiSettings, oauth_store: Store) -> None:
         client = TestClient(create_app(store=oauth_store, catalog=Catalog(), settings=fake_settings))

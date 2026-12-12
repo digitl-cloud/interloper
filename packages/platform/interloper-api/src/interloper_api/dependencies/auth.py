@@ -167,7 +167,7 @@ def get_caller_credential(
 CallerCredentialDep = Annotated[CallerCredential, Depends(get_caller_credential)]
 
 
-def get_caller(credential: CallerCredentialDep) -> Profile:
+async def get_caller(credential: CallerCredentialDep) -> Profile:
     """Resolve the caller as the user the request's credential stands for.
 
     Args:

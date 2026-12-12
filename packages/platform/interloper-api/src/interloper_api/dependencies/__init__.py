@@ -6,6 +6,10 @@ the path names per request; ``rbac`` gates handlers on the caller's role there;
 ``collection`` hands a request one collection of the organisation's
 components; ``database`` shares one database session among a read request's
 store calls.
+
+A dependency that does no I/O is ``async``, so FastAPI calls it on the event
+loop: it hands a sync one to its threadpool, a thread hop every request pays.
+Only the dependencies that read the database stay sync.
 """
 
 from interloper_api.dependencies.auth import (
