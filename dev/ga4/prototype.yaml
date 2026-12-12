@@ -1,0 +1,51 @@
+# GA4 star schema prototype: one property export materialized in BigQuery, run once from the CLI.
+#   GA4_RAW_PROJECT=d-int-ga-prd GA4_PROJECT=dc-int-dwh-dev GA4_PROPERTY=324563588 GA4_DATASET=interloper_ga4_proto \
+#     uv run interloper run -f dev/ga4/prototype.yaml --start-date 2026-11-20 --end-date 2026-11-26
+# Credentials are the ambient ones (gcloud auth application-default login).
+# Where each key of the Dataform template's ga4_config.js lives here (one property per pair of sources):
+#   raw_project              -> the export source's destination project (GA4_RAW_PROJECT)
+#   properties[].id          -> property_id, on both sources (tables are <table>__<property_id>)
+#   properties[].label       -> none yet: the app labels each source by its property_id
+#   properties[].start_date  -> start, on the star schema
+#   output_dataset           -> dataset, on the star schema; its project is the star's destination (GA4_PROJECT)
+#   timezone                 -> timezone, on the star schema (event_at_local)
+#   custom_event_params      -> event_parameters (ep_<name> columns)
+#   user_properties          -> user_properties (up_<name> columns)
+#   max_rebuild_days         -> lookback of the job
+#   layout                   -> always single_dataset: the discriminator suffixes every table
+#   not here yet: key_events, page_path.keep_query_params, properties[].dataset, freshness and quality checks;
+#   dropped as client rules: bot_rules, internal_rules (traffic_type is a column instead)
+
+key: google_analytics4_export
+id: export
+init:
+  property_id: ${GA4_PROPERTY}
+  destinations:
+    - key: bigquery_destination
+      id: bq-raw
+      init:
+        project: ${GA4_RAW_PROJECT}
+        location: EU
+  assets:
+    events: {id: export-events}
+---
+key: google_analytics4_star_schema
+id: star
+init:
+  property_id: ${GA4_PROPERTY}
+  start: "2026-11-01"
+  timezone: Europe/Berlin
+  dataset: ${GA4_DATASET}
+  destinations:
+    - key: bigquery_destination
+      id: bq-out
+      init:
+        project: ${GA4_PROJECT}
+        location: EU
+  upstream: [{ref: export}]
+  event_parameters:
+    - {name: page_type, type: string}
+    - {name: engaged_session_event, type: int}
+    - {name: content_group, type: string}
+  user_properties:
+    - {name: customer_type, type: string}

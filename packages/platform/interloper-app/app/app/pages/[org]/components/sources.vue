@@ -28,6 +28,15 @@ const {
 
 componentsStore.fetchAll(['source'])
 
+// A read-only collection opens a row as a view of its configuration (GA4 prototype demo).
+const viewOpen = ref(false)
+const viewedSource = ref<ComponentRecord | null>(null)
+function handleRow(source: ComponentRecord) {
+    if (canEdit.value) return handleEdit(source)
+    viewedSource.value = source
+    viewOpen.value = true
+}
+
 // Deep link (command palette): /sources?new=1 opens the create wizard, once
 // the collection is known to be editable here.
 const route = useRoute()
@@ -134,7 +143,6 @@ const typeKey = useQueryParam('type', null)
         <template #body>
             <DriftBanner />
             <DataTable :no-actions="!canEdit"
-                       :no-row-click="!canEdit"
                        :active-filters="typeKey === null ? 0 : 1"
                        :columns="columns"
                        fill
@@ -147,7 +155,7 @@ const typeKey = useQueryParam('type', null)
                        search-placeholder="Search sources…"
                        @reset-filters="typeKey = null"
                        @delete="handleDelete"
-                       @edit="handleEdit"
+                       @edit="handleRow"
                        @retry="componentsStore.reload()">
                 <template #filters>
                     <TypeFilter v-model="typeKey"
@@ -183,6 +191,9 @@ const typeKey = useQueryParam('type', null)
                                 @created="handleSaved"
                                 @updated="handleSaved" />
             </WizardDrawer>
+
+            <SourcesConfigView v-model:open="viewOpen"
+                               :source="viewedSource" />
 
             <ExecutionsRunModal v-if="runModalSource"
                               v-model:open="runModalOpen"

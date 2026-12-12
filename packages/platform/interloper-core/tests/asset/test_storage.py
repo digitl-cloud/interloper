@@ -348,3 +348,120 @@ def _reset() -> None:
     QueryWarehouse.queries.clear()
     RecordingWarehouse.views.clear()
     il.MemoryDestination.clear()
+
+
+class ModifiedWarehouse(QueryWarehouse):
+    """Warehouse double that knows when each table or partition last changed."""
+
+    tracks_modification: ClassVar[bool] = True
+    modified: ClassVar[dict[tuple[str, str | None], dt.datetime]] = {}
+    reshaped: ClassVar[bool] = False
+
+    def partition_modified(self, parts, partition):
+        return self.modified.get((parts[-1], partition.key if partition is not None else None))
+
+    def stored_otherwise(self, asset):
+        return self.reshaped
+
+    def insert_query(self, table, dataset, sql, context):
+        super().insert_query(table, dataset, sql, context)
+        key = context.window.partitions[0].key if context.window is not None else None
+        self.modified[(table, key)] = dt.datetime(2026, 1, 10, tzinfo=dt.UTC)
+
+
+@il.source
+class Sessions(il.Source):
+    @il.sql_asset(
+        storage=il.Table(incremental=True, input_offsets=(0, 1)),
+        schema=Total,
+        partitioning=il.TimePartitionConfig(column="date", allow_window=True),
+        relations={"orders": il.Relation("asset", "shop.orders")},
+    )
+    def sessions(self, context: il.ExecutionContext, orders: il.Upstream) -> str:
+        return f"SELECT 1 AS total FROM {orders.data.name} WHERE date = '{context.partition_date}'"
+
+    @il.sql_asset(
+        storage=il.Table(incremental=True), schema=Total, relations={"orders": il.Relation("asset", "shop.orders")}
+    )
+    def users(self, context: il.ExecutionContext, orders: il.Upstream) -> str:
+        return "FULL" if context.metadata.get("force") else f"MERGE WITH {orders.data.name}"
+
+
+class TestIncremental:
+    @pytest.fixture(autouse=True)
+    def _clear(self) -> None:
+        ModifiedWarehouse.modified.clear()
+        ModifiedWarehouse.reshaped = False
+
+    @staticmethod
+    def _source() -> Sessions:
+        warehouse = ModifiedWarehouse(id="warehouse")
+        shop = Shop(destinations=[warehouse], enabled=False)
+        source = Sessions(destinations=[warehouse])
+        source.sessions.bind("orders", shop.orders)
+        source.users.bind("orders", shop.orders)
+        return source
+
+    def test_only_a_query_computes_an_incremental_table(self):
+        with pytest.raises(TypeError, match="only a query computes"):
+
+            @il.asset(storage=il.Table(incremental=True))
+            def rows() -> list:
+                return []
+
+    def test_builds_every_partition_of_the_window_once(self):
+        view = self._source().sessions
+        window = il.TimePartitionWindow(dt.date(2026, 1, 1), dt.date(2026, 1, 3))
+        built = il.run(view.materialize_async(window, il.DAG(view), {}))
+        assert built == ["2026-01-01", "2026-01-02", "2026-01-03"]
+        assert len(QueryWarehouse.queries) == 3
+
+    def test_skips_a_partition_newer_than_every_input(self):
+        view = self._source().sessions
+        early = dt.datetime(2026, 1, 5, tzinfo=dt.UTC)
+        ModifiedWarehouse.modified.update(
+            {
+                ("sessions", "2026-01-01"): dt.datetime(2026, 1, 6, tzinfo=dt.UTC),
+                ("orders", "2026-01-01"): early,
+                ("orders", "2026-01-02"): early,
+            }
+        )
+        assert il.run(view.materialize_async(il.TimePartition(dt.date(2026, 1, 1)), il.DAG(view), {})) == []
+        assert QueryWarehouse.queries == []
+
+    def test_rebuilds_when_an_offset_input_changed_after_it(self):
+        view = self._source().sessions
+        ModifiedWarehouse.modified.update(
+            {
+                ("sessions", "2026-01-01"): dt.datetime(2026, 1, 6, tzinfo=dt.UTC),
+                ("orders", "2026-01-01"): dt.datetime(2026, 1, 5, tzinfo=dt.UTC),
+                ("orders", "2026-01-02"): dt.datetime(2026, 1, 7, tzinfo=dt.UTC),
+            }
+        )
+        built = il.run(view.materialize_async(il.TimePartition(dt.date(2026, 1, 1)), il.DAG(view), {}))
+        assert built == ["2026-01-01"]
+
+    def test_force_rebuilds_an_unchanged_partition(self):
+        view = self._source().sessions
+        ModifiedWarehouse.modified[("sessions", "2026-01-01")] = dt.datetime(2026, 1, 6, tzinfo=dt.UTC)
+        built = il.run(view.materialize_async(il.TimePartition(dt.date(2026, 1, 1)), il.DAG(view), {"force": True}))
+        assert built == ["2026-01-01"]
+
+    def test_a_whole_table_stored_otherwise_is_built_from_scratch(self):
+        ModifiedWarehouse.reshaped = True
+        view = self._source().users
+        assert il.run(view.materialize_async(None, il.DAG(view), {})) == ["*"]
+        assert [sql for _, _, sql in QueryWarehouse.queries] == ["FULL"]
+
+    def test_a_source_may_extend_the_schema_an_asset_writes(self):
+        @il.source
+        class Wide(il.Source):
+            def asset_schema(self, asset):
+                return Events
+
+            @il.sql_asset(schema=Total)
+            def totals(self) -> str:
+                return "SELECT 1"
+
+        assert Wide().totals.effective_schema() is Events
+        assert Rollup().totals.effective_schema() is Total

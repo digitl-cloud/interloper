@@ -8,16 +8,21 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from interloper.asset.compute import Sql
+from interloper.asset.upstream import Upstream
 from interloper.destination import IOContext
+from interloper.destination.database import DatabaseDestination
+from interloper.errors import ConfigError
 from interloper.events import EventBus, EventType, Step, StepKind
+from interloper.partitioning import TimePartition
 from interloper.utils.concurrency import invoke
 from interloper.utils.data import is_empty
 
 if TYPE_CHECKING:
     from interloper.asset.base import Asset
     from interloper.asset.output import Output
+    from interloper.dag import DAG
     from interloper.destination import Destination
-    from interloper.partitioning import PartitionWindow
+    from interloper.partitioning import Partition, PartitionWindow
 
 
 class Storage(ABC):
@@ -61,6 +66,24 @@ class Storage(ABC):
             asset: The asset class declaring this storage.
         """
 
+    async def materialize(
+        self, asset: Asset, window: PartitionWindow | None, dag: DAG | None, metadata: dict[str, Any]
+    ) -> Any:
+        """Run the asset over its window and write what it produced: once, by default.
+
+        Args:
+            asset: The asset being materialized.
+            window: The window the run covers, already narrowed.
+            dag: DAG the upstream assets are looked up in.
+            metadata: Run-level metadata carried onto the emitted events.
+
+        Returns:
+            What ``data()`` returned, as the output holds it.
+        """
+        output = await asset._produce(window, dag, metadata)
+        await self.write(asset, output, window, metadata)
+        return output.data
+
     @abstractmethod
     async def write(
         self, asset: Asset, output: Output, window: PartitionWindow | None, metadata: dict[str, Any]
@@ -77,7 +100,29 @@ class Storage(ABC):
 
 @dataclass(frozen=True)
 class Table(Storage):
-    """Store the output as a table, written to every destination."""
+    """Store the output as a table, written to every destination.
+
+    A table a query computes may be ``incremental``: the run builds its window
+    one partition at a time, its query selecting only that partition's rows,
+    and skips a partition the destination can tell is newer than every input
+    it reads (each upstream at ``input_offsets`` partitions from it: ``(0, 1)``
+    for a session that may cross midnight). Run metadata ``force`` rebuilds
+    regardless. An unpartitioned one is rebuilt whole, skipped when no input
+    changed after it. ``cluster_by`` names the clustering columns, and
+    ``partition_by`` a date column a table rebuilt whole is still stored
+    partitioned on, so queries filtering it read only its days.
+
+    Attributes:
+        incremental: Whether a run skips what did not change, building one partition at a time.
+        input_offsets: The partitions of each upstream, from the built one, a partition reads.
+        cluster_by: The table's clustering columns.
+        partition_by: For an unpartitioned asset, the date column its table is partitioned on.
+    """
+
+    incremental: bool = False
+    input_offsets: tuple[int, ...] = (0,)
+    cluster_by: tuple[str, ...] = ()
+    partition_by: str | None = None
 
     def check(self, asset: type[Asset]) -> None:
         """Refuse a table nothing computes, or a query's table whose columns nothing declares.
@@ -93,6 +138,81 @@ class Table(Storage):
             raise TypeError(f"Asset '{asset.key}' stores a table nothing computes: declare storage=il.External()")
         if isinstance(asset.compute, Sql) and asset.schema is None:
             raise TypeError(f"Asset '{asset.key}' stores a query's result but declares no schema to create its table")
+        if self.incremental and not isinstance(asset.compute, Sql):
+            raise TypeError(f"Asset '{asset.key}' is an incremental table, which only a query computes")
+
+    async def materialize(
+        self, asset: Asset, window: PartitionWindow | None, dag: DAG | None, metadata: dict[str, Any]
+    ) -> Any:
+        """Run the asset over its window; an incremental table one stale partition at a time.
+
+        Args:
+            asset: The asset being materialized.
+            window: The window the run covers, already narrowed.
+            dag: DAG the upstream assets are looked up in.
+            metadata: Run-level metadata carried onto the emitted events.
+
+        Returns:
+            What ``data()`` returned; for an incremental table, the keys of the partitions built.
+
+        Raises:
+            ConfigError: If an incremental table's destination stores no tables.
+        """
+        if not self.incremental:
+            return await super().materialize(asset, window, dag, metadata)
+        destination = asset.default_destination
+        if not isinstance(destination, DatabaseDestination):
+            raise ConfigError(f"Asset '{asset.qualified_key}': destination '{destination.key}' stores no tables")
+        partitions: list[Partition | None] = (
+            list(window.partitions) if window is not None and asset.partitioning is not None else [None]
+        )
+        built: list[str] = []
+        for partition in partitions:
+            scope = partition.window if partition is not None else None
+            run = metadata
+            if partition is None and destination.stored_otherwise(asset):
+                # the table is about to be replaced, so the query must not read it: build from scratch
+                run = {**metadata, "force": True}
+            kwargs = await asset._inputs(scope, dag, run)
+            label = partition.key if partition is not None else "the table"
+            if not run.get("force") and self._unchanged(asset, destination, partition, kwargs):
+                _log(asset, run, scope, f"Asset '{asset.key}': {label} is newer than its inputs; skipped")
+                continue
+            output = await asset._call(kwargs, scope, run)
+            await self.write(asset, output, scope, run)
+            built.append(partition.key if partition is not None else "*")
+        return built
+
+    def _unchanged(
+        self, asset: Asset, destination: DatabaseDestination, partition: Partition | None, kwargs: dict[str, Any]
+    ) -> bool:
+        """Whether the stored partition, or table, is newer than every input it reads.
+
+        Unknown is changed: a destination that cannot tell modification times
+        never skips, and nor does a partition not stored yet. An input that
+        does not exist (the export of a day still to come) cannot make the
+        partition stale; when it appears it is newer, and the next run rebuilds.
+
+        Args:
+            asset: The asset.
+            destination: Its destination.
+            partition: The partition about to be built, ``None`` for the whole table.
+            kwargs: The keyword arguments ``data()`` will get; its upstreams carry their table references.
+
+        Returns:
+            True when the partition can be skipped.
+        """
+        if not destination.tracks_modification:
+            return False
+        built = destination.partition_modified(destination.table_parts(asset.table, asset.dataset or None), partition)
+        if built is None:
+            return False
+        for upstream in _upstreams(kwargs):
+            for offset in self.input_offsets:
+                modified = destination.partition_modified(upstream.data.parts, _shift(partition, offset))
+                if modified is not None and modified > built:
+                    return False
+        return True
 
     async def write(
         self, asset: Asset, output: Output, window: PartitionWindow | None, metadata: dict[str, Any]
@@ -129,7 +249,9 @@ class Table(Storage):
                     message=f"Asset '{asset.key}' produced no data; its destinations keep no rows for this run",
                 ),
             )
-        context = IOContext(asset=asset, window=window, metadata=metadata, schema=output.schema or asset.schema)
+        context = IOContext(
+            asset=asset, window=window, metadata=metadata, schema=output.schema or asset.effective_schema()
+        )
         for destination in destinations:
             step = Step(
                 StepKind.DEST_WRITE,
@@ -233,3 +355,43 @@ class External(Storage):
             window: The run's window.
             metadata: Run-level metadata.
         """
+
+
+def _upstreams(kwargs: dict[str, Any]) -> list[Upstream]:
+    """Every upstream among ``data()``'s keyword arguments, many-valued relations flattened.
+
+    Args:
+        kwargs: The keyword arguments ``data()`` gets.
+
+    Returns:
+        The upstreams that carry a reference.
+    """
+    values = [item for value in kwargs.values() for item in (value if isinstance(value, list) else [value])]
+    return [item for item in values if isinstance(item, Upstream) and item.data is not None]
+
+
+def _shift(partition: Partition | None, offset: int) -> Partition | None:
+    """The time partition *offset* periods from *partition*; other kinds are not shifted.
+
+    Args:
+        partition: The partition, or ``None``.
+        offset: Periods to move, negative for earlier.
+
+    Returns:
+        The shifted partition.
+    """
+    if offset == 0 or not isinstance(partition, TimePartition):
+        return partition
+    return TimePartition(partition.granularity.advance(partition.value, offset), partition.granularity)
+
+
+def _log(asset: Asset, metadata: dict[str, Any], window: PartitionWindow | None, message: str) -> None:
+    """Emit an informational log event for the asset.
+
+    Args:
+        asset: The asset the message is about.
+        metadata: Run-level metadata carried onto the event.
+        window: The window the message concerns.
+        message: The message.
+    """
+    EventBus.emit(EventType.LOG, metadata=asset.event_metadata(metadata, window, level="INFO", message=message))

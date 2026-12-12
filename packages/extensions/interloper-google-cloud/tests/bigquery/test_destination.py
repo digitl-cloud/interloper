@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 
 import interloper as il
 import pytest
-from google.api_core.exceptions import BadRequest
+from google.api_core.exceptions import BadRequest, NotFound
 from google.cloud import bigquery
 from interloper.destination import IOContext, TableReference
 from interloper.errors import ConfigError, DataNotFoundError
@@ -1046,3 +1046,103 @@ class TestViews:
         assert not destination.reaches(other_location)
         assert not destination.reaches(il.MemoryDestination(id="memory"))
         assert BigQueryDestination.dialect == "bigquery"
+
+
+@il.sql_asset(
+    compute=il.Sql("bigquery"),
+    storage=il.Table(incremental=True, cluster_by=("id",)),
+    schema=_RowSchema,
+    partitioning=il.TimePartitionConfig(column="day", allow_window=True),
+)
+def _daily_query() -> str:
+    return _QUERY
+
+
+@il.sql_asset(
+    compute=il.Sql("bigquery"),
+    storage=il.Table(incremental=True, cluster_by=("id",), partition_by="day"),
+    schema=_RowSchema,
+)
+def _whole_query() -> str:
+    return _QUERY
+
+
+class TestIncrementalQueryWrite:
+    """An incremental table replaces one day per job, is clustered, and a whole one is stored partitioned."""
+
+    def test_a_day_is_replaced_by_one_job_writing_its_partition(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        _declared_table(mock_client)
+        partition = il.TimePartition(datetime.date(2024, 1, 1))
+        dest.write_query(IOContext(asset=_daily_query(), window=partition.window, schema=_RowSchema), _QUERY)
+
+        (statement,) = mock_client.query.call_args_list
+        config = statement.kwargs["job_config"]
+        assert statement.args[0] == _SELECT
+        assert config.destination.table_id == "daily_query$20240101"
+        assert config.write_disposition == bigquery.WriteDisposition.WRITE_TRUNCATE
+        assert config.labels == {"interloper_asset": "daily_query"}
+
+    def test_a_new_table_takes_the_query_types_and_is_clustered_and_partitioned(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        mock_client.get_table.side_effect = NotFound("missing")
+        record = bigquery.SchemaField("id", "RECORD", fields=[bigquery.SchemaField("a", "STRING")])
+        mock_client.query.return_value.schema = [record]
+        partition = il.TimePartition(datetime.date(2024, 1, 1))
+        dest.write_query(IOContext(asset=_daily_query(), window=partition.window, schema=_RowSchema), _QUERY)
+
+        created = mock_client.create_table.call_args.args[0]
+        assert [(field.name, field.field_type) for field in created.schema] == [("id", "RECORD")]
+        assert created.time_partitioning.field == "day"
+        assert created.clustering_fields == ["id"]
+
+    def test_a_whole_table_is_stored_partitioned_on_its_partition_by(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        mock_client.get_table.side_effect = NotFound("missing")
+        mock_client.query.return_value.schema = []
+        dest.write_query(_ctx(_whole_query(), _RowSchema), _QUERY)
+
+        created = mock_client.create_table.call_args.args[0]
+        assert created.time_partitioning.field == "day"
+        assert mock_client.query.call_args.args[0].startswith("MERGE `test-proj.ds.whole_query`")
+
+    def test_a_whole_table_stored_another_way_is_reported_and_replaced(self):
+        dest, mock_client = _make_destination(dataset="ds")
+        stale = _declared_table(mock_client)
+        stale.clustering_fields = None
+        mock_client.query.return_value.schema = []
+        assert dest.stored_otherwise(_whole_query())
+        assert not dest.stored_otherwise(_declared_asset())
+
+        dest.write_query(_ctx(_whole_query(), _RowSchema), _QUERY)
+
+        mock_client.delete_table.assert_called_once_with(stale, not_found_ok=True)
+        assert mock_client.create_table.call_args.args[0].time_partitioning.field == "day"
+
+    def test_modified_times_come_from_metadata_only(self):
+        dest, mock_client = _make_destination()
+        mock_client.get_table.return_value = MagicMock(modified="then", num_rows=3)
+        day = il.TimePartition(datetime.date(2026, 11, 24))
+        assert dest.partition_modified(("p", "analytics_1", "events_*"), day) == "then"
+        mock_client.get_table.assert_called_with("p.analytics_1.events_20261124")
+        mock_client.query.assert_not_called()
+
+    def test_an_empty_partition_counts_as_not_built(self):
+        dest, mock_client = _make_destination()
+        mock_client.get_table.return_value = MagicMock(modified="then", num_rows=0)
+        assert dest.partition_modified(("p", "d", "t"), il.TimePartition(datetime.date(2026, 11, 24))) is None
+
+    def test_changed_days_are_read_from_partition_metadata(self):
+        dest, mock_client = _make_destination()
+        mock_client.query.return_value.result.return_value = [SimpleNamespace(day=datetime.date(2026, 3, 2))]
+        since = datetime.datetime(2026, 11, 30, tzinfo=datetime.UTC)
+        assert dest.changed_days(("p", "d", "fact_events__1"), since) == [datetime.date(2026, 3, 2)]
+        assert "`p.d.INFORMATION_SCHEMA.PARTITIONS`" in mock_client.query.call_args.args[0]
+
+
+class TestAmbientCredentials:
+    def test_no_connection_falls_back_to_application_default_credentials(self, monkeypatch):
+        dest = BigQueryDestination(id="bq", project="p", location="EU")  # ty: ignore[missing-argument]
+        monkeypatch.setattr("google.auth.default", lambda: (MagicMock(), "p"))
+        monkeypatch.setattr("interloper_google_cloud.bigquery.destination.bigquery.Client", MagicMock())
+        assert dest.client is not None

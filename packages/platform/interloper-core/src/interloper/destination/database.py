@@ -18,6 +18,8 @@ from interloper.representation import TableData
 from interloper.utils.data import is_empty
 
 if TYPE_CHECKING:
+    import datetime as dt
+
     from interloper.asset.base import Asset
     from interloper.schema import Schema
 
@@ -346,6 +348,46 @@ class DatabaseDestination(Destination):
             for partition in context.partitions:
                 self.delete(table, dataset, self._filter(context, partition))
             self.insert(table, dataset, data, context)
+
+    # -- Incremental tables ----------------------------------------------------
+
+    #: Whether `partition_modified` answers; a destination that cannot tell never lets a table skip a partition.
+    tracks_modification: ClassVar[bool] = False
+
+    def partition_modified(self, parts: tuple[str, ...], partition: Partition | None) -> dt.datetime | None:
+        """When a table, one of its partitions or the shard of a sharded table last changed.
+
+        Args:
+            parts: The table's path, as `table_parts` gives it.
+            partition: The partition (for a ``*`` sharded table, the shard's day), ``None`` for the table.
+
+        Returns:
+            The instant, ``None`` when it does not exist or the backend cannot tell.
+        """
+        return None
+
+    def changed_days(self, parts: tuple[str, ...], since: dt.datetime) -> list[dt.date] | None:
+        """The days of a day-partitioned table that changed after an instant, for a query that reads only those.
+
+        Args:
+            parts: The table's path, as `table_parts` gives it.
+            since: The instant; typically when the reading table was last built.
+
+        Returns:
+            The days, oldest first; ``None`` when the backend cannot tell, and the reader must read every day.
+        """
+        return None
+
+    def stored_otherwise(self, asset: Asset) -> bool:
+        """Whether a table rebuilt whole is stored in a way it no longer declares, so its next write replaces it.
+
+        Args:
+            asset: An unpartitioned asset stored as a table.
+
+        Returns:
+            False here: a backend that replaces such a table says so.
+        """
+        return False
 
     def write_query(self, context: IOContext, query: str | Compilable) -> None:
         """Replace every partition the context covers with a query's result, run in the database.

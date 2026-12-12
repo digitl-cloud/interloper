@@ -26,6 +26,7 @@ from interloper_assets.facebook_ads.star_schema.source import FacebookAdsStarSch
 from interloper_assets.facebook_insights.connector.source import FacebookInsights, FacebookInsightsConnection
 from interloper_assets.google_ads.connector.source import GoogleAds, GoogleAdsConnection
 from interloper_assets.google_analytics_4.export.source import GoogleAnalytics4Export
+from interloper_assets.google_analytics_4.star_schema.source import GoogleAnalytics4StarSchema
 from interloper_assets.impact.connector.source import Impact, ImpactConnection
 from interloper_assets.instagram_insights.connector.source import InstagramInsights, InstagramInsightsConnection
 from interloper_assets.linkedin_ads.connector.source import LinkedinAds, LinkedinAdsConnection
@@ -79,6 +80,7 @@ __all__ = [
     "GoogleAds",
     "GoogleAdsConnection",
     "GoogleAnalytics4Export",
+    "GoogleAnalytics4StarSchema",
     "Impact",
     "ImpactConnection",
     "InstagramInsights",
